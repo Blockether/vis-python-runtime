@@ -108,6 +108,7 @@
             "lst = await rows()\n" "s = await text()\n"
             "d = await report()\n" "ops = [res.get('op') for res in (lst, s, d)]\n"
             "print(['lst_get', lst.get('op'), 'lst0', lst[0]['op'], 'lst_len', len(lst)])\n"
+            "print(['lst_default', lst.get('missing', 'dflt')])\n"
             "print(['str_get', s.get('op'), 'str_cat', s + '!'])\n"
             "print(['dct_get', d.get('op')])\n"
             "print(['sweep_ok', all(o is None or isinstance(o, str) for o in ops), "
@@ -116,6 +117,7 @@
 
     (testing "a LIST result answers `.get` with the default while every row stays reachable"
       (is (str/includes? out "'lst_get', None"))
+      (is (str/includes? out "'lst_default', 'dflt'"))
       (is (str/includes? out "'lst0', 'update'"))
       (is (str/includes? out "'lst_len', 1")))
     (testing "a STRING result answers `.get` and still concatenates as a string"

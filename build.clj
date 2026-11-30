@@ -51,13 +51,6 @@
 ;; in preference to `resources/` — a checkout would then run yesterday's files.
 (def jar-file (format "target/%s.jar" (name lib)))
 
-(def source-roots
-  "Resource directories carrying the Python the runtime executes. They ship in
-   the main jar under the SAME names a checkout has them on the classpath, so
-   `Sources` resolves one layout and never two — and `SOURCES` beside them names
-   every file, because a jar can be walked and a native image cannot."
-  ["vis-python"])
-
 (def basis (delay (b/create-basis {:project "deps.edn"})))
 
 (defn clean [_] (b/delete {:path "target"}))
@@ -96,6 +89,29 @@
 
 (def jar-class-dir "target/jar-classes")
 
+(defn- package-python-sources!
+  [target-dir]
+  (let [manifest "vis-python-runtime/SOURCES"
+        listed (str/split-lines (slurp (io/file "resources" manifest)))
+        entries (remove str/blank? listed)
+        target (io/file target-dir manifest)]
+    (doseq [entry entries]
+      (let [out (io/file target-dir entry)]
+        (io/make-parents out)
+        (io/copy (io/file "resources" entry) out)))
+    (io/make-parents target)
+    (spit target (str (str/join "\n" entries) "\n"))
+    (doseq [[root paths] (sort-by key (group-by #(first (str/split % #"/" 2)) entries))]
+      (let [digest (java.security.MessageDigest/getInstance "SHA-256")]
+        (doseq [path paths]
+          (.update digest (.getBytes ^String path java.nio.charset.StandardCharsets/UTF_8))
+          (.update digest (byte 0))
+          (.update digest (java.nio.file.Files/readAllBytes (.toPath (io/file target-dir path))))
+          (.update digest (byte 0)))
+        (spit target
+              (str "sha256 " root " " (.formatHex (java.util.HexFormat/of) (.digest digest)) "\n")
+              :append true)))))
+
 (defn jar
   [_]
   (clean nil)
@@ -117,13 +133,6 @@
   ;; shared classpath. SOURCES is tracked under resources so a git dependency and
   ;; a native-image see the same self-describing artifact before any jar exists.
   (b/copy-dir {:src-dirs ["src/clj"] :target-dir jar-class-dir})
-  (doseq [root source-roots]
-    ;; SOURCE only: `__pycache__` is per-machine bytecode compiled against one
-    ;; interpreter and one absolute path, and a shipped copy of it is either
-    ;; ignored or wrong.
-    (b/copy-dir {:src-dirs [(str "resources/" root)]
-                 :target-dir (str jar-class-dir "/" root)
-                 :ignores [#".*__pycache__.*" #".*\.pyc$"]}))
   ;; The FFM registrations for our downcalls and the host upcall. They travel
   ;; INSIDE the jar because a consumer's native-image build reads
   ;; META-INF/native-image/<group>/<artifact>/ from the classpath by itself —
@@ -131,6 +140,7 @@
   (b/copy-dir {:src-dirs ["resources/META-INF"] :target-dir (str jar-class-dir "/META-INF")})
   (b/copy-dir {:src-dirs ["resources/vis-python-runtime"]
                :target-dir (str jar-class-dir "/vis-python-runtime")})
+  (package-python-sources! jar-class-dir)
   (write-version-resource! jar-class-dir)
   (b/jar {:class-dir jar-class-dir :jar-file jar-file})
   (println "Built:" jar-file "version:" version))

@@ -63,23 +63,26 @@
     root))
 
 (defn- jarred
-  "A classpath JAR holding the manifest and every file it names."
-  ([] (jarred ""))
-  ([suffix]
-   (let [root
-         (temp-dir "vis-sources-jar")
-
-         file
-         (io/file (str root) "sources.jar")]
-
-     (with-open [out (JarOutputStream. (io/output-stream file))]
-       (doseq [[entry text] (cons [Sources/MANIFEST (manifest)]
-                                  (map (fn [e]
-                                         [e (str "# " e suffix)])
-                                       listed))]
-         (.putNextEntry out (JarEntry. entry))
-         (.write out (.getBytes ^String text "UTF-8"))
-         (.closeEntry out)))
+  "A classpath jar with a source manifest and optional source entries."
+  ([] (jarred "" {}))
+  ([suffix] (jarred suffix {}))
+  ([suffix {:keys [omit-sources? legacy?]}]
+   (let [root (temp-dir "vis-sources-jar")
+         file (io/file (str root) "sources.jar")
+         entries (mapv (fn [entry] [entry (str "# " entry suffix)]) listed)
+         signature (java.security.MessageDigest/getInstance "SHA-256")]
+     (doseq [[entry body] entries]
+       (.update signature (.getBytes ^String (str entry "\u0000" body "\u0000") "UTF-8")))
+     (let [manifest (cond-> (manifest)
+                      (not legacy?)
+                      (str "sha256 vis-python "
+                           (.formatHex (java.util.HexFormat/of) (.digest signature)) "\n"))]
+       (with-open [out (JarOutputStream. (io/output-stream file))]
+         (doseq [[entry text] (cons [Sources/MANIFEST manifest]
+                                    (when-not omit-sources? entries))]
+           (.putNextEntry out (JarEntry. entry))
+           (.write out (.getBytes ^String text "UTF-8"))
+           (.closeEntry out))))
      file)))
 
 (defn- loader
@@ -136,6 +139,27 @@
                (slurp (io/file (first new-roots) "auto_imports.py")))))
       (is (= "# vis-python/auto_imports.py"
              (slurp (io/file (first (Sources/roots old-loader cache)) "auto_imports.py")))))))
+
+(deftest complete-packaged-cache-does-not-read-source-entries-test
+  (let [cache (temp-dir "vis-sources-warm")]
+    (with-open [cold (loader (jarred "" {:legacy? true}))
+                warm (loader (jarred "" {:omit-sources? true}))]
+      ;; The legacy extraction computes the same content address. The warm test jar
+      ;; omits the entries so any accidental source read fails the test.
+      (let [[root :as roots] (Sources/roots cold cache)]
+        (is (= roots (Sources/roots warm cache)))
+        (is (= "# vis-python/auto_imports.py" (slurp (io/file root "auto_imports.py"))))))))
+
+(deftest incomplete-extraction-is-repaired-test
+  (let [cache (temp-dir "vis-sources-incomplete")]
+    (with-open [classloader (loader (jarred))]
+      (let [[root :as roots] (Sources/roots classloader cache)
+            marker (io/file (io/file root "..") "vis-python.complete")
+            source (io/file root "auto_imports.py")]
+        (io/delete-file marker)
+        (spit source "# incomplete")
+        (is (= roots (Sources/roots classloader cache)))
+        (is (= "# vis-python/auto_imports.py" (slurp source)))))))
 
 (deftest no-manifest-answers-nothing-test
   (testing "an artifact that ships no Python contributes no import directory"

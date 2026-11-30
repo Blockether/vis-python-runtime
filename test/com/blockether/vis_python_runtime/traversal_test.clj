@@ -84,6 +84,25 @@
                                "    print(len(list(islice(scan, 10000))))"))))))
 
 (harness/defbuilt-test
+  repeated-small-walks-share-the-entry-budget-test
+  ;; Vis #279: every walk in one block spends the same budget.
+  (let [root (io/file (harness/temp-dir "vis-traversal-small"))
+        session (harness/block-session)]
+    (try
+      (spit (io/file root "entry") "")
+      (runtime/exec! session
+                     (str "from pathlib import Path\nroot = Path(" (pr-str (str root)) ")\n"))
+      (let [answer (harness/block session
+                                  (str "kept = 279\n"
+                                       "for _ in range(10001):\n"
+                                       "    list(root.rglob('*.missing'))"))]
+        (is (partial? answer) (pr-str answer)))
+      (is (= {:stdout "279 1\n" :error nil}
+             (harness/block session "print(kept, len(list(root.iterdir())))")))
+      (finally (doseq [file (reverse (file-seq root))]
+                 (io/delete-file file))))))
+
+(harness/defbuilt-test
   native-enumeration-entrypoints-test
   (let [session (harness/block-session)]
     (setup session)

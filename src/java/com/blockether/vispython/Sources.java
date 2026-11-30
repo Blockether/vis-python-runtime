@@ -3,14 +3,17 @@ package com.blockether.vispython;
 import java.io.InputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * The Python this runtime executes, found wherever the artifact happens to be.
@@ -37,6 +40,10 @@ public final class Sources {
   /** Classpath resource naming every Python file the artifact ships. */
   public static final String MANIFEST = "vis-python-runtime/SOURCES";
 
+  private static final Pattern DIGEST = Pattern.compile("sha256 ([^/ ]+) ([0-9a-f]{64})");
+
+  private record Manifest(Map<String, List<String>> entries, Map<String, String> digests) {}
+
   private Sources() {}
 
   /** Every directory this artifact provides, empty when it ships none. */
@@ -56,11 +63,13 @@ public final class Sources {
     if (anchor == null) {
       return List.of();
     }
-    Map<String, List<String>> listed = manifest(anchor);
+    Manifest manifest = manifest(anchor);
     List<String> roots = new ArrayList<>();
-    for (Map.Entry<String, List<String>> entry : listed.entrySet()) {
-      String onDisk = directory(anchor, entry.getKey(), entry.getValue().get(0));
-      roots.add(onDisk != null ? onDisk : extract(anchor, cache, entry.getKey(), entry.getValue()));
+    for (Map.Entry<String, List<String>> entry : manifest.entries().entrySet()) {
+      String root = entry.getKey();
+      String onDisk = directory(anchor, root, entry.getValue().get(0));
+      roots.add(onDisk != null ? onDisk
+          : extract(anchor, cache, root, entry.getValue(), manifest.digests().get(root)));
     }
     return List.copyOf(roots);
   }
@@ -91,12 +100,18 @@ public final class Sources {
 
 
   /** The manifest's entries grouped by their first path segment, order kept. */
-  private static Map<String, List<String>> manifest(URL anchor) {
+  private static Manifest manifest(URL anchor) {
     Map<String, List<String>> grouped = new LinkedHashMap<>();
+    Map<String, String> digests = new LinkedHashMap<>();
     try (InputStream in = anchor.openStream()) {
       String text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
       for (String line : text.split("\n")) {
         String entry = line.trim();
+        var digest = DIGEST.matcher(entry);
+        if (digest.matches()) {
+          digests.put(digest.group(1), digest.group(2));
+          continue;
+        }
         int slash = entry.indexOf('/');
         if (entry.isEmpty() || slash <= 0) {
           continue;
@@ -107,7 +122,7 @@ public final class Sources {
       throw new VisPythonException("vis-python: the source manifest could not be read",
           Map.of("resource", MANIFEST), e);
     }
-    return grouped;
+    return new Manifest(grouped, digests);
   }
 
   /**
@@ -138,13 +153,20 @@ public final class Sources {
   }
 
   /** Copy one root's files out of the artifact, once per source digest. */
-  private static String extract(URL anchor, Path cache, String root, List<String> entries) {
+  private static String extract(URL anchor, Path cache, String root, List<String> entries,
+      String packagedDigest) {
     if (cache == null) {
       throw new VisPythonException("vis-python: no home directory to extract Python sources into",
           Map.of("root", root));
     }
     Path directory = cache.resolve(root);
     try {
+      if (packagedDigest != null) {
+        Path revision = cache.resolve(packagedDigest);
+        if (Files.isRegularFile(revision.resolve(root + ".complete"))) {
+          return revision.resolve(root).toAbsolutePath().toString();
+        }
+      }
       // Guest source can change without changing the native ABI version. Never reuse
       // an older artifact's sources or overwrite a tree another process is using.
       MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -164,7 +186,12 @@ public final class Sources {
           digest.update((byte) 0);
         }
       }
-      Path revision = cache.resolve(HexFormat.of().formatHex(digest.digest()));
+      String actualDigest = HexFormat.of().formatHex(digest.digest());
+      if (packagedDigest != null && !packagedDigest.equals(actualDigest)) {
+        throw new VisPythonException("vis-python: packaged source digest does not match",
+            Map.of("root", root, "resource-manifest", MANIFEST));
+      }
+      Path revision = cache.resolve(actualDigest);
       directory = revision.resolve(root);
       Path marker = revision.resolve(root + ".complete");
       if (Files.isRegularFile(marker)) {
@@ -173,11 +200,23 @@ public final class Sources {
       for (Map.Entry<String, byte[]> source : sources.entrySet()) {
         Path out = revision.resolve(source.getKey());
         Files.createDirectories(out.getParent());
-        Files.write(out, source.getValue());
+        // Another process can finish the same revision while we are still copying.
+        // Never truncate a file that it may already be importing.
+        Path draft = Files.createTempFile(out.getParent(), ".source-", ".tmp");
+        try {
+          Files.write(draft, source.getValue());
+          Files.move(draft, out, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+          Files.deleteIfExists(draft);
+        }
       }
       // Written last: a start interrupted halfway must extract again rather
       // than import a tree missing whatever had not been copied yet.
-      Files.write(marker, (entries.size() + "\n").getBytes(StandardCharsets.UTF_8));
+      try {
+        Files.createFile(marker);
+      } catch (FileAlreadyExistsException e) {
+        // Another process has published the same complete revision.
+      }
     } catch (VisPythonException e) {
       throw e;
     } catch (Exception e) {
