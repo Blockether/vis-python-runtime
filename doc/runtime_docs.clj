@@ -82,7 +82,7 @@
     (codox/generate-docs
       {:source-paths ["src/clj"]
        :namespaces '[com.blockether.vis-python-runtime]
-       :doc-files ["doc/getting-started.md" "doc/embedding.md" "doc/windows-jail.md"]
+       :doc-files ["doc/getting-started.md" "doc/embedding.md"]
        :output-path "target/docs/clojure"
        :metadata {:doc/format :markdown}
        :project {:name "vis-python-runtime"
@@ -91,7 +91,7 @@
        :source-uri
        "https://github.com/Blockether/vis-python-runtime/blob/{git-commit}/{filepath}#L{line}"})
     (io/copy (io/file "doc/index.html") (io/file "target/docs/index.html"))
-    (doseq [example ["Example" "WindowsJailExample"]]
+    (doseq [example ["Example"]]
       (let [source (str "doc/examples/" example ".java")]
         (io/make-parents (str "target/docs/examples/" example ".java"))
         (io/copy (io/file source) (io/file (str "target/docs/examples/" example ".java")))

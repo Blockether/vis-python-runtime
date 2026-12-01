@@ -6,8 +6,7 @@
    the parent, `host` requests back — and its life: connect first, serve until
    the parent hangs up, then leave. The cases drive a real worker over a real
    unix socket, the way vis does. The same drive runs against the JVM class and,
-   when `worker-image` has built one beside the cdylib, the native image both
-   with and without the OS jail."
+   when `worker-image` has built one beside the cdylib, the native image."
   (:require [clojure.java.io :as io]
             [clojure.data.json :as json]
             [clojure.string :as str]
@@ -66,7 +65,7 @@
 
    Unix socket paths are bounded: use /tmp on macOS and the platform temp
    directory on Windows, never an invented POSIX path on that platform."
-  [argv & [policy environment]]
+  [argv & [environment]]
   (let [home
         (harness/temp-dir "vis-worker-home")
 
@@ -93,32 +92,7 @@
             (.putAll (.environment builder) (or environment {})))
 
         process
-        (if policy
-          (let [library
-                (io/file (:path (runtime/resolve-library)))
-
-                child
-                (runtime/spawn-process!
-                  (argv path home)
-                  {:directory home
-                   :environment (merge
-                                  {Native/NATIVE_PATH_ENV (str library) "HOME" home "TMPDIR" home}
-                                  environment)
-                   :policy (-> policy
-                               (update :read-write conj home)
-                               (update :read-only conj (str (.getParentFile library)))
-                               (assoc :unix-connect [path]))
-                   :merge-stderr? true})]
-
-            (future (with-open [input
-                                (.getInputStream child)
-
-                                output
-                                (io/output-stream log)]
-
-                      (io/copy input output)))
-            child)
-          (.start builder))
+        (.start builder)
 
         accept
         (future (.accept server))
@@ -289,7 +263,7 @@
 
 (defn- exercise!
   "The whole drive, against whatever `argv` starts."
-  [argv & [jailed?]]
+  [argv]
   (let [source-dir
         (harness/temp-dir "vis-worker-source")
 
@@ -302,8 +276,7 @@
 
         worker
         (start! (fn [socket home]
-                  (conj (vec (argv socket home)) source-dir))
-                (when jailed? {:read-write [root] :read-only [source-dir]}))
+                  (conj (vec (argv socket home)) source-dir)))
 
         session
         "worker-test"]
@@ -341,23 +314,22 @@
                          "eval"
                          "session" session
                          "code" "__import__('sys')._base_executable")))))
-      (when-not jailed?
-        (testing "a trusted worker re-executes CPython with -c and -m"
-          (value! worker "trust" "session" session "code" "1")
-          (try (doseq [args ["['-c', 'print(123)']" "['-m', 'json.tool']"]]
-                 (is (= [0 "123\n" ""]
-                        (json/read-str
-                          (value! worker
-                                  "run"
-                                  "session" session
-                                  "code"
-                                  (str "import os, subprocess, sys\n"
-                                       "child = subprocess.run([sys.executable] + "
-                                       args
-                                       ", input='123', capture_output=True, text=True, timeout=15, "
-                                       "env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'))\n"
-                                       "[child.returncode, child.stdout, child.stderr]"))))))
-               (finally (value! worker "trust" "session" session "code" "0")))))
+      (testing "a trusted worker re-executes CPython with -c and -m"
+        (value! worker "trust" "session" session "code" "1")
+        (try (doseq [args ["['-c', 'print(123)']" "['-m', 'json.tool']"]]
+               (is (= [0 "123\n" ""]
+                      (json/read-str
+                        (value! worker
+                                "run"
+                                "session" session
+                                "code"
+                                (str "import os, subprocess, sys\n"
+                                     "child = subprocess.run([sys.executable] + "
+                                     args
+                                     ", input='123', capture_output=True, text=True, timeout=15, "
+                                     "env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'))\n"
+                                     "[child.returncode, child.stdout, child.stderr]"))))))
+             (finally (value! worker "trust" "session" session "code" "0"))))
       (testing "targeted interruption defaults to KeyboardInterrupt and accepts cancel"
         (value! worker "install-sync-tool" "session" session "code" "ready")
         (exercise-call-interrupt! worker session "run-block" nil
@@ -494,7 +466,7 @@ async def library_call():
 
 (defn- exercise-editable!
   "The same source import and reload through JVM and native worker boundaries."
-  [argv & [jailed?]]
+  [argv]
   (let [fixture
         (atom nil)
 
@@ -512,8 +484,7 @@ async def library_call():
                     (spit module "VALUE = 41\n")
                     (spit (io/file packages "fixture.pth") (str source "\n"))
                     (reset! fixture {:home home :packages packages :module module})
-                    (argv socket home)))
-                (when jailed? {:read-write [] :read-only []}))
+                    (argv socket home))))
 
         {:keys [home packages module]}
         @fixture
@@ -562,8 +533,7 @@ async def library_call():
 
 (harness/defbuilt-test editable-worker-native-test
                        (if-let [argv (image-argv)]
-                         (doseq [jailed? [false true]]
-                           (exercise-editable! argv jailed?))
+                         (exercise-editable! argv)
                          (println
                            "SKIP editable-worker-native-test - run clojure -T:build worker-image")))
 
@@ -571,9 +541,7 @@ async def library_call():
 
 (harness/defbuilt-test worker-native-image-test
                        (if-let [argv (image-argv)]
-                         (doseq [jailed? [false true]]
-                           (testing (if jailed? "OS-jailed native worker" "native worker")
-                             (exercise! argv jailed?)))
+                         (exercise! argv)
                          (println "SKIP worker-native-image-test - no"
                                   Worker/EXECUTABLE
                                   "beside the cdylib, run `clojure -T:build worker-image`")))
@@ -586,12 +554,13 @@ async def library_call():
           worker (start! (fn [socket home]
                            (into [(first (argv socket home)) (str "-Duser.home=" cold-home) socket
                                   "--resolved-sources"]
-                                 roots))
-                         {:read-write []
-                          :read-only (conj roots cold-home)
-                          :deny-write (conj roots cold-home)})]
+                                 roots)))]
 
-      (try (value! worker "install-runtime" "session" "cold")
+      (try (value! worker "confine" "session" "cold"
+                   "code" (json/write-str {"read" (conj roots cold-home)
+                                           "write" [(:home worker)]
+                                           "refusal" "fixture roots only"}))
+           (value! worker "install-runtime" "session" "cold")
            (is (= "42" (value! worker "eval" "session" "cold" "code" "str(6 * 7)")))
            (is (not (.exists (io/file cold-home ".vis/python/sources")))
                "A confined worker must not extract sources into the host cache")
@@ -613,7 +582,7 @@ async def library_call():
   [argv]
   ;; Vis #185: compatibility changes only STRICT, for every ssl context factory.
   (doseq [strict [nil "true" "false"]]
-    (let [worker (start! argv nil (if strict {"VIS_PYTHON_TLS_STRICT" strict} {}))]
+    (let [worker (start! argv (if strict {"VIS_PYTHON_TLS_STRICT" strict} {}))]
       (try
         (value!
           worker
@@ -703,7 +672,7 @@ assert custom.verify_flags & ssl.VERIFY_CRL_CHECK_LEAF
          (finally (future-cancel reply)))))
 
 (defn- exercise-stack-diagnostics!
-  [argv & [jailed?]]
+  [argv]
   (let [home
         (harness/temp-dir "vis-stack-artifact")
 
@@ -711,7 +680,7 @@ assert custom.verify_flags & ssl.VERIFY_CRL_CHECK_LEAF
         (harness/temp-dir "vis-stack-work")
 
         worker
-        (start! argv (when jailed? {:read-write [home work] :read-only []}))
+        (start! argv)
 
         artifact
         (io/file home "python-stacks.log")
@@ -850,8 +819,7 @@ churn.join()")
 (harness/defbuilt-test
   stack-diagnostics-worker-native-test
   (if-let [argv (image-argv)]
-    (doseq [jailed? [false true]]
-      (exercise-stack-diagnostics! argv jailed?))
+    (exercise-stack-diagnostics! argv)
     (println "SKIP stack-diagnostics-worker-native-test - run clojure -T:build worker-image")))
 
 (defn- exercise-stack-descriptor!

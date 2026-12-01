@@ -17,15 +17,12 @@
   (let [definitions (build-definitions)]
     (is (contains? (get definitions 'native-platforms) "windows-x64"))
     (is (contains? (get definitions 'worker-platforms) "windows-x64"))
-    (is (= ["vispython.dll" "visjail.dll"] (get-in definitions ['native-libs "windows-x64"]))
-        "Windows must ship the AppContainer enforcer alongside the interpreter"))
-  (testing "existing Unix archives retain their native enforcers"
-    (doseq [[platform libraries]
-            (get (build-definitions) 'native-libs)
-
+    (is (= ["vispython.dll"] (get-in definitions ['native-libs "windows-x64"]))))
+  (testing "Unix archives also keep only the Python library"
+    (doseq [[platform libraries] (get (build-definitions) 'native-libs)
             :when (not= platform "windows-x64")]
-
-      (is (some #(str/starts-with? % "libvisjail.") libraries)))))
+      (is (= 1 (count libraries)))
+      (is (str/starts-with? (first libraries) "libvispython.")))))
 
 (deftest windows-build-and-release-gates-test
   (doseq [path
@@ -57,13 +54,13 @@
       (is (and setup native-build (< setup native-build))
           (str path ": configure MSVC before native compilation")))
     (doseq [command ["./native/vispython/build.ps1" "clojure -T:build worker-image"
-                     "clojure -T:build windows-jail-probe" "./scripts/verify-platform-archive.ps1"
+                     "./scripts/verify-platform-archive.ps1"
                      "target/archive-check-windows-x64" "./scripts/test-windows.ps1"]]
       (is (str/includes? workflow command) (str path ": " command)))
     ;; CI 34870999620 had no downloadable Windows job log after cancellation.
     ;; Separate steps expose the active phase even when the runner stops reporting.
     (doseq [command ["./native/vispython/build.ps1" "clojure -T:build javac"
-                     "clojure -T:build worker-image" "clojure -T:build windows-jail-probe"
+                     "clojure -T:build worker-image"
                      "./scripts/test-windows.ps1"
                      "clojure -T:build platform-archive :platform windows-x64"
                      "./scripts/verify-platform-archive.ps1"]]
@@ -94,48 +91,13 @@
 
 (deftest windows-test-diagnostics-gate-test
   (let [script (slurp "scripts/test-windows.ps1")]
-    (is (= 3 (count (re-seq #"-M:test:test-diagnostics" script)))
-        "The OS jail, embedded native boundary and shared suites retain the watchdog")
+    (is (= 2 (count (re-seq #"-M:test:test-diagnostics" script)))
+        "The embedded native boundary and shared suites retain the watchdog")
     ;; ClojureTools treats a splatted -M option as a clojure.main filename.
     (is (re-find #"(?m)^\s*& clojure -M:test:test-diagnostics @testArguments\s*$" script)
         "Pass the CLI alias directly and splat only test-runner arguments")
     (doseq [namespace ["com.blockether.vis-python-runtime.asyncio-test"
                        "com.blockether.vis-python-runtime.test-diagnostics-test"
-                       "com.blockether.vis-python-runtime.windows-jail-test"]]
+                       "com.blockether.vis-python-runtime.windows-native-test"]]
       (is (str/includes? script namespace) namespace))
     (is (str/includes? (slurp "deps.edn") "com.blockether.vis-python-runtime.test-diagnostics"))))
-
-(deftest windows-jail-packaging-and-probe-gate-test
-  (let [native-script
-        (slurp "native/vispython/build.ps1")
-
-        test-script
-        (slurp "scripts/test-windows.ps1")
-
-        archive-script
-        (slurp "scripts/verify-platform-archive.ps1")
-
-        build
-        (slurp "build.clj")]
-
-    (is (str/includes? native-script "native/visjail/build.ps1"))
-    (is (str/includes? native-script "-OutputDirectory $stage"))
-    (is (< (str/index-of native-script "native/visjail/build.ps1")
-           (str/index-of native-script "Remove-Item -LiteralPath $out"))
-        "Build both libraries before replacing the published staging directory")
-    (is (str/includes?
-          native-script
-          "Move-Item -LiteralPath $helper -Destination (Join-Path $out 'visjail-ui.exe')")
-        "The desktop helper survives replacement of the runtime staging directory")
-    (is (str/includes? archive-script "'visjail.dll'"))
-    (is (str/includes? archive-script "'visjail-ui.exe'"))
-    (is (str/includes? build "visjail-ui.exe") "Archive construction requires the desktop helper")
-    (doseq [text ["visjail.dll" "VIS_WINDOWS_JAIL_GUEST" "WindowsJailProbe"
-                  "Invoke-JailProbe -Executable $launcher" "WaitForExit(180000)"
-                  "$start.Environment['VIS_PYTHON_NATIVE_PATH'] = $runtime"]]
-      (is (str/includes? test-script text) text))
-    (doseq [text ["test/java" "target/test-classes" "target/windows-jail-probe.exe"
-                  "com.blockether.vispython.WindowsJailProbe" "native/visjail/windows_probe.c"]]
-      (is (str/includes? build text) text))
-    (is (re-find #":javac-opts\s+\[[^\]]*\"-classpath\"\s+class-dir\b" build)
-        "Probe compilation includes production classes; tools.build omits project paths")))

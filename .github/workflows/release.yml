@@ -125,8 +125,6 @@ jobs:
 #         run: clojure -T:build javac
 #       - name: Build the Windows native worker
 #         run: clojure -T:build worker-image
-#       - name: Build the Windows jail probes
-#         run: clojure -T:build windows-jail-probe
 #       - name: Test the Windows runtime
 #         run: ./scripts/test-windows.ps1
 #       - name: Package the Windows runtime

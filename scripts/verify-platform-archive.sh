@@ -9,8 +9,8 @@ archive="$repo/target/vis-python-runtime-$platform-$version.tar.gz"
 unpacked="$repo/target/archive-check-$platform"
 
 case "$platform" in
-  linux-x64|linux-arm64) python_lib=libvispython.so; jail_lib=libvisjail.so ;;
-  darwin-arm64|darwin-x64) python_lib=libvispython.dylib; jail_lib=libvisjail.dylib ;;
+  linux-x64|linux-arm64) python_lib=libvispython.so ;;
+  darwin-arm64|darwin-x64) python_lib=libvispython.dylib ;;
   *) echo "unsupported platform: $platform" >&2; exit 2 ;;
 esac
 # The worker image ships wherever GraalVM CE builds: everywhere but darwin-x64
@@ -25,7 +25,8 @@ rm -rf "$unpacked"
 mkdir -p "$unpacked"
 tar -xzf "$archive" -C "$unpacked"
 test -f "$unpacked/$python_lib"
-test -f "$unpacked/$jail_lib"
+test ! -e "$unpacked/libvisjail.so"
+test ! -e "$unpacked/libvisjail.dylib"
 test -d "$unpacked/python"
 test -x "$unpacked/python/bin/uv"
 # shellcheck disable=SC1091
@@ -49,18 +50,7 @@ uv=(env -i PATH=/nonexistent HOME="$uv_check" "$unpacked/python/bin/uv"
 
 if [[ "$platform" == linux-* ]]; then
   "$repo/scripts/check-linux-abi.sh" "$unpacked"
-  test -f "$unpacked/licenses/bubblewrap-LGPL-2.1-or-later.txt"
-  test -f "$unpacked/licenses/libcap-license.txt"
-  dynamic="$(readelf -dW "$unpacked/$jail_lib")"
-  if grep -q 'libcap' <<<"$dynamic"; then
-    echo 'libvisjail must statically link libcap' >&2
-    exit 1
-  fi
-  symbols="$(nm -D "$unpacked/$jail_lib")"
-  grep -q ' visjail_spawn$' <<<"$symbols"
-else
-  symbols="$(nm -gU "$unpacked/$jail_lib")"
-  grep -q '_visjail_spawn$' <<<"$symbols"
+
 fi
 
 if [[ -n "$worker" ]]; then

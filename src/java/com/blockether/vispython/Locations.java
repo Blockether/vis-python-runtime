@@ -45,7 +45,12 @@ public final class Locations {
       setting = env(HOME_ENV);
     }
     if (setting != null && !setting.isBlank()) {
-      return Path.of(JailPolicy.expandHome(setting.trim())).toAbsolutePath().toString();
+      String path = setting.trim();
+      String home = System.getProperty("user.home");
+      if (home != null && (path.equals("~") || path.startsWith("~/"))) {
+        path = home + path.substring(1);
+      }
+      return Path.of(path).toAbsolutePath().toString();
     }
     String home = System.getProperty("user.home");
     return home == null || home.isBlank() ? null : Path.of(home, ".vis").toAbsolutePath().toString();
@@ -89,19 +94,6 @@ public final class Locations {
     }
     Path vendored = Path.of(libraryPath).toAbsolutePath().getParent().resolve("python");
     return Files.isDirectory(vendored) ? vendored.toString() : null;
-  }
-
-  /** The process-jail cdylib beside the resolved CPython cdylib, or null. */
-  public static String jail(String libraryPath) {
-    if (libraryPath == null) {
-      return null;
-    }
-    Path root = Path.of(libraryPath).toAbsolutePath().getParent();
-    String platform = Native.platform();
-    String name = platform.startsWith("windows-") ? "visjail.dll"
-        : platform.startsWith("darwin-") ? "libvisjail.dylib" : "libvisjail.so";
-    Path candidate = root.resolve(name);
-    return Files.isRegularFile(candidate) ? candidate.toString() : null;
   }
 
   /**

@@ -43,7 +43,6 @@ if [ "${VIS_PYTHON_SYSTEM:-0}" = "1" ]; then
      -o "$out/$lib" \
      "$here/vispython.c" \
      $($pycfg --ldflags --embed)
-  "$repo/native/visjail/build.sh"
   echo "$out/$lib"
   exit 0
 fi
@@ -129,7 +128,5 @@ cc "${cc_arch[@]}" -O2 -fPIC -shared -pthread -Wall -Wextra \
    -o "$out/$lib" \
    "$here/vispython.c" \
    -L"$home/lib" -lpython"$minor" $dl_lib -Wl,-rpath,"$rpath"
-
-"$repo/native/visjail/build.sh"
 
 echo "$out/$lib"

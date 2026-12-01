@@ -66,11 +66,6 @@ try {
     $library = Join-Path $stage 'vispython.dll'
     & cl.exe /nologo /std:c11 /LD /MD /O2 /W4 /D_CRT_SECURE_NO_WARNINGS "/I$pythonHome/include" "/Fo$stage/vispython.obj" "/Fe$library" (Join-Path $PSScriptRoot 'vispython.c') /link "/LIBPATH:$pythonHome/libs" "python$minor.lib"
     if (-not (Test-Path -LiteralPath $library -PathType Leaf)) { throw 'MSVC produced no vispython.dll' }
-    & (Join-Path $repo 'native/visjail/build.ps1') -OutputDirectory $stage
-    $jail = Join-Path $stage 'visjail.dll'
-    if (-not (Test-Path -LiteralPath $jail -PathType Leaf)) { throw 'MSVC produced no visjail.dll' }
-    $helper = Join-Path $stage 'visjail-ui.exe'
-    if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) { throw 'MSVC produced no visjail-ui.exe' }
     Get-ChildItem -LiteralPath $pythonHome -Directory -Recurse -Filter '__pycache__' |
         Remove-Item -Recurse -Force
     $null = New-Item -ItemType Directory -Path (Split-Path $out) -Force
@@ -79,8 +74,6 @@ try {
     Move-Item -LiteralPath $pythonHome -Destination (Join-Path $out 'python')
     Move-Item -LiteralPath $licenses -Destination (Join-Path $out 'licenses')
     Move-Item -LiteralPath $library -Destination (Join-Path $out 'vispython.dll')
-    Move-Item -LiteralPath $jail -Destination (Join-Path $out 'visjail.dll')
-    Move-Item -LiteralPath $helper -Destination (Join-Path $out 'visjail-ui.exe')
     Write-Output (Join-Path $out 'vispython.dll')
 }
 finally {

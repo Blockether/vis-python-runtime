@@ -57,7 +57,7 @@
            [{"vis" ["GLIBC_2.35"] "vis-python-worker" ["GLIBC_2.36"]} 1
             "vis-python-worker requires"] [{"vis-tui" ["GLIBC_2.38"]} 1 "vis-tui requires"]
            [{"python/lib/lib-dynload/_ssl.so" ["GLIBC_2.36"]} 1 "_ssl.so requires"]
-           [{"libvisjail.so" ["GLIBC_ABI_DT_RELR"]} 1 "GLIBC_ABI_DT_RELR"]
+           [{"libvispython.so" ["GLIBC_ABI_DT_RELR"]} 1 "GLIBC_ABI_DT_RELR"]
            [{"libvispython.so" ["GLIBC_3.0"]} 1 "GLIBC_3.0"] [{"broken.so" nil} 1 ".versions"]
            [{} 1 "no ELF files found"]]]
     (testing (pr-str files)

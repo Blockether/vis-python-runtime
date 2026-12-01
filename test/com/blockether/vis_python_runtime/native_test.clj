@@ -31,24 +31,6 @@
            (runtime/use-library! (str lib))
            (is (= {:source :configured :path (str lib)} (runtime/resolve-library)))
            (finally (runtime/use-library! nil)))))
-  (testing "the process enforcer is a sibling cdylib, never a PATH lookup"
-    (let [dir
-          (temp-dir "vis-native-jail")
-
-          lib
-          (io/file (str dir) (runtime/library-name))
-
-          jail
-          (io/file
-            (str dir)
-            (if (= "Mac OS X" (System/getProperty "os.name")) "libvisjail.dylib" "libvisjail.so"))]
-
-      (spit lib "cdylib")
-      (is (nil? (runtime/resolve-jail {:path (str lib)})))
-      (spit jail "cdylib")
-      (if (.startsWith (runtime/platform) "windows-")
-        (is (nil? (runtime/resolve-jail {:path (str lib)})) "Windows has no OS jail")
-        (is (= (.getAbsolutePath jail) (runtime/resolve-jail {:path (str lib)}))))))
   (testing "a named path that holds no library is a refusal naming it"
     (try (runtime/use-library! (str (temp-dir "vis-native-empty")))
          (is (thrown? VisPythonException (runtime/resolve-library)))

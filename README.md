@@ -6,8 +6,7 @@ bundles its own interpreter and is used by [Vis](https://github.com/Blockether/v
 **Released platforms:** Linux x64/arm64 and macOS x64/arm64.
 You need JDK 22 or newer; builds and release tests use JDK 25. Linux requires
 glibc 2.35 or newer. Windows support is still in development: CI and releases
-do not build or publish Windows archives. The [Windows guide](doc/windows-jail.md)
-describes the experimental source implementation, not a supported release.
+do not build or publish Windows archives.
 
 ## Start here
 
@@ -18,7 +17,6 @@ library from its `python/` tree. No system Python installation is required.
 
 - **[Java and Clojure quickstarts](doc/getting-started.md)** — installation, working examples, and expected output.
 - **[Embedding guide](doc/embedding.md)** — execution APIs, callbacks, session lifecycle, errors, and confinement.
-- **[Experimental Windows isolation](doc/windows-jail.md)** — source-only copied inputs, private workspaces, process cleanup, and security limits.
 - **API reference:** download the documentation ZIP from the release, extract it,
   and open `index.html` for searchable **Javadoc** and **Codox** references.
   The release also includes a standard Javadoc jar for IDEs.

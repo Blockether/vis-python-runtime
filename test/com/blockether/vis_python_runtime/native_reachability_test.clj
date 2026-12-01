@@ -13,7 +13,7 @@
   (:require [clojure.data.json :as json]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]])
-  (:import [com.blockether.vispython Interpreter Jail Sources WindowsJail]
+  (:import [com.blockether.vispython Interpreter Sources]
            [java.lang.foreign FunctionDescriptor MemoryLayout]))
 
 (def ^:private metadata-file
@@ -60,9 +60,6 @@
           (into (sorted-set)
                 (map (comp pr-str shape))
                 (concat (vals (boundary Interpreter "SIGNATURES"))
-                        (vals (boundary Jail "SIGNATURES"))
-                        (vals (boundary Jail "OPTIONAL_SIGNATURES"))
-                        (vals (boundary WindowsJail "SIGNATURES"))
                         (vals (boundary (Class/forName "com.blockether.vispython.WindowsLibrary")
                                         "SIGNATURES"))))
 

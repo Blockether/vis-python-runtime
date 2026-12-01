@@ -20,15 +20,9 @@ Released platform tags are `linux-x64`, `linux-arm64`, `darwin-x64`, and
 archive. Windows support is still in development; no Windows archive is published
 by this release.
 
-The Windows examples below are for experimental source builds on Windows 11 or
-Windows Server 2022 x64. Such builds need `vispython.dll`, `visjail.dll`, the native
-worker and the matching `python/` tree together. They are not a supported release.
-
-The examples below embed trusted Python. To isolate a separate Windows program,
-follow [Run isolated Windows programs](windows-jail.md), which explains its
-private-copy model and limits. Unix `JailPolicy` requests are not translated on
-Windows. Read [embedding and confinement](embedding.md) before running untrusted
-code.
+The Windows examples require a source build on Windows 11 or Windows Server 2022 x64.
+Keep `vispython.dll`, the native worker, and the `python/` tree together.
+Read [embedding and confinement](embedding.md) before running untrusted code.
 
 Start the JVM with `--enable-native-access=ALL-UNNAMED`. This is required for the
 JDK Foreign Function & Memory calls, not an instruction to weaken Python policy.

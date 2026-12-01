@@ -112,7 +112,7 @@ on a `gather`, the gather stops too: slots that have not started never run, and
 every running slot gets the same `KeyboardInterrupt`. It is not a hard timeout. A
 host that requires a hard deadline needs control of the worker process as well.
 
-## Confinement has two layers
+## Embedded interpreter confinement
 
 **Embedded-runtime policy:** `confine` / `confine!` applies filesystem roots in
 native runtime state and blocks restricted process/FFI operations through the
@@ -122,27 +122,7 @@ allowed roots. Two empty root lists remove filesystem confinement. `network` /
 selection belongs to the host's network proxy. `threads` / `threads!` controls
 thread and runtime-pool limits.
 
-**OS child-process policy:** `Jail.spawn` / `spawn-process!` uses Seatbelt on macOS
-and the bundled Linux namespace enforcer on Linux. Check `Jail.unsupportedReason`
-or `jail-unsupported-reason` before relying on that path-based policy. A policy
-`:owner` marks each confined process; on macOS `end-confined-processes!` ends
-every live process with that owner, also one that left its spawner's tree.
-A `SocketDirectory` / `:socket-dir` gives each confined child its own directory
-where it can bind and dial Unix sockets, and puts its path in an environment
-variable that the host names. The runtime deletes the directory when the child
-exits; `end-confined-processes!` with the same value deletes what a killed
-spawner left.
-On macOS, `loopback-peer-confined?` tells a server whether a confined process of
-another owner holds an accepted loopback connection. `jail-signal-scoped?` is true
-when a confined child can signal only its own descendants: always on macOS, and on
-Linux with Landlock ABI 6 (kernel 6.12).
-
-On Windows, use [`WindowsJail` / `windows-jail`](windows-jail.md). This separate
-contract uses a low-privilege AppContainer, copied read-only application files
-and private writable directories, with network capabilities disabled. It does
-not translate Unix path grants or deny lists into Windows ACL edits. Unsupported
-path-policy requests still fail rather than launch without enforcement. An
-embedded Windows session alone is not an OS-confined worker.
+This runtime does not confine child processes. Vis uses a separate OS process jail.
 
 The runtime is not a virtual machine, and a session name alone is not a security
 boundary. Review the native packages and host capabilities you expose. Do not
