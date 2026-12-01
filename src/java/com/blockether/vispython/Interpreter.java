@@ -36,8 +36,8 @@ import java.util.function.Supplier;
  * <p>Sessions have separate globals, but share one interpreter, imported modules,
  * the GIL, and process policy. A session is not a process or a security boundary.
  * Set filesystem, network, and thread policy before installing guest runtime
- * modules or executing untrusted code. OS-level child-process confinement is a
- * separate {@link Jail} capability and is unavailable on Windows.
+ * modules or executing untrusted code. The embedding host is responsible for
+ * OS-level child-process confinement.
  *
  * <p>Execution uses the calling thread; native entry points take the GIL.
  * A host callback releases the GIL, so callbacks can arrive concurrently on
