@@ -2138,9 +2138,13 @@ def __vis_host_exception_state__(state):
 def __vis_install_concurrent_wait__():
     import concurrent.futures as futures
 
-    original = futures.wait
-    if getattr(original, "__vis_host_tasks__", False):
+    current = futures.wait
+    # Each session of one process has its own HostTask class and host bridge, and the
+    # sessions share this module. So the wait of the session that runs the block replaces
+    # the wait of another session, and all of them call the same original function.
+    if getattr(current, "__vis_host_task_type__", None) is HostTask:
         return
+    original = getattr(current, "__vis_original_wait__", current)
 
     def wait(fs, timeout=None, return_when=futures.ALL_COMPLETED):
         from concurrent.futures._base import DoneAndNotDoneFutures
@@ -2152,35 +2156,57 @@ def __vis_install_concurrent_wait__():
             raise ValueError("Invalid return_when value")
         deadline = None if timeout is None else __vis_time__.monotonic() + timeout
         done = set()
-        while pending:
-            host = [task for task in pending if isinstance(task, HostTask)]
-            local = pending - set(host)
-            requests = [(task._id, {"observation": True}) for task in host if task._outcome is None]
-            outcomes = iter(__vis_task_rpc__("_task_await_batch", requests) if requests else ())
-            failed = False
-            for task in host:
-                outcome = task._outcome
-                if outcome is None:
-                    outcome = task._observe(next(outcomes), read=False)
-                if outcome["state"] != "running":
-                    done.add(task)
-                    failed |= __vis_host_exception_state__(outcome["state"])
-            local_done = original(local, timeout=0).done
-            done.update(local_done)
-            pending.difference_update(done)
-            if not pending or (done and return_when == futures.FIRST_COMPLETED):
-                break
-            if return_when == futures.FIRST_EXCEPTION and (
-                failed or any(not task.cancelled() and task.exception() is not None for task in local_done)
-            ):
-                break
-            delay = 0.02 if deadline is None else min(0.02, deadline - __vis_time__.monotonic())
-            if delay <= 0:
-                break
-            __vis_time__.sleep(delay)
+        # A wait that can block registers one token for each Task. The host then
+        # stops the clock of the block until the Task ends or this wait leaves.
+        # A poll (timeout 0) registers nothing.
+        blocking = timeout is None or timeout > 0
+        tokens = {}
+
+        def options(task):
+            if not blocking:
+                return {"observation": True}
+            if task not in tokens:
+                tokens[task] = next(__vis_wait_serial__)
+            return {"token": tokens[task], "observation": True}
+
+        try:
+            while pending:
+                host = [task for task in pending if isinstance(task, HostTask)]
+                local = pending - set(host)
+                requests = [(task._id, options(task)) for task in host if task._outcome is None]
+                outcomes = iter(__vis_task_rpc__("_task_await_batch", requests) if requests else ())
+                failed = False
+                for task in host:
+                    outcome = task._outcome
+                    if outcome is None:
+                        outcome = task._observe(next(outcomes), read=False)
+                    if outcome["state"] != "running":
+                        done.add(task)
+                        failed |= __vis_host_exception_state__(outcome["state"])
+                local_done = original(local, timeout=0).done
+                done.update(local_done)
+                pending.difference_update(done)
+                if not pending or (done and return_when == futures.FIRST_COMPLETED):
+                    break
+                if return_when == futures.FIRST_EXCEPTION and (
+                    failed or any(not task.cancelled() and task.exception() is not None for task in local_done)
+                ):
+                    break
+                delay = 0.02 if deadline is None else min(0.02, deadline - __vis_time__.monotonic())
+                if delay <= 0:
+                    break
+                __vis_time__.sleep(delay)
+        finally:
+            if tokens:
+                __vis_task_rpc__(
+                    "_task_await_batch",
+                    [(task._id, {"token": token, "leave": True}) for task, token in tokens.items()],
+                )
         return DoneAndNotDoneFutures(done, pending)
 
     wait.__vis_host_tasks__ = True
+    wait.__vis_host_task_type__ = HostTask
+    wait.__vis_original_wait__ = original
     futures.wait = wait
 
 

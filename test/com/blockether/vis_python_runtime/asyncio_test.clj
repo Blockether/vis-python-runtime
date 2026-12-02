@@ -345,6 +345,46 @@ print('bounded')")]
     (is (= "bounded" (out answer)))))
 
 (harness/defbuilt-test
+  blocking-concurrent-wait-registers-and-leaves-test
+  ;; Regression, user report: a blocking `concurrent.futures.wait` on a host Task sent no
+  ;; token, so the host kept the clock of the block running and stopped the block.
+  (let [answer (block (tools)
+                      "from concurrent.futures import wait
+calls = []
+def bridge(op, *args):
+    if op == '_task_await_batch':
+        calls.extend(options for _, options in args[0])
+        return [{'state': 'running'} for _ in args[0]]
+    return {'state': 'running'}
+globals()['__vis_task_rpc__'] = bridge
+task = __vis_task_handle__({'id': 'slow', 'name': 'slow'})
+assert wait([task], timeout=0) == (set(), {task})
+assert calls == [{'observation': True}], calls
+calls.clear()
+assert wait([task], timeout=.07) == (set(), {task})
+reads, leave = calls[:-1], calls[-1]
+token = reads[0]['token']
+assert len(reads) >= 2 and all(read == {'token': token, 'observation': True} for read in reads), calls
+assert leave == {'token': token, 'leave': True}, calls
+print('registered')")]
+    (is (nil? (:error answer)) (pr-str answer))
+    (is (= "registered" (out answer)))))
+
+(harness/defbuilt-test
+  concurrent-wait-follows-the-session-of-the-block-test
+  ;; The first session of a process kept its `concurrent.futures.wait`. A Task of a later
+  ;; session then failed with `AttributeError: _condition`.
+  (let [code "from concurrent.futures import wait
+globals()['__vis_task_rpc__'] = lambda op, *args: [{'state': 'running'} for _ in args[0]]
+task = __vis_task_handle__({'id': 'slow', 'name': 'slow'})
+assert wait([task], timeout=0) == (set(), {task})
+print('own')"]
+    (doseq [session [(tools) (tools)]]
+      (let [answer (block session code)]
+        (is (nil? (:error answer)) (pr-str answer))
+        (is (= "own" (out answer)))))))
+
+(harness/defbuilt-test
   cancel-direct-await-requests-owned-task-interrupt-test
   (let [answer (block (tools)
                       "import asyncio
