@@ -3,13 +3,63 @@ name: GitHub Release
 on:
   push:
     tags: ["v*"]
+  # auto-release.yml calls this workflow for each tested change on main
+  # and for each tag that has no complete release.
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag, for example v0.5.33.
+        required: true
+        type: string
+  # Run again for an existing tag, for example after a failed upload.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v0.5.33.
+        required: true
+        type: string
 
 permissions:
   contents: write
 
+# One build per tag. A second request for the same tag waits and uploads again.
+concurrency:
+  group: runtime-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
+  # Under the per-tag lock: resolve the tag to one commit, and skip a release
+  # that is already complete.
+  check:
+    name: check the release
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.check.outputs.sha }}
+      needed: ${{ steps.check.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha="$(git ls-remote origin "refs/tags/$RELEASE_TAG" "refs/tags/$RELEASE_TAG^{}" | tail -n1 | cut -f1)"
+          test -n "$sha" || { echo "No tag $RELEASE_TAG." >&2; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          rc=0; scripts/release-complete.sh "$RELEASE_TAG" || rc=$?
+          case "$rc" in
+            0) echo "needed=false" >> "$GITHUB_OUTPUT"; echo "$RELEASE_TAG is complete." ;;
+            1) echo "needed=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+
   native:
     name: package ${{ matrix.platform }}
+    needs: check
+    if: needs.check.outputs.needed == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -25,9 +75,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.check.outputs.sha }}
       - name: Verify tag matches VIS_PYTHON_VERSION
         shell: bash
-        run: test "v$(tr -d '\r\n' < VIS_PYTHON_VERSION)" = "$GITHUB_REF_NAME"
+        run: test "v$(tr -d '\r\n' < VIS_PYTHON_VERSION)" = "$RELEASE_TAG"
       - name: Verify Rosetta for the x64 build
         if: matrix.platform == 'darwin-x64'
         run: /usr/bin/arch -x86_64 /usr/bin/uname -m | grep -qx x86_64
@@ -70,11 +122,15 @@ jobs:
 
   jar:
     name: package JVM API
+    needs: check
+    if: needs.check.outputs.needed == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.check.outputs.sha }}
       - name: Verify tag matches VIS_PYTHON_VERSION
-        run: test "v$(tr -d '\r\n' < VIS_PYTHON_VERSION)" = "$GITHUB_REF_NAME"
+        run: test "v$(tr -d '\r\n' < VIS_PYTHON_VERSION)" = "$RELEASE_TAG"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -98,59 +154,66 @@ jobs:
           path: target/vis-python-runtime.jar
           if-no-files-found: error
 
-  # Windows support is not released yet; do not build or publish Windows assets.
-#   windows:
-#     name: package windows-x64
-#     runs-on: windows-2022
-#     timeout-minutes: 40
-#     defaults:
-#       run:
-#         shell: pwsh
-#     steps:
-#       - uses: actions/checkout@v6
-#       - name: Verify tag matches VIS_PYTHON_VERSION
-#         run: |
-#           if ("v$((Get-Content VIS_PYTHON_VERSION -Raw).Trim())" -ne $env:GITHUB_REF_NAME) {
-#             throw 'Release tag does not match VIS_PYTHON_VERSION'
-#           }
-#       - name: Configure MSVC for x64
-#         run: ./scripts/setup-msvc.ps1
-#       - uses: ./.github/actions/setup-graalvm-25
-#       - uses: DeLaGuardo/setup-clojure@13.6.1
-#         with:
-#           cli: latest
-#       - name: Build the Windows runtime libraries
-#         run: ./native/vispython/build.ps1
-#       - name: Compile the Java API
-#         run: clojure -T:build javac
-#       - name: Build the Windows native worker
-#         run: clojure -T:build worker-image
-#       - name: Test the Windows runtime
-#         run: ./scripts/test-windows.ps1
-#       - name: Package the Windows runtime
-#         run: clojure -T:build platform-archive :platform windows-x64
-#       - name: Verify the extracted Windows archive
-#         run: ./scripts/verify-platform-archive.ps1
-#       - name: Test the extracted Windows runtime
-#         run: |
-#           $env:VIS_PYTHON_NATIVE_PATH = (Resolve-Path 'target/archive-check-windows-x64').Path
-#           ./scripts/test-windows.ps1
-#       - uses: actions/upload-artifact@v6
-#         with:
-#           name: windows-x64
-#           path: target/vis-python-runtime-windows-x64-*.tar.gz
-#           if-no-files-found: error
+  # Windows: no release archive. scripts/test-windows.ps1 is the Windows build check.
 
   release:
     name: publish GitHub Release assets
-    needs: [native, jar]
+    needs: [check, native, jar]
     runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
+      # The workflow commit holds scripts/release-complete.sh; an older tag can lack it.
+      - uses: actions/checkout@v6
       - uses: actions/download-artifact@v7
         with:
           path: release-assets
           merge-multiple: true
+      - name: Verify the tag and the seven assets
+        run: |
+          test "$(git ls-remote origin "refs/tags/$RELEASE_TAG" "refs/tags/$RELEASE_TAG^{}" | tail -n1 | cut -f1)" = "${{ needs.check.outputs.sha }}"
+          scripts/release-complete.sh --expected "$RELEASE_TAG" | sort > expected
+          find release-assets -type f -size +0 -printf '%f\n' | sort > actual
+          diff expected actual
+      # Check again just before the upload: a rerun of this job or another run can
+      # have completed the release. Upload only the missing or broken assets.
+      - id: missing
+        name: Select the missing assets
+        run: |
+          rc=0; scripts/release-complete.sh "$RELEASE_TAG" > missing || rc=$?
+          case "$rc" in
+            0) echo "upload=false" >> "$GITHUB_OUTPUT"; echo "$RELEASE_TAG is complete." ;;
+            1) mkdir upload; while read -r name; do cp "release-assets/$name" upload/; done < missing
+               echo "upload=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
       - uses: softprops/action-gh-release@v3
+        if: steps.missing.outputs.upload == 'true'
         with:
-          files: release-assets/*
+          tag_name: ${{ env.RELEASE_TAG }}
+          files: upload/*
           generate_release_notes: true
+      - name: Verify the published release and its tag
+        run: |
+          scripts/release-complete.sh "$RELEASE_TAG"
+          test "$(git ls-remote origin "refs/tags/$RELEASE_TAG" "refs/tags/$RELEASE_TAG^{}" | tail -n1 | cut -f1)" = "${{ needs.check.outputs.sha }}"
+
+  # scripts/plan-release.sh stops automatic repairs of a tag after three failed
+  # builds. A cancelled run is not a failed build.
+  record-failure:
+    name: record the failed build
+    needs: [check, native, jar, release]
+    if: ${{ !cancelled() && failure() && needs.check.outputs.needed == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - env:
+          SHA: ${{ needs.check.outputs.sha }}
+        run: |
+          git fetch --quiet origin "+refs/notes/*:refs/notes/*"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            notes --ref=release-attempts append -m "$RELEASE_TAG $(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SHA"
+          git push --quiet origin refs/notes/release-attempts

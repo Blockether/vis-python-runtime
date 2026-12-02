@@ -1,0 +1,49 @@
+name: Release on change
+
+# Each product change on main gets a complete GitHub Release after CI passes on it.
+# scripts/plan-release.sh reads the state of main, the tags, the releases and CI
+# on each run. It builds a tag again when its release is not complete, and it
+# adds one to the patch version when a change did not set VIS_PYTHON_VERSION.
+# Tags that GITHUB_TOKEN pushes start no workflow, so this workflow calls release.yml.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+# One plan at a time. A newer run that replaces a pending run reads the same state.
+concurrency:
+  group: release-on-change
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: plan the release
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/plan-release.sh
+
+  release:
+    name: release
+    needs: plan
+    if: needs.plan.outputs.tag != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
