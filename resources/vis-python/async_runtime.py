@@ -53,7 +53,7 @@ __vis_real_open__ = __vis_survivor__("__vis_real_open__", lambda: __vis_builtins
 # but occupancy still is: the descriptor table is shared with the whole JVM
 # (classpath jars, the HTTP server, SQLite, git spawns, the provider auth
 # sockets), and the first casualty of exhausting it is not Python — with no
-# descriptor left `ProcessBuilder` cannot fork, every later `shell` dies on the
+# descriptor left `ProcessBuilder` cannot fork, every later `bash` dies on the
 # JDK's misleading "spawn helper / JDK version mismatch" text, and the session is
 # wedged for good (vis session 7d3f9026). So an `open` that would take the
 # process past the ceiling is refused HERE instead, as an ordinary `OSError` that
@@ -111,8 +111,8 @@ def __vis_fd_admit__():
         + str(__vis_max__)
         + ". A file or socket you DROP is closed for you, so what fills the table"
         " is what is still held — a list of open handles, an HTTP response whose"
-        " body is never read, a shell left running. Close what you keep (`with"
-        " open(p) as f:`), and `sh.stop()` the shells you are done with."
+        " body is never read, a process left running. Close what you keep (`with"
+        " open(p) as f:`), and `sh.cancel()` the processes you are done with."
         " VIS_PY_MAX_OPEN_FILES raises the ceiling.",
     )
 
@@ -358,7 +358,7 @@ class __vis_Call__:
     # ALWAYS a single-expression use of that ONE call's result — there is no
     # concurrency to forfeit (unlike a batchable set of calls), so we settle it
     # synchronously right here instead of raising 'not subscriptable'. This kills
-    # the `shell(...)["out"]` / `run_tests(...)["output"]` papercut. We deliberately
+    # the `bash(...)["out"]` / `run_tests(...)["output"]` papercut. We deliberately
     # do NOT add `__iter__`: iteration is exactly the batch-me-instead case the
     # loud repr must keep nudging toward `await gather(...)`.
     def __getitem__(self, k):
@@ -610,7 +610,7 @@ class __VisShellLogs__:
 class __VisShell__(__VisResult__):
     # Result and log pages are data. This optional function keeps paging on the
     # same process generation without placing private transport keys in the map.
-    __vis_shell_ops__ = frozenset(("shell", "_shell_logs", "_shell_type"))
+    __vis_shell_ops__ = frozenset(("bash", "_bash_logs", "_bash_type"))
     __vis_shell_route__ = None
 
     def __vis_op__(self, name, args):
@@ -673,14 +673,14 @@ class __VisShell__(__VisResult__):
         # text. Tail-clipping that text is common at the print boundary, so a slice
         # addresses `out` directly while every string key and ordinary dict operation
         # keeps mapping semantics. Other shell stages stay nonsliceable result maps.
-        if isinstance(__vis_key__, slice) and dict.get(self, "op") == "_shell_logs":
+        if isinstance(__vis_key__, slice) and dict.get(self, "op") == "_bash_logs":
             return dict.__getitem__(self, "out")[__vis_key__]
         return super().__getitem__(__vis_key__)
 
     def __vis_log_text_concat__(self, other, reverse):
         # A heading + log page is the unsliced twin of heading + page[-n:]. Preserve
         # the status map everywhere else; only string concatenation reads its payload.
-        if dict.get(self, "op") != "_shell_logs" or not isinstance(other, str):
+        if dict.get(self, "op") != "_bash_logs" or not isinstance(other, str):
             return NotImplemented
         out = dict.__getitem__(self, "out")
         return other + out if reverse else out + other
@@ -694,7 +694,7 @@ class __VisShell__(__VisResult__):
     def __vis_attr_subject__(self):
         # Every stage of the shell family answers the same map, so the op that
         # produced this one does not narrow the shape the hint describes.
-        return "'shell' result"
+        return "'bash' result"
 
     def __getattr__(self, __vis_name__):
         # A LOG PAGE carries its payload as text, so the read-only string methods
@@ -705,7 +705,7 @@ class __VisShell__(__VisResult__):
         # what `sh.wait(30)["out"]` does), and mapping names keep their dict meaning.
         if (
             __vis_name__ in self.__vis_log_text_reads__
-            and dict.get(self, "op") == "_shell_logs"
+            and dict.get(self, "op") == "_bash_logs"
         ):
             __vis_out__ = dict.get(self, "out")
             if isinstance(__vis_out__, str):
@@ -713,7 +713,7 @@ class __VisShell__(__VisResult__):
         return super().__getattr__(__vis_name__)
 
     def __vis_log_page__(self, __vis_args__):
-        __vis_page__ = self.__vis_op__("_shell_logs", __vis_args__)
+        __vis_page__ = self.__vis_op__("_bash_logs", __vis_args__)
         __vis_page__.__vis_logs_spec__ = dict(__vis_args__)
         if "__vis_shell_route__" in self.__dict__:
             __vis_page__.__vis_shell_route__ = self.__vis_shell_route__
@@ -1080,7 +1080,7 @@ def __vis_settle_call__(__vis_c__):
 
 async def __vis_wait_thread_task__(task):
     try:
-        return await task
+        return await task._await_owned()
     except __vis_cancelled_type__():
         if not task.done():
             task.cancel()
@@ -2221,7 +2221,7 @@ class SubagentTask(HostTask):
         return super().__getattr__(name)
 
 
-class ShellTask(HostTask):
+class BashTask(HostTask):
     __slots__ = ()
 
     def __init__(self, row):
@@ -2230,7 +2230,7 @@ class ShellTask(HostTask):
         self._set_snapshot(row["snapshot"])
 
     def _set_snapshot(self, value):
-        self._snapshot = __VisShell__({"op": "shell", **value})
+        self._snapshot = __VisShell__({"op": "bash", **value})
         self._snapshot.__vis_shell_route__ = self._shell_op
 
     def _decode(self, value):
@@ -2243,7 +2243,7 @@ class ShellTask(HostTask):
             # A wait sees the end without reading the result. The fields must show it too.
             value = observed.get("snapshot")
             if not isinstance(value, dict):
-                value = self._shell_op("__vis_shell_snapshot__", {"task_id": self._id})
+                value = self._shell_op("__vis_bash_snapshot__", {"task_id": self._id})
             self._set_snapshot(value)
         return observed
 
@@ -2265,10 +2265,10 @@ class ShellTask(HostTask):
 
     def type(self, text, is_enter=True):
         if not isinstance(text, str):
-            raise TypeError("shell `text` must be a string.")
+            raise TypeError("bash `text` must be a string.")
         if not isinstance(is_enter, bool):
-            raise TypeError("shell `is_enter` must be a bool.")
-        __vis_settle__(self._shell_op("_shell_type", {
+            raise TypeError("bash `is_enter` must be a bool.")
+        __vis_settle__(self._shell_op("_bash_type", {
             "text": text, "is_enter": is_enter,
         }))
         return self
@@ -2277,17 +2277,23 @@ class ShellTask(HostTask):
         """Read the current process state without waiting for it to exit."""
         if self._outcome is not None:
             return self._snapshot
-        value = self._shell_op("__vis_shell_snapshot__", {"task_id": self._id})
+        value = self._shell_op("__vis_bash_snapshot__", {"task_id": self._id})
         if value.get("status") == "running" and self._snapshot.get("already_running"):
             value = {**value, "already_running": True}
-        result = __VisShell__({"op": "shell", **value})
+        result = __VisShell__({"op": "bash", **value})
         result.__vis_shell_route__ = self._shell_op
         return result
+
+    def __await__(self):
+        # An unbounded wait on a process that never exits stops the whole turn.
+        raise TypeError(
+            "A bash handle is not awaitable. Use wait(sh, timeout=seconds), then read sh.exit and sh.out."
+        )
 
     def __getattr__(self, name):
         if name == "wait":
             raise AttributeError(
-                "Use await asyncio.wait([task], timeout=seconds), then read the fields on task."
+                "Use wait(sh, timeout=seconds), then read the fields of sh."
             )
         if name.startswith("_"):
             return super().__getattr__(name)
@@ -2309,18 +2315,18 @@ def __vis_task_handle__(row):
     ident = row["id"]
     task = __vis_host_tasks__.get(ident)
     if task is None:
-        base = {"shell": ShellTask, "subagent": SubagentTask}.get(row.get("kind"), HostTask)
+        base = {"bash": BashTask, "subagent": SubagentTask}.get(row.get("kind"), HostTask)
         cls = __vis_host_task_types__.get(base)
         if cls is None:
             cls = type(base.__name__, (base, std_asyncio.Task), {})
             __vis_host_task_types__[base] = cls
         task = cls(ident, row["name"]) if base is HostTask else cls(row)
         task._cancel_on_await = row.get("cancel_on_await", True)
-        if isinstance(task, ShellTask) and row["snapshot"].get("already_running"):
+        if isinstance(task, BashTask) and row["snapshot"].get("already_running"):
             task._cancel_on_await = False
         task._view_watch = row.get("readiness") == "view"
         __vis_host_tasks__[ident] = task
-    elif isinstance(task, ShellTask) and "token" in row and not task.done():
+    elif isinstance(task, BashTask) and "token" in row and not task.done():
         task._set_snapshot(row["snapshot"])
     return task
 
@@ -3441,8 +3447,8 @@ class __vis_AsyncioMeta__(type):
         "start_unix_server": "the sandbox does not serve asyncio sockets",
         "StreamReader": "streams need a selector loop",
         "StreamWriter": "streams need a selector loop",
-        "create_subprocess_exec": "guest processes are never spawned - use `shell(...)`",
-        "create_subprocess_shell": "guest processes are never spawned - use `shell(...)`",
+        "create_subprocess_exec": "guest processes are never spawned - use `bash(...)`",
+        "create_subprocess_shell": "guest processes are never spawned - use `bash(...)`",
         "run_forever": "nothing runs a loop - drive a coroutine with `asyncio.run(...)`",
         "call_soon": "no loop schedules callbacks - call it, or `await` a coroutine",
         "call_soon_threadsafe": "no loop schedules callbacks - complete an `asyncio.Future`",
@@ -3776,8 +3782,8 @@ def __vis_publish_tool__(fn, nm):
 def __vis_deferred__(realfn, nm="tool"):
     def __vis_tool__(*a, **k):
         if (globals().get("__vis_task_tools__") or {}).get(nm):
-            if nm == "shell" and (len(a) > 1 or (a and not isinstance(a[0], str))):
-                raise TypeError("shell takes one string command and keyword options.")
+            if nm == "bash" and (len(a) > 1 or (a and not isinstance(a[0], str))):
+                raise TypeError("bash takes one string command and keyword options.")
             return __vis_start_host_task__(nm, a, k)
         if nm == "council.changed":
             # Registration already returns the host Task. Do not defer it or start another Task.
@@ -4931,7 +4937,7 @@ def __vis_normalize_module__(tree, flags):
     # (thunks only, no `__vis_pyify__` walk) because a loop body is hot code;
     # TOP-LEVEL keeps full `__vis_settle__`, which also rebuilds foreign proxies.
     # A call in EXPRESSION position still defers — that is the seam `gather`
-    # needs, so `hs = [shell(c) for c in cmds]` still batches — and so does every
+    # needs, so `hs = [bash(c) for c in cmds]` still batches — and so does every
     # statement inside an `async def`: a coroutine is where HOLDING an awaitable
     # (`t = asyncio.to_thread(f, x)` ... `await gather(t, u)`) is the idiom, and
     # `await` is right there to spend it. The ONE statement that settles ANYWAY is
@@ -4993,8 +4999,8 @@ def __vis_normalize_module__(tree, flags):
     # spans)` died with "expected str instance, __vis_Call__ found". An element
     # that holds a call now settles where it is written, at every depth of such a
     # literal. The calls that BATCH or only STORE their elements keep the thunks,
-    # as `hs = [shell(c) for c in cmds]` does, so `gather(*(shell(c) for c in
-    # cmds))`, `hs.extend(...)` and `jobs.append((k, shell(c)))` still batch.
+    # as `hs = [bash(c) for c in cmds]` does, so `gather(*(bash(c) for c in
+    # cmds))`, `hs.extend(...)` and `jobs.append((k, bash(c)))` still batch.
     # Settling early anywhere else costs concurrency at most: `gather` hands a
     # plain value straight back.
     __vis_keep__ = {

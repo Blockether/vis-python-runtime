@@ -390,16 +390,18 @@ def bridge(op, *args):
     return state(args[0])
 globals()['__vis_task_rpc__'] = bridge
 expired = __vis_task_handle__({'id': 'missing', 'name': 'expired'})
-attached = __vis_task_handle__({'id': 'attached', 'name': 'attached shell', 'kind': 'shell',
+attached = __vis_task_handle__({'id': 'attached', 'name': 'attached bash', 'kind': 'bash',
                                'snapshot': {'already_running': True}})
 async with asyncio.timeout(.2):
     assert await asyncio.wait([expired, attached], return_when=asyncio.FIRST_EXCEPTION) == ({expired}, {attached})
+assert await asyncio.wait([attached], timeout=.02) == (set(), {attached})
+assert not attached.done()
 try:
-    await asyncio.wait_for(attached, .02)
-except TimeoutError:
-    assert not attached.done()
+    await attached
+except TypeError as e:
+    assert 'wait(sh, timeout=seconds)' in str(e), e
 else:
-    raise AssertionError('the wait did not time out')
+    raise AssertionError('a bash handle was awaitable')
 assert '_task_cancel' not in calls
 print('ok')")]
     (is (nil? (:error answer)) (pr-str answer))
