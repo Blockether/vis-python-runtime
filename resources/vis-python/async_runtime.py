@@ -11,6 +11,12 @@ import time as __vis_time__
 import weakref as __vis_weakref__
 
 from vis_runtime import interruptible_sleep as __vis_interruptible_sleep__
+from vis_records import (
+    is_record as __vis_is_record__,
+    make_record as __vis_record__,
+    materialize as __vis_materialize__,
+    shape_text as __vis_shape_text__,
+)
 
 
 # ── deterministic flush for handles the block still HOLDS. CPython closes and
@@ -509,34 +515,6 @@ def __vis_result_who__(__vis_d__):
     return "this result map"
 
 
-def __vis_type_name__(__vis_v__):
-    # The type of one value in a shape: a nested map shows its keys, a list its length.
-    if __vis_v__ is None:
-        return "None"
-    if isinstance(__vis_v__, dict):
-        __vis_ks__ = [str(__vis_k__) for __vis_k__ in list(__vis_v__)[:8]]
-        return "{" + ", ".join(__vis_ks__) + (", …" if len(__vis_v__) > 8 else "") + "}"
-    for __vis_t__ in (bool, str, int, float):
-        if isinstance(__vis_v__, __vis_t__):
-            return __vis_t__.__name__
-    if isinstance(__vis_v__, (list, tuple)):
-        return ("tuple" if isinstance(__vis_v__, tuple) else "list") + "[" + str(len(__vis_v__)) + "]"
-    return type(__vis_v__).__name__
-
-
-def __vis_shape_text__(__vis_d__):
-    # A miss shows the shape of the map: each key with the type of its value. The
-    # meaning of a field belongs to the prompt of its tool, not to the error.
-    __vis_items__ = list(dict.items(__vis_d__))
-    __vis_parts__ = [
-        str(__vis_k__) + ": " + __vis_type_name__(__vis_v__)
-        for __vis_k__, __vis_v__ in __vis_items__[:40]
-    ]
-    if len(__vis_items__) > 40:
-        __vis_parts__.append("… " + str(len(__vis_items__) - 40) + " more")
-    return "Shape: {" + ", ".join(__vis_parts__) + "}"
-
-
 def __vis_key_hint__(__vis_d__, __vis_k__):
     # A missing key: the plain error and the shape of the map, so one look ends
     # the guessing.
@@ -1008,36 +986,14 @@ __vis_paged_tools__ = frozenset(("grep", "find_files", "find"))
 def __vis_typed_result__(__vis_d__):
     # Trusted extension objects live in another process. Rebuild only their
     # public data, never their methods, class imports or interpreter references.
-    if isinstance(__vis_d__, (__VisDict__, __VisRecord__)):
+    if isinstance(__vis_d__, __VisDict__) or __vis_is_record__(__vis_d__):
         return __vis_d__
     if isinstance(__vis_d__.get("__vis_object__"), str) and isinstance(
         __vis_d__.get("__vis_attrs__"), dict
     ):
-        __vis_attrs__ = {
-            __k__: __vis_typed_value__(__v__)
-            for __k__, __v__ in __vis_d__["__vis_attrs__"].items()
-        }
-        __vis_sequence_field__ = None
-        if "__vis_sequence_field__" in __vis_d__:
-            __vis_sequence_field__ = __vis_d__["__vis_sequence_field__"]
-            if (
-                not isinstance(__vis_sequence_field__, str)
-                or not __vis_sequence_field__.isidentifier()
-                or __vis_sequence_field__.startswith("_")
-                or __vis_sequence_field__ not in __vis_attrs__
-            ):
-                raise ValueError("sequence field must name a public serialized field")
-            if type(__vis_attrs__[__vis_sequence_field__]) not in (list, tuple):
-                raise TypeError("sequence field must contain a list or tuple")
-
-        # A model's own `__str__` text, sent by the extension, is the record's `str`.
-        __vis_text__ = __vis_d__.get("__vis_text__")
-        return __vis_record__(
-            __vis_d__["__vis_object__"],
-            __vis_attrs__,
-            __vis_sequence_field__,
-            __vis_text__ if isinstance(__vis_text__, str) else None,
-        )
+        # `vis_records` checks the sequence field, and keeps a model's own
+        # `__str__` text, sent by the extension, as the record's `str`.
+        return __vis_materialize__(__vis_d__, __vis_typed_value__)
     __vis_t__ = {
         __k__: __vis_typed_value__(__v__) for __k__, __v__ in __vis_d__.items()
     }
@@ -1053,162 +1009,6 @@ def __vis_typed_result__(__vis_d__):
             return __VisShell__(__vis_t__)
         return __VisResult__(__vis_t__)
     return __VisDict__(__vis_t__)
-
-
-class __VisRecord__(dict):
-    # ONE record: the typed public fields of one object that a tool answered. It
-    # IS a dict, so `json.dumps(r)`, `dict(r)`, `{**r}` and `isinstance(r, Mapping)`
-    # work with no hook (Blockether/vis#462), and each field also answers by
-    # attribute. Dict names keep their dict meaning: a field named `items` is
-    # `r["items"]`. A record is read-only. Its class has the name that the tool
-    # sent and no module binding, so it pickles and copies BY VALUE, as a call to
-    # `__vis_record__` (Blockether/vis#317). Methods never cross.
-    #
-    # `__vis_object__` on the class is the name on the wire. It marks a record for
-    # every encoder that sends one back across a boundary.
-    __slots__ = ("__vis_text__",)
-    __vis_object__ = None
-    __vis_sequence_field__ = None
-
-    def __init__(self, *__vis_args__, **__vis_kwargs__):
-        # A record takes its fields once. The text slot is unset only before
-        # that, so a second `__init__` is a write and gets the read-only refusal.
-        try:
-            object.__getattribute__(self, "__vis_text__")
-        except AttributeError:
-            dict.__init__(self, *__vis_args__, **__vis_kwargs__)
-            object.__setattr__(self, "__vis_text__", None)
-        else:
-            self.__vis_read_only__()
-
-    def __dir__(self):
-        # `dir(r)` is how a reader finds the fields.
-        return sorted({*dict.keys(self), *object.__dir__(self)})
-
-    def __vis_missing_field__(self, __vis_name__):
-        return (
-            f"{type(self).__name__} has no field {__vis_name__!r}. "
-            + __vis_shape_text__(self)
-        )
-
-    def __missing__(self, __vis_key__):
-        raise KeyError(self.__vis_missing_field__(__vis_key__))
-
-    def __getitem__(self, __vis_key__):
-        if not isinstance(__vis_key__, str):
-            raise TypeError(f"{type(self).__name__} field name must be a string")
-        return dict.__getitem__(self, __vis_key__)
-
-    def __getattr__(self, __vis_name__):
-        # Reached only after normal lookup fails: answer the field, or name the
-        # real fields, so a guessed attribute corrects itself.
-        if dict.__contains__(self, __vis_name__):
-            return dict.__getitem__(self, __vis_name__)
-        raise AttributeError(self.__vis_missing_field__(__vis_name__))
-
-    def __vis_read_only__(self, *__vis_args__, **__vis_kwargs__):
-        raise TypeError(
-            f"{type(self).__name__} is read-only; copy it with dict(r) to change it"
-        )
-
-    __setitem__ = __delitem__ = __ior__ = __vis_read_only__
-    update = pop = popitem = clear = setdefault = __vis_read_only__
-
-    def __setattr__(self, __vis_name__, __vis_value__):
-        raise AttributeError(
-            f"{type(self).__name__} is read-only; copy it with dict(r) to change it"
-        )
-
-    def __delattr__(self, __vis_name__):
-        self.__setattr__(__vis_name__, None)
-
-    def __repr__(self):
-        return (
-            type(self).__name__
-            + "("
-            + ", ".join(
-                f"{__k__}={__v__!r}"
-                for __k__, __v__ in dict.items(self)
-                if __v__ is not None
-            )
-            + ")"
-        )
-
-    def __str__(self):
-        # The `str` of the extension's model, when its class defines its own
-        # `__str__` (Blockether/vis#367).
-        __vis_text__ = self.__vis_text__
-        return repr(self) if __vis_text__ is None else __vis_text__
-
-    def __reduce__(self):
-        return (
-            __vis_record__,
-            (
-                type(self).__vis_object__,
-                dict(dict.items(self)),
-                type(self).__vis_sequence_field__,
-                self.__vis_text__,
-            ),
-        )
-
-
-class __VisSequenceRecord__(__VisRecord__):
-    # A record that declares one field as its rows: iteration, `len`, `in`, an
-    # integer index and a slice read that field (Blockether/vis#256). String keys
-    # and the dict methods still read the fields.
-    __slots__ = ()
-
-    def __vis_rows__(self):
-        return dict.__getitem__(self, type(self).__vis_sequence_field__)
-
-    def __getitem__(self, __vis_key__):
-        if not isinstance(__vis_key__, str):
-            return self.__vis_rows__()[__vis_key__]
-        return dict.__getitem__(self, __vis_key__)
-
-    def __iter__(self):
-        return iter(self.__vis_rows__())
-
-    def __reversed__(self):
-        return reversed(self.__vis_rows__())
-
-    def __len__(self):
-        return len(self.__vis_rows__())
-
-    def __contains__(self, __vis_value__):
-        return __vis_value__ in self.__vis_rows__()
-
-
-__vis_record_classes__ = {}
-
-
-def __vis_record__(
-    __vis_name__, __vis_attrs__, __vis_sequence_field__=None, __vis_text__=None
-):
-    # Build one record. One class serves every record of a name and sequence
-    # field; `setdefault` keeps one class when two threads build it at once.
-    __vis_shape__ = (__vis_name__, __vis_sequence_field__)
-    __vis_cls__ = __vis_record_classes__.get(__vis_shape__)
-    if __vis_cls__ is None:
-        __vis_cls__ = __vis_record_classes__.setdefault(
-            __vis_shape__,
-            type(
-                __vis_name__,
-                (
-                    __VisRecord__
-                    if __vis_sequence_field__ is None
-                    else __VisSequenceRecord__,
-                ),
-                {
-                    "__slots__": (),
-                    "__vis_object__": __vis_name__,
-                    "__vis_sequence_field__": __vis_sequence_field__,
-                },
-            ),
-        )
-    __vis_r__ = __vis_cls__(__vis_attrs__)
-    object.__setattr__(__vis_r__, "__vis_text__", __vis_text__)
-    return __vis_r__
 
 
 def __vis_typed_value__(__vis_v__):
