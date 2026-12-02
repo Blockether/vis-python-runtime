@@ -3,15 +3,16 @@
 
 Each `<Name>.cfg` and `<Name>.<variant>.cfg` checks `<Name>.tla` in the same directory.
 An `expected.txt` file in each model directory gives the result of each config
-in that directory and in its `mutants/` directory:
+in that directory and in its `mutants/` and `faults/` directories:
 
     <config path relative to that directory>  pass
     <config path relative to that directory>  fail <PropertyName>
 
 A config without a line, a line without a config, a setup error, and a result
-that differs from its line fail the check. Each config under `mutants/` must
-expect `fail`: a mutant removes one guard and must break the property that the
-guard protects. `pass` also requires an exhaustive search.
+that differs from its line fail the check. Each config under `mutants/` and
+`faults/` must expect `fail`. A mutant removes one guard of the code and must
+break the property that the guard protects. A fault case adds a fault or a
+changed behavior. `pass` also requires an exhaustive search.
 
 The first run installs the everystate wheel from `everystate.lock` (pinned URL
 and SHA-256) into a private virtual environment and runs again there.
@@ -115,7 +116,7 @@ def main():
     configs = sorted(p.relative_to(specs).as_posix() for p in specs.rglob("*.cfg"))
     errors = [f"{c}: no line in expected.txt" for c in configs if c not in table]
     errors += [f"{c}: in expected.txt, but the file does not exist" for c in table if c not in configs]
-    errors += [f"{c}: a mutant must expect fail" for c in configs if c.split("/")[-2:-1] == ["mutants"] and table.get(c, ("fail",))[0] != "fail"]
+    errors += [f"{c}: a mutant or fault case must expect fail" for c in configs if c.split("/")[-2:-1] in (["mutants"], ["faults"]) and table.get(c, ("fail",))[0] != "fail"]
     total = 0.0
     checked = 0
     for rel in configs:
