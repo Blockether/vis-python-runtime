@@ -79,6 +79,10 @@ push test/t t2; plan 0 "" "a test change must not release"
 push README.md r2; plan 0 "" "a root README change must not release"
 push native/README.md n2; plan 0 "" "a native README change must not release"
 mkdir -p scripts; push scripts/release-complete.sh x; plan 0 "" "a change to the completion check must not release"
+mkdir -p specs/tla/runtime .github/workflows
+push specs/tla/runtime/Example.tla x; plan 0 "" "a model change must not release"
+push scripts/check-tla x; plan 0 "" "a model runner change must not release"
+push .github/workflows/tla.yml x; plan 0 "" "a model workflow change must not release"
 
 push src/a b
 FAKE_CI=completed/failure plan 0 "" "failed CI must not release"

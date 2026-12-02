@@ -24,6 +24,7 @@ max_attempts=3
 # Paths that do not change a release artifact. The release recipe
 # (release.yml, .github/actions) and doc/ are inputs of the release.
 product=(. ':!AGENTS.md' ':!PLAN.md' ':!/README.md' ':!native/README.md' ':!bench' ':!test'
+  ':!specs' ':!scripts/check-tla' ':!.github/workflows/tla.yml'
   ':!.github/workflows/ci.yml' ':!.github/workflows/auto-release.yml'
   ':!scripts/plan-release.sh' ':!scripts/test-plan-release.sh' ':!scripts/release-complete.sh'
   ':!.bubblewrap-version' ':!.clj-kondo' ':!.zprint.edn' ':!ruff.toml' ':!.gitignore')

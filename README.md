@@ -78,6 +78,20 @@ reference comes from namespace and function docstrings through Codox. The build
 also compiles the Java example. Generated files stay out of source control and
 documentation tools add no runtime dependencies.
 
+## Verify the models
+
+Run this command from the repository root:
+
+```sh
+scripts/check-tla
+```
+
+Use Python 3 on macOS arm64 or Linux x64 or arm64 with glibc 2.35 or later.
+The first run downloads and verifies the pinned checker. You do not need a JDK
+or a native build. The check compares all results with `expected.txt`, including
+expected failures. See the [runtime models](specs/tla/runtime) for the code map,
+limits, and results. Use `--only RuntimeHostReplyRetry` to check one model.
+
 ## License
 
 [MIT](LICENSE).
