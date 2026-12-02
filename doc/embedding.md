@@ -1,28 +1,35 @@
-# Embed Python safely and predictably
+# Embed CPython in a JVM process
 
 Use the Java `Interpreter` API or the Clojure
-`com.blockether.vis-python-runtime` namespace. They expose the same native runtime;
-the Clojure functions translate arguments and return values, not execution behavior.
+`com.blockether.vis-python-runtime` namespace. Both use the same native runtime.
+The Clojure functions translate arguments and return values.
 
 ## Initialize once, close sessions when finished
 
-1. Choose the unpacked native archive with `Native.use(path)` or `use-library!`.
-   Otherwise resolution uses `VIS_PYTHON_NATIVE_PATH`, then a prebuild resource in
-   a source checkout. Nothing downloads a runtime during library loading.
+1. Set the unpacked archive directory with `Native.use(path)` or `use-library!`.
+   If you omit the path, the loader uses `VIS_PYTHON_NATIVE_PATH`. If that
+   variable is unset or blank, the loader looks for a prebuild in a classpath
+   directory. The loader rejects an invalid path and does not download the library.
 2. Initialize the interpreter once per process. It stays loaded for the process
    lifetime. Session names select separate globals, not separate interpreters.
 3. Apply process policy before installing runtime modules or executing guest code.
 4. Call `installRuntime(session)` / `install-runtime!` for block execution and
-   installed host tools. This also processes installed `.pth` files, which may run
-   code; only install packages you trust.
-5. Call `closeSession(session)` / `close-session!` to release a session's globals
-   and owned handles. This does not unload the library or clear shared imports.
+   host tools. If you configure a package directory, the runtime processes its
+   `.pth` files on the first refresh. It processes them again when the `.pth`
+   files or tracked editable-install metadata change. These files can run code.
+   Install only packages you trust.
+5. Call `closeSession(session)` / `close-session!` to drop the session and its
+   owned modules. This releases globals and handles with no other references.
+   The library stays loaded and shared imports remain.
 
-Initialization accepts source paths, Python home, bytecode cache, and package
-location. In Java, `Interpreter.DEFAULT` requests the resolved default and `null`
-turns a location off. In Clojure, omit the map key for its default or supply `nil`
-to turn it off. Disabling Python home asks CPython to resolve its own standard
-library; it does not produce a self-contained deployment.
+Initialization accepts source paths, a Python home, a bytecode cache prefix, and
+a shared package directory. In Java, pass `Interpreter.DEFAULT` for the default
+location. Pass `null` to leave the location unset. In Clojure, omit the key for
+the default location. Supply `nil` to leave the location unset. If Python home
+is unset, CPython uses its normal search for the standard library. This setting
+does not make the deployment self-contained. If the cache prefix is unset, CPython
+uses its normal cache locations. An unset package directory adds no shared package
+path.
 
 ## Choose an execution API
 
@@ -34,16 +41,18 @@ library; it does not produce a self-contained deployment.
 | `Interpreter.runBlock` | `run-block` | A runtime block, including supported `await` calls | JSON with `stdout` and `error` |
 
 `eval` does not deserialize Python objects into Java objects. Use `run` and your
-JSON reader when you need numbers, lists, or maps. In `runBlock`, only printed text
-is successful output; a trailing expression is discarded. `error` is `null` on
-success, otherwise a Python error string. Output printed before an error remains
-in `stdout`.
+JSON reader when you need numbers, lists, or maps.
 
-Expression and statement failures throw `VisPythonException`. Block-level Python
-failures are represented by the block JSON, while loading or bridge failures can
-still throw. Use `exception.data()` in Java or `(.data exception)` in Clojure for
-available diagnostic fields such as `symbol`, `status`, `platform`, or `path`.
-Fields depend on the failure: do not assume every exception has all of them.
+`runBlock` discards the value of a trailing expression. The JSON `stdout` field
+contains captured text from Python `stdout` and, by default, Python `stderr`.
+The `error` field is `null` on success or a Python error string on failure. Text
+captured before a failure stays in `stdout`.
+
+Expression and statement failures throw `VisPythonException`. Blocks return
+Python failures in the JSON `error` field. Loading or bridge failures can throw
+`VisPythonException`. Read diagnostic fields with `exception.data()` in Java or
+`(.data exception)` in Clojure. The fields depend on the failure. Examples include
+`symbol`, `status`, `platform`, and `path`.
 
 For module-style code that must own an `asyncio` event loop, do not call
 `asyncio.run` inside an already asynchronous block. The synchronous `exec` path
@@ -53,8 +62,7 @@ runs ordinary Python statements; block execution already has its own async runne
 
 One callback is bound for the whole interpreter. Authorize each request against the
 callback's **caller session**, not a `session` field supplied in the JSON payload.
-An empty caller means the runtime could not associate the call with a session;
-reject it rather than guessing.
+An empty caller identifies no session. Reject the request.
 
 ```java
 Interpreter.bindHost((caller, name, payload) -> {
@@ -81,60 +89,69 @@ The Clojure equivalent is:
 ```
 
 These examples follow the initialization and runtime installation steps above.
-The tool protocol carries `{"args": [...], "kwargs": {...}}` in requests and
-`{"value": ...}` or `{"error": "..."}` in replies. Use a JSON library to parse
-arguments and encode real results rather than interpolating untrusted text.
-`installSyncTool` creates an ordinary Python function; `installTool` creates a
-runtime tool that can be awaited from a block.
+Requests contain `session`, `args`, and `kwargs`. Do not use the payload's
+`session` field to authorize a request. Return `{"value": ...}` on success or
+`{"error": "..."}` on failure. An error reply can also include `error_data`.
+Parse requests with a JSON library. Encode replies with the same library. Do not
+interpolate untrusted text.
 
-Callbacks may run concurrently on different threads while Python releases the
-GIL. Keep callback state thread-safe and **do not re-enter the interpreter** from
-a callback. At shutdown, unbind your callback with `bindHost(null)` or
+`installSyncTool` creates an ordinary Python function. `installTool` creates a
+runtime tool. Use `await` to call it from a block.
+
+Callbacks can run at the same time because the runtime releases the GIL during
+host calls. Keep callback state thread-safe. **Do not re-enter the interpreter**
+from a callback. At shutdown, unbind the callback with `bindHost(null)` or
 `(bind-host! nil)` after guest calls finish.
 
 ## Concurrency is shared, not isolated
 
 There is one CPython interpreter and one GIL per process. Sessions keep separate
-globals but share imported modules and process policy. CPU-bound Python does not
-become parallel just because callers use different session names. The bridge does
-allow other work to proceed while a host callback releases the GIL.
+globals but share imported modules and process policy. Different session names
+do not make CPU-bound Python run in parallel. Other Python threads can run
+while a host callback releases the GIL.
 
 Filesystem roots, network access, stdin, thread limits, and diagnostics are
-process-wide. Configure them centrally; changing a policy for one session changes
-it for all sessions. Use separate worker processes when workloads need distinct
-trust or policy boundaries. A trusted extension must not become an unconfined
-session sharing the sandbox's interpreter.
+process-wide. Configure them centrally. A policy change applies to all sessions.
+Use separate worker processes for workloads with different trust or policy
+requirements. Run trusted extensions in a separate process, not in an unconfined
+session in the sandbox process.
 
-`interrupt` / `interrupt!` requests `KeyboardInterrupt` from another thread.
-Delivery happens at a Python execution boundary, not necessarily while Python is
-blocked in native code or a host callback. When the interrupted block is waiting
-on a `gather`, the gather stops too: slots that have not started never run, and
-every running slot gets the same `KeyboardInterrupt`. It is not a hard timeout. A
-host that requires a hard deadline needs control of the worker process as well.
+Call `interrupt` / `interrupt!` from another thread to request `KeyboardInterrupt`.
+The return value tells whether the bridge scheduled the exception in an active
+thread. CPython raises a pending exception at a bytecode boundary. A blocking
+native call or host callback can delay delivery. If the interrupted block is
+waiting on `gather`, the bridge stops the batch. Queued slots do not start. The
+bridge schedules `KeyboardInterrupt` for each running slot. An interrupt does not
+enforce a deadline. Enforce hard deadlines in the parent process.
 
 ## Embedded interpreter confinement
 
-**Embedded-runtime policy:** `confine` / `confine!` applies filesystem roots in
-native runtime state and blocks restricted process/FFI operations through the
-audit boundary. The interpreter installation and bytecode cache are added to the
-allowed roots. Two empty root lists remove filesystem confinement. `network` /
-`network!` grants or denies network access for the whole interpreter; host/domain
-selection belongs to the host's network proxy. `threads` / `threads!` controls
-thread and runtime-pool limits.
+`confine` / `confine!` sets process-wide filesystem roots and blocks restricted
+process and FFI operations through the audit hook. The runtime adds the
+interpreter installation and absolute import paths to the read roots. It adds
+the configured bytecode cache to the write roots. Two empty root lists turn off
+these confinement restrictions. They do not change network or thread policy.
 
-This runtime does not confine child processes. Vis uses a separate OS process jail.
+Use `network` / `network!` to grant or deny network access for the interpreter.
+Use the host's network proxy to restrict destinations. Use `threads` / `threads!`
+to set thread and runtime pool limits.
 
-The runtime is not a virtual machine, and a session name alone is not a security
+Interpreter policy applies only inside the embedded runtime. It does not confine
+child processes. Vis uses [vis-jail](https://github.com/Blockether/vis-jail) for OS
+process confinement. Vis owns the jail integration.
+
+The runtime is not a virtual machine. A session name alone is not a security
 boundary. Review the native packages and host capabilities you expose. Do not
 configure a trusted filesystem capability as a way to bypass guest policy.
 
 ## Keep diagnostics bounded
 
-Logging is off by default. Enable `logging` / `logging!` explicitly and drain the
-native ring with `drainLog` / `drain-log!`, or attach a periodic sink using `drainTo`
-/ `logs!`. The records are NDJSON, not guest output. They carry host-chosen names,
-counts, and durations, not guest source or payloads. A full ring can drop records;
-a subsequent drain reports the loss.
+Logging is off by default. Enable it with `logging` / `logging!`. Drain the
+native ring with `drainLog` / `drain-log!`. For periodic drains, attach a sink
+with `drainTo` / `logs!`. The NDJSON records contain host-chosen names, counts,
+and durations.
+They contain no guest output, source, or payloads. A full ring can drop records.
+The next drain reports the loss.
 
 ## Generate the reference locally
 

@@ -1,31 +1,32 @@
 # Get started with Java or Clojure
 
-Use vis-python-runtime when your JVM application needs to run CPython and native
-Python packages in-process. The library bundles CPython separately from its JVM
-jar, so you do not need a system Python installation.
+Use vis-python-runtime to run CPython and native Python packages in a JVM process.
+The platform archive supplies CPython separately from the JVM jar. No system
+Python installation is necessary.
 
 ## Get a matching runtime
 
-You need **JDK 22 or newer** and a platform archive matching your operating system
-and CPU. Build and release checks use JDK 25. Download these assets from the same
+Use **JDK 22 or newer**. Build and release checks use JDK 25. Select a platform
+archive for your operating system and CPU. Download these assets from the same
 [release](https://github.com/Blockether/vis-python-runtime/releases):
 
 - `vis-python-runtime.jar` — Java classes, the Clojure API, and Python runtime sources.
 - `vis-python-runtime-<platform>-<version>.tar.gz` — the native bridge and Python tree.
-- The documentation ZIP — this guide, searchable Java and Clojure references,
-  and a runnable Java example. Extract it and open `index.html`.
+- The documentation ZIP — this guide, Java and Clojure references,
+  and a runnable Java example. Extract it. Open `index.html`. The Java reference
+  includes a search box.
 
 Released platform tags are `linux-x64`, `linux-arm64`, `darwin-x64`, and
-`darwin-arm64`. Linux requires glibc 2.35 or newer. WSL2 uses the matching Linux
-archive. Windows support is still in development; no Windows archive is published
-by this release.
+`darwin-arm64`. The `darwin-x64` archive has no native worker. Linux requires
+glibc 2.35 or newer. On WSL2, use the matching Linux archive.
 
-The Windows examples require a source build on Windows 11 or Windows Server 2022 x64.
-Keep `vispython.dll`, the native worker, and the `python/` tree together.
+Windows: no release archive. For the Windows examples, build the runtime from
+source on Windows 11 x64 or Windows Server 2022 x64. Keep `vispython.dll`, the
+native worker, and the `python/` tree together.
 Read [embedding and confinement](embedding.md) before running untrusted code.
 
-Start the JVM with `--enable-native-access=ALL-UNNAMED`. This is required for the
-JDK Foreign Function & Memory calls, not an instruction to weaken Python policy.
+Start the JVM with `--enable-native-access=ALL-UNNAMED` for JDK Foreign Function
+& Memory calls. This JVM option does not change Python policy.
 
 ## Java: run an expression
 
@@ -63,9 +64,10 @@ javac -cp vis-python-runtime.jar HelloPython.java
 java --enable-native-access=ALL-UNNAMED -cp ".;vis-python-runtime.jar" HelloPython "C:\runtime"
 ```
 
-Both commands print `6`. This example runs trusted code without confinement. Its
-last initialization argument is `null`, so it does not add the shared package
-directory. Use `Interpreter.DEFAULT` there when you want the default package path.
+The `java` command prints `6` on each platform. This example runs trusted code
+without confinement. The last initialization argument is `null`, which omits the
+shared package directory. Pass `Interpreter.DEFAULT` to use the default package
+path.
 
 ## Clojure: use the same interpreter
 
@@ -79,8 +81,8 @@ chosen release. There is no Clojars runtime artifact:
  :aliases {:python {:jvm-opts ["--enable-native-access=ALL-UNNAMED"]}}}
 ```
 
-Run `clojure -X:deps prep` once to compile the Java bridge, then start
-`clojure -M:python`:
+Run `clojure -X:deps prep` once to compile the Java bridge. Start
+`clojure -M:python`. Then evaluate:
 
 ```clojure
 (require '[com.blockether.vis-python-runtime :as python])
@@ -97,8 +99,8 @@ Run `clojure -X:deps prep` once to compile the Java bridge, then start
 
 On Windows, use a Clojure string such as `"C:/runtime"` or
 `"C:\\runtime"`. `use-library!` and Java's `Native.use` accept either the
-unpacked directory or the native library file. Choose it **before the first native
-call**: selecting another path later does not unload an already loaded interpreter.
+unpacked directory or the native library file. Set the path **before the first
+native call**. The interpreter keeps the loaded library for the life of the process.
 
 ## Capture printed output
 
@@ -117,8 +119,8 @@ runtime in your session, then run a block:
 ```
 
 Java's equivalents are `Interpreter.installRuntime` and `Interpreter.runBlock`.
-A trailing expression is not output in a block: call `print(...)` when you want to
-return text. Parse returned JSON with your application's JSON library.
+A block discards the value of a trailing expression. Use `print(...)` to add
+text to the captured output. Parse the result with your application's JSON library.
 
 For initialization details, callbacks, errors, and concurrency, continue with
 [embedding and confinement](embedding.md).

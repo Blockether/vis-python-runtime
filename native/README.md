@@ -1,34 +1,36 @@
 # native/
 
-`vispython/vispython.c` is the whole native boundary: one flat `extern "C"`
-surface (`vispython_initialize`, `vispython_version`, `vispython_eval`,
-`vispython_exec`, `vispython_finalize`) over an embedded CPython. Integers and
-NUL-terminated UTF-8 cross it; no PyObject ever does, so reference counting
-stays where CPython already does it.
+`vispython/vispython.c` defines the C ABI for embedded CPython. Entry points
+include `vispython_initialize`, `vispython_version`, `vispython_eval`, and
+`vispython_exec`. The ABI passes integers and NUL-terminated UTF-8 text.
+`vispython_host` accepts a callback pointer. The bridge manages CPython
+references. The ABI does not pass `PyObject *` values to the host.
 
-`./build.sh` VENDORS the CPython pinned in `.cpython-version` into
-`resources/prebuilds/<platform>/python/` and links the shim against it, so the
-prebuild directory is the shipping unit: the cdylib and the interpreter tree it
-was built for, side by side. `resolve-python-home` finds the tree by that
-adjacency and hands it to `Py_InitializeFromConfig`, which is why an
-installation never resolves a standard library from the machine.
+`native/vispython/build.sh` installs the CPython build pinned in `.cpython-version`
+into `resources/prebuilds/<platform>/python/`. It links the bridge against that
+interpreter. The archive keeps the bridge and interpreter tree together.
+`Locations.pythonHome` uses `VIS_PYTHON_HOME` when you set it to a nonblank path.
+Otherwise, it looks for `python/` next to the library. The bridge passes this
+path to `Py_InitializeFromConfig`. With this layout and the default settings,
+the runtime uses the bundled standard library.
 
-The upstream build is astral-sh/python-build-standalone. We do not build CPython
-ourselves; a build of our own would be one more thing to patch for every CVE on
-five platforms. `VIS_PYTHON_SYSTEM=1 ./build.sh` links whatever
-`python3-config` reports instead — a fast dev loop, and not shippable, because
-the artifact then depends on that installation.
+The release build uses CPython from `astral-sh/python-build-standalone`. The
+upstream project maintains that build, including security fixes. For local
+development, `VIS_PYTHON_SYSTEM=1 ./native/vispython/build.sh` links against the
+interpreter reported by `python3-config` or the `PYTHON_CONFIG` override. The
+result depends on that installation. Use the bundled build for distribution.
 
-Note for macOS: the upstream `-full` archives carry LLVM BITCODE objects (they
-are built with LTO by a newer LLVM than Apple's linker reads), so a static
-`libpython3.14.a` does NOT link with the system toolchain. The vendored shared
-library is the supported path, and it is self-contained all the same.
+On macOS, use the bundled shared library. The upstream `pgo+lto-full` archives
+contain LLVM bitcode from a newer LTO toolchain than Apple's linker supports. The
+system toolchain cannot link `libpython3.14.a` from those archives. The bundled
+shared library needs no system Python.
 
-Linux archives target Ubuntu 22.04 (glibc 2.35) on x64 and arm64. Both native
-libraries and the worker are built and tested on that baseline. Archive verification
-checks every ELF file, including vendored CPython and its extension modules, and
-rejects newer glibc requirements. Building on a newer distribution can introduce
-new symbol versions even when the C source uses no new APIs.
+Linux archives target Ubuntu 22.04 (glibc 2.35) on x64 and arm64. Release jobs
+build and test the bridge and worker on that baseline. They use a prebuilt
+CPython. Archive verification rejects any ELF file that requires a newer glibc
+version. This check includes CPython and its extension modules. A build on a
+newer distribution can add new symbol requirements without a change to the C
+source.
 
 CPython remains a bundled shared library. Statically linking libpython would not
 remove glibc requirements from the bridge, worker or third-party extension modules;
@@ -38,40 +40,44 @@ Consumers get the whole tree from the per-platform archive built with
 
 ## Collect worker hang evidence
 
-If a worker stops answering Python operations, you can request a private stack
-sample before terminating it. Configure it before applying interpreter confinement:
-`stack-diagnostics` takes an absolute, non-existing destination in its `code` field
-and answers a value with `status: "ready"`. The parent must create the destination's
-private directory first. Setup creates an empty `0600` file; it does not grant
-Python permission to read or write that path.
+If a worker stops answering Python operations, request a private stack sample
+before terminating it. Configure stack sampling after initialization and before
+interpreter confinement. From the parent process, create a private directory.
+Set the `code` field of `stack-diagnostics` to an absolute path to a file that
+does not exist. On success, the worker creates an empty file with permissions
+no broader than `0600` and returns `status: "ready"`. Setup adds no guest filesystem permission.
 
-Request `dump-stacks` only when you need evidence. It replaces the file and answers
-`written`, `unavailable`, `busy` or `failed`, with a fixed reason when relevant.
-An empty `stack-diagnostics` path closes the retained descriptor. Normal worker
-connection shutdown also attempts this cleanup. A closed or replaced descriptor
-is not reused for a later dump.
+Request `dump-stacks` to collect a sample. Before writing, the worker checks that
+the descriptor still refers to the same file. A successful dump overwrites the
+file in place. The worker returns `written`, `unavailable`, `busy`, or `failed`,
+with a fixed reason where applicable. Send an empty `stack-diagnostics` path to
+close the retained descriptor. The worker can return `busy` without closing it.
+Normal worker connection shutdown also attempts to close it.
 
-Stack collection does not acquire the GIL or install or deliver signals. It copies
-memory through the operating system before inspecting it, so concurrent thread or
-frame removal produces incomplete samples instead of dereferencing freed memory.
-The implementation currently supports release, GIL-enabled CPython **3.14.7** on
-macOS and Linux. Other builds, including Windows, answer `unsupported-build`;
-an operating-system policy that denies memory sampling answers `memory-read-failed`.
-A CPython update requires reviewing the pinned private layouts before enabling it.
+Stack collection uses no GIL or signals. It reads memory through the operating
+system instead of dereferencing live pointers. Concurrent thread or frame removal
+can leave an incomplete sample. Sampling supports release builds of
+CPython **3.14.7** with the GIL on macOS and Linux. Other builds, including
+Windows, return `unavailable` with reason `unsupported-build`. If the operating
+system denies the test read, the worker returns `unavailable` with reason
+`memory-read-failed`. Review the pinned private layouts before enabling stack
+collection for a new CPython version.
 
-Each sample is limited to 64 threads, 64 frames per thread and 100 code points per
-file or function name. It records definition lines and bytecode offsets, **not
-current source lines**. Names and paths may contain private information: keep the
-artifact local and review it before sharing. Source text and local values are not
-included. This file is separate from the payload-free diagnostic ring.
+Each sample includes at most 64 threads, 64 frames per thread, and 100 code
+points per file or function name. It records definition lines and bytecode offsets,
+**not current source lines**. Names and paths can contain private information.
+Keep the file local. Review it before sharing. The file contains no source text
+or local values. It is separate from the diagnostic ring, which contains no payloads.
 
-Always bound the complete control exchange in the parent, including socket writes.
-Disk IO can still stall; unavailable or partial evidence must not prevent worker
-retirement. Sampling is best effort, not a consistent debugger snapshot.
+Set a deadline in the parent for the full control exchange, including socket
+writes. Disk I/O can stall. Retire the worker even if the sample is unavailable
+or incomplete. A sample is not a consistent debugger snapshot.
 
 ## Windows x64
 
-Use PowerShell 7.3 or newer in a Visual Studio x64 Native Tools environment:
+Install the Clojure CLI. Install the GraalVM CE version in `.graalvm-version`.
+From the repository root, run these commands in PowerShell 7.3 or newer in a
+Visual Studio x64 Native Tools environment:
 
 ```powershell
 ./native/vispython/build.ps1
@@ -82,10 +88,12 @@ clojure -T:build platform-archive :platform windows-x64
 ./scripts/verify-platform-archive.ps1
 ```
 
-The archive contains `vispython.dll`, `vis-python-worker.exe`, a complete
-`python/` tree and `python/Scripts/uv.exe`. CPython, uv and GraalVM CE downloads
-use checked-in SHA-256 pins. The build uses MSVC, not MinGW or a POSIX emulation
-layer. The Windows test recipe is disabled in CI.
+The local archive contains `vispython.dll`, `vis-python-worker.exe`, a complete
+`python/` tree, and `python/Scripts/uv.exe`. The Windows build uses checked-in
+SHA-256 pins for CPython and uv. The GraalVM CE setup action checks its download
+against a SHA-256 pin. Build with MSVC. MinGW and POSIX emulation are not part of
+the build. Run Windows tests locally; CI has no active Windows job.
 
-Windows ARM64 is not a release target. This runtime support does not imply that
-all Vis gateway, terminal or workspace features run natively on Windows.
+Windows has no release archive. The source build targets x64 only. These
+instructions cover the Python runtime, not the Vis gateway, terminal, or
+workspace features on Windows.
