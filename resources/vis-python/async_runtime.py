@@ -500,27 +500,6 @@ def __vis_exec_call__(c):
         c.k = {}
 
 
-def __vis_name_tip__(__vis_names__, __vis_wanted__):
-    # The " Did you mean …?" clause a miss ends with. A NEAR name contains the
-    # guess or is contained BY it, so 'stdou' finds 'stdout' and 'output' finds
-    # 'out'. Shared by the key miss below and the attribute miss on a handle, so
-    # both corrections read the same.
-    __vis_low__ = __vis_wanted__.lower()
-    __vis_near__ = [
-        __vis_x__
-        for __vis_x__ in __vis_names__
-        if isinstance(__vis_x__, str)
-        and (__vis_low__ in __vis_x__.lower() or __vis_x__.lower() in __vis_low__)
-    ]
-    if not __vis_near__:
-        return ""
-    return (
-        " Did you mean "
-        + " / ".join([repr(__vis_x__) for __vis_x__ in __vis_near__])
-        + "?"
-    )
-
-
 def __vis_result_who__(__vis_d__):
     # Only a STRING names the tool: a nested schema map may hold an 'op' key of any
     # shape, and its repr is not a tool name.
@@ -530,52 +509,44 @@ def __vis_result_who__(__vis_d__):
     return "this result map"
 
 
-def __vis_dot_example__(__vis_keys__):
-    # Show the key/attribute equivalence on a field this result ACTUALLY carries, so
-    # the example is checkable against the keys printed beside it. A field with the
-    # name of a dict method is not an example: its dot is the method.
-    for __vis_k__ in __vis_keys__:
-        if (
-            isinstance(__vis_k__, str)
-            and __vis_k__.isidentifier()
-            and not hasattr(dict, __vis_k__)
-        ):
-            return "r[" + repr(__vis_k__) + "] is r." + __vis_k__
-    return "r[key] is r.key"
+def __vis_type_name__(__vis_v__):
+    # The type of one value in a shape: a nested map shows its keys, a list its length.
+    if __vis_v__ is None:
+        return "None"
+    if isinstance(__vis_v__, dict):
+        __vis_ks__ = [str(__vis_k__) for __vis_k__ in list(__vis_v__)[:8]]
+        return "{" + ", ".join(__vis_ks__) + (", …" if len(__vis_v__) > 8 else "") + "}"
+    for __vis_t__ in (bool, str, int, float):
+        if isinstance(__vis_v__, __vis_t__):
+            return __vis_t__.__name__
+    if isinstance(__vis_v__, (list, tuple)):
+        return ("tuple" if isinstance(__vis_v__, tuple) else "list") + "[" + str(len(__vis_v__)) + "]"
+    return type(__vis_v__).__name__
+
+
+def __vis_shape_text__(__vis_d__):
+    # A miss shows the shape of the map: each key with the type of its value. The
+    # meaning of a field belongs to the prompt of its tool, not to the error.
+    __vis_items__ = list(dict.items(__vis_d__))
+    __vis_parts__ = [
+        str(__vis_k__) + ": " + __vis_type_name__(__vis_v__)
+        for __vis_k__, __vis_v__ in __vis_items__[:40]
+    ]
+    if len(__vis_items__) > 40:
+        __vis_parts__.append("… " + str(len(__vis_items__) - 40) + " more")
+    return "Shape: {" + ", ".join(__vis_parts__) + "}"
 
 
 def __vis_key_hint__(__vis_d__, __vis_k__):
-    # A missing key on a TOOL RESULT is a LOOKUP mistake, not a broken tool: shapes
-    # differ per tool (shell -> out/exit/duration_ms, run_tests -> output,
-    # grep -> matches/hit_count). A bare `KeyError: 'output'` reads as a broken tool, so
-    # the model guesses another name and spins. Name the tool, the near miss, and every
-    # key it DID return — one wrong guess then ends the guessing.
-    __vis_keys__ = list(__vis_d__.keys())
+    # A missing key: the plain error and the shape of the map, so one look ends
+    # the guessing.
     __vis_who__ = __vis_result_who__(__vis_d__)
-    __vis_have__ = (
-        ", ".join([repr(__vis_x__) for __vis_x__ in __vis_keys__]) or "(no keys)"
-    )
     if not isinstance(__vis_k__, str):
         return (
-            "cannot index "
-            + __vis_who__
-            + " with "
-            + repr(__vis_k__)
-            + ": a dict is not sliceable or positional — use list(d), d.items(), or a "
-            "string key. Keys: " + __vis_have__
+            "cannot index " + __vis_who__ + " with " + repr(__vis_k__)
+            + ": use a string key. " + __vis_shape_text__(__vis_d__)
         )
-    __vis_tip__ = __vis_name_tip__(__vis_keys__, __vis_k__)
-    return (
-        repr(__vis_k__)
-        + " is not a key of "
-        + __vis_who__
-        + ". Keys: "
-        + __vis_have__
-        + "."
-        + __vis_tip__
-        + " Read the keys it returned instead of guessing another "
-        "name; use .get(k, default) when the field is optional."
-    )
+    return repr(__vis_k__) + " is not a key of " + __vis_who__ + ". " + __vis_shape_text__(__vis_d__)
 
 
 class __VisDict__(dict):
@@ -586,11 +557,6 @@ class __VisDict__(dict):
     # and every field the map carries answers by DOT as well as by key. Result shapes
     # are per-tool by design; both halves end a wrong reach at the first guess
     # instead of costing a re-run.
-    __vis_attr_methods__ = ""
-    # The field that the attribute hint shows first as its example, when the map
-    # holds it.
-    __vis_attr_example__ = None
-
     def __missing__(self, __vis_k__):
         raise KeyError(__vis_key_hint__(self, __vis_k__))
 
@@ -600,28 +566,10 @@ class __VisDict__(dict):
         return __vis_result_who__(self)
 
     def __vis_attr_hint__(self, __vis_name__):
-        # The ATTRIBUTE twin of `__vis_key_hint__`: name the fields this result DOES
-        # carry — and the methods that drive it, when it has any — so one wrong dot
-        # ends the guessing instead of costing a re-run.
-        __vis_keys__ = list(self)
+        # The ATTRIBUTE twin of `__vis_key_hint__`: the plain error and the shape.
         return (
-            repr(__vis_name__)
-            + " is not a field of "
-            + self.__vis_attr_subject__()
-            + ". A field answers by key, and by attribute when no dict method has its name: "
-            + __vis_dot_example__(
-                [
-                    __vis_k__
-                    for __vis_k__ in __vis_keys__
-                    if __vis_k__ == self.__vis_attr_example__
-                ]
-                + __vis_keys__
-            )
-            + ". Keys: "
-            + (", ".join([repr(__vis_k__) for __vis_k__ in __vis_keys__]) or "(none)")
-            + "."
-            + __vis_name_tip__(__vis_keys__, __vis_name__)
-            + self.__vis_attr_methods__
+            self.__vis_attr_subject__() + " has no attribute " + repr(__vis_name__)
+            + ". " + __vis_shape_text__(self)
         )
 
     def __getattr__(self, __vis_name__):
@@ -703,6 +651,8 @@ class __VisShell__(__VisResult__):
         return self["out"]
 
     stderr = stdout
+    # A terminal joins stderr to stdout, so `out` holds both; `err` is the same text.
+    err = stdout
 
     @property
     def logs(self):
@@ -763,14 +713,10 @@ class __VisShell__(__VisResult__):
     def __radd__(self, other):
         return self.__vis_log_text_concat__(other, True)
 
-    __vis_attr_methods__ = " Method: logs(offset, lines)."
-    # Each stage answers `exit`, so each hint of a handle shows the same example.
-    __vis_attr_example__ = "exit"
-
     def __vis_attr_subject__(self):
         # Every stage of the shell family answers the same map, so the op that
         # produced this one does not narrow the shape the hint describes.
-        return "this shell result"
+        return "'shell' result"
 
     def __getattr__(self, __vis_name__):
         # A LOG PAGE carries its payload as text, so the read-only string methods
@@ -1141,8 +1087,8 @@ class __VisRecord__(dict):
 
     def __vis_missing_field__(self, __vis_name__):
         return (
-            f"{type(self).__name__} has no field {__vis_name__!r}; "
-            f"available fields: {', '.join(map(str, dict.keys(self))) or '(none)'}"
+            f"{type(self).__name__} has no field {__vis_name__!r}. "
+            + __vis_shape_text__(self)
         )
 
     def __missing__(self, __vis_key__):

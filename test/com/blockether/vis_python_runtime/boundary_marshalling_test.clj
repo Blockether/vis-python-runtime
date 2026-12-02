@@ -98,7 +98,7 @@
                      "try:\n    json.dumps(object())\n" "except TypeError:\n    pass\n"
                      "else:\n    raise AssertionError('an unknown object serialized')\n"
                      "print('records serialize')")))))
-    (testing "unknown names report available fields, never expose class attributes"
+    (testing "unknown names show the shape of the record, never expose class attributes"
       (is
         (=
           "missing fields explained"
@@ -112,11 +112,11 @@
               "    else:\n        raise AssertionError('unknown field accepted')\n"
               "empty = await ledger.empty()\n"
               "try:\n    empty['missing']\n"
-              "except KeyError as exc:\n    assert '(none)' in str(exc)\n"
+              "except KeyError as exc:\n    assert 'Shape: {}' in str(exc)\n"
               "else:\n    raise AssertionError('empty record accepted a field')\n"
               "print('missing fields explained')")))))
     ;; Regression Blockether/vis#259: a guessed attribute is explained like a guessed key.
-    (testing "unknown attributes report available fields and keep getattr fallbacks"
+    (testing "unknown attributes show the shape of the record and keep getattr fallbacks"
       (is
         (=
           "missing attributes explained"
@@ -134,7 +134,7 @@
               "except AttributeError as exc:\n    assert 'Job has no field' in str(exc) and 'number' in str(exc)\n"
               "else:\n    raise AssertionError('nested record accepted an attribute')\n"
               "try:\n    empty.missing\n"
-              "except AttributeError as exc:\n    assert '(none)' in str(exc)\n"
+              "except AttributeError as exc:\n    assert 'Shape: {}' in str(exc)\n"
               "else:\n    raise AssertionError('empty record accepted an attribute')\n"
               "print('missing attributes explained')")))))
     (testing "non-string indices and both assignment forms remain unsupported"
@@ -227,7 +227,7 @@
                    "    except TypeError:\n        pass\n"
                    "    else:\n        raise AssertionError('invalid index accepted')\n"
                    "try:\n    r['missing']\n"
-                   "except KeyError as exc:\n    assert 'available fields' in str(exc)\n"
+                   "except KeyError as exc:\n    assert 'Shape: {results: list' in str(exc)\n"
                    "else:\n    raise AssertionError('unknown field accepted')\n"
                    "try:\n    r.results = []\n"
                    "except AttributeError:\n    pass\n"

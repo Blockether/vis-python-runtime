@@ -7,8 +7,9 @@
    reason the subclass exists: result shapes are per-tool by design (shell ->
    out/exit, run_tests -> output), so a bare `KeyError: 'output'` reads as \"the
    tool broke\" — the model then guesses a second name and spins for a turn.
-   Naming the tool, every key it DID return and the near miss ends the guessing
-   at the first wrong guess.
+   The plain error plus the SHAPE of the map (each key with the type of its
+   value) ends the guessing at the first wrong guess. The meaning of a field
+   belongs to the prompt of its tool, never to the error.
 
    The same reach in its silent form is `.get`, and it has to be uniform: a tool
    may answer a LIST of rows or a bare STRING, not only a dict, so the top-level
@@ -18,7 +19,7 @@
 
    A field is reached by DOT as readily as by key. Every map the boundary
    rebuilds answers `r.transcript` with exactly what `r['transcript']` answers,
-   and a dot that misses names the fields the map does carry — otherwise the
+   and a dot that misses shows the shape of the map — otherwise the
    field already in hand gets read a second time, or the tool re-run for it.
 
    These cases live here because the message and the probe are the RUNTIME's:
@@ -43,7 +44,8 @@
   (let [session
         (harness/tool-session {"tool_result"
                                (fn [_]
-                                 (array-map "op" "shell" "stdout" "hi" "exit" 0 "nested" {"a" 1}))
+                                 (array-map "op" "shell" "stdout" "hi" "exit" 0 "nested" {"a" 1}
+                                            "rows" [1 2] "gone" nil "ok" true))
                                "bare_map" (fn [_]
                                             {"alpha" 1})})
 
@@ -51,7 +53,6 @@
         (->> (ran session
                   (str "r = await tool_result()\n"
                        "try:\n    r['output']\nexcept KeyError as e:\n    print('MISS', e)\n"
-                       "try:\n    r['stdou']\nexcept KeyError as e:\n    print('NEAR', e)\n"
                        "try:\n    r['nested']['b']\nexcept KeyError as e:\n    print('NEST', e)\n"
                        "print('GET', r.get('output'), isinstance(r, dict))"))
              str/split-lines
@@ -60,15 +61,14 @@
              (map #(str/split % #" " 2))
              (into {}))]
 
-    (testing "a missing key names the tool that answered and EVERY key it did return"
-      (is (str/includes? (said "MISS") "'output' is not a key of 'shell' result"))
-      (is (str/includes? (said "MISS") "Keys: 'op', 'stdout', 'exit', 'nested'")))
-    (testing "a near miss is offered by name, so the second guess is not needed"
-      (is (str/includes? (said "NEAR") "Did you mean 'stdout'?")))
+    (testing "a missing key names the tool and the shape: each key with the type of its value"
+      (is (= (str "\"'output' is not a key of 'shell' result. Shape: {op: str, stdout: str, "
+                  "exit: int, nested: {a}, rows: list[2], gone: None, ok: bool}\"")
+             (said "MISS"))))
     (testing "a nested map describes its OWN shape, not the result it sits in"
       ;; The rebuild is recursive: `r['nested']` is a `__VisDict__` too, so the
-      ;; miss inside it answers with `Keys: 'a'` rather than the outer keys.
-      (is (str/includes? (said "NEST") "'b' is not a key of this result map. Keys: 'a'."))
+      ;; miss inside it answers with its own shape rather than the outer one.
+      (is (str/includes? (said "NEST") "'b' is not a key of this result map. Shape: {a: int}"))
       (is (not (str/includes? (said "NEST") "stdout"))
           "the nested miss must not be answered with the outer result's keys"))
     (testing "`.get` stays silent on the same reach, and the value is still a real dict"
@@ -77,15 +77,15 @@
       (is (str/includes? (ran session
                               (str "m = await bare_map()\n"
                                    "try:\n    m['beta']\nexcept KeyError as e:\n    print(e)"))
-                         "'beta' is not a key of this result map. Keys: 'alpha'.")))
+                         "'beta' is not a key of this result map. Shape: {alpha: int}")))
     (testing "indexing a result positionally is answered as a lookup mistake, not a KeyError repr"
       ;; `r[0]` is the guess a model makes when it read the result as a list of
-      ;; rows; the message says a dict is not positional AND lists the keys.
+      ;; rows; the message asks for a string key AND shows the shape.
       (let [sliced (ran session
                         (str "r = await tool_result()\n"
                              "try:\n    r[0]\nexcept KeyError as e:\n    print(e)"))]
-        (is (str/includes? sliced "cannot index 'shell' result with 0"))
-        (is (str/includes? sliced "Keys: 'op', 'stdout', 'exit', 'nested'"))))))
+        (is (str/includes? sliced "cannot index 'shell' result with 0: use a string key."))
+        (is (str/includes? sliced "Shape: {op: str, stdout: str, exit: int,"))))))
 
 (harness/defbuilt-test
   uniform-get-probe-test
@@ -171,21 +171,15 @@
       (is (= "True True True" (said "MAP"))))
     (testing "private and dunder lookups stay absent, so copy and the inspectors still see a dict"
       (is (= "False False" (said "PRIVATE"))))
-    (testing "a field the result does NOT carry names the tool, its fields and the near miss"
-      (is (str/includes? (said "MISS") "'transcripts' is not a field of 'read_session' result"))
-      (is
-        (str/includes?
-          (said "MISS")
-          "A field answers by key, and by attribute when no dict method has its name: r['op'] is r.op"))
-      (is (str/includes? (said "METHOD") ": r['exit'] is r.exit.")
-          "the example is a field that the dot reads, not a dict method such as `keys`")
-      (is (str/includes? (said "MISS") "Keys: 'op', 'session_id', 'transcript', 'items'"))
-      (is (str/includes? (said "MISS") "Did you mean 'transcript'?"))
-      (is (not (str/includes? (said "MISS") "Methods:"))
-          "only a live handle names methods; a plain result map has none"))
-    (testing "the KEY half of the same miss is unchanged"
+    (testing "a field the result does NOT carry is a plain error with the shape of the map"
+      (is (= (str "'read_session' result has no attribute 'transcripts'. "
+                  "Shape: {op: str, session_id: str, transcript: {turns}, items: str}")
+             (said "MISS")))
+      (is (= "this result map has no attribute 'exits'. Shape: {keys: list[1], exit: int}"
+             (said "METHOD"))))
+    (testing "the KEY half of the same miss shows the shape too"
       (is (str/includes? (said "KEY")
-                         "'iterations' is not a key of this result map. Keys: 'turns'.")))))
+                         "'iterations' is not a key of this result map. Shape: {turns: list[1]}")))))
 
 (harness/defbuilt-test
   shell-fields-answer-by-attribute-test
@@ -203,7 +197,7 @@
                   (str "r = await shell_result()\n"
                        "print('DOT', r.out == r['out'], r.exit == 0, r.status == 'exited')\n"
                        "print('MAP', sorted(dict(r)) == ['exit', 'id', 'op', 'out', 'status'],"
-                       " 'stdout' not in r)\n"
+                       " 'stdout' not in r, r.err == r.out, 'err' not in r)\n"
                        "try:\n    r.output\nexcept AttributeError as e:\n    print('MISS', e)"))
              str/split-lines
              (map #(str/split % #" " 2))
@@ -212,15 +206,13 @@
     (testing "every field of a shell result answers by attribute as well as by key"
       (is (= "True True True" (said "DOT"))))
     (testing "the dot READS the map without growing it"
-      ;; `stdout` stays an alias for `out` rather than a second field, so
+      ;; `stdout` and `err` stay aliases for `out` rather than more fields, so
       ;; `dict(r)` and `json.dumps(r)` still carry exactly what the host sent.
-      (is (= "True True" (said "MAP"))))
-    (testing "a field the result does NOT carry names the ones it does, and the methods"
-      (is (str/includes? (said "MISS") "'output' is not a field of this shell result"))
-      (is (str/includes? (said "MISS")
-                         ": r['exit'] is r.exit. Keys: 'op', 'id', 'status', 'out', 'exit'"))
-      (is (str/includes? (said "MISS") "Did you mean 'out'?"))
-      (is (str/includes? (said "MISS") "Method: logs(offset, lines).")))))
+      (is (= "True True True True" (said "MAP"))))
+    (testing "a field the result does NOT carry is a plain error with the shape of the map"
+      (is (= (str "'shell' result has no attribute 'output'. "
+                  "Shape: {op: str, id: str, status: str, out: str, exit: int}")
+             (said "MISS"))))))
 
 (harness/defbuilt-test
   shell-route-owns-the-transports-test
@@ -274,4 +266,5 @@
     (testing "the schema map and the entry named 'op' stay ordinary maps"
       (is (= "True True" (said "MAP"))))
     (testing "a miss inside such a map still answers with its own keys"
-      (is (str/includes? (said "MISS") "'patch' is not a key of this result map. Keys: 'op'.")))))
+      (is (str/includes? (said "MISS")
+                         "'patch' is not a key of this result map. Shape: {op: {const, type}}")))))
