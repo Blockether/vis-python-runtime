@@ -1316,10 +1316,17 @@ static const char *vis_py_install_windows_console_guard(void)
 
 #define VIS_PY_HOST_BUFFER 65536
 
+/* A NULL output buffer tells the host to discard an abandoned reply. */
 typedef int (*vis_py_host_fn)(const char *session, const char *call, const char *name, const char *payload,
                               char *out, int cap);
 
-static vis_py_host_fn vis_py_host = NULL;
+typedef struct {
+    vis_py_host_fn call;
+    int discard_reply;
+} vis_py_host_binding;
+
+static pthread_mutex_t vis_py_host_lock = PTHREAD_MUTEX_INITIALIZER;
+static vis_py_host_binding vis_py_host = {NULL, 0};
 
 /* --------------------------------------------------------------------------
  * WHO IS CALLING.
@@ -1449,7 +1456,8 @@ static PyObject *vis_py_host_call(PyObject *self, PyObject *args)
     const char *payload = NULL;
     const char *session = NULL;
     const char *call;
-    vis_py_host_fn host = vis_py_host;
+    vis_py_host_binding binding;
+    vis_py_host_fn host;
     PyThreadState *save;
     char *buffer;
     char *grown;
@@ -1461,6 +1469,10 @@ static PyObject *vis_py_host_call(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "ss", &name, &payload)) {
         return NULL;
     }
+    pthread_mutex_lock(&vis_py_host_lock);
+    binding = vis_py_host;
+    pthread_mutex_unlock(&vis_py_host_lock);
+    host = binding.call;
     if (host == NULL) {
         PyErr_SetString(PyExc_RuntimeError, "no host is bound to this interpreter");
         return NULL;
@@ -1481,14 +1493,13 @@ static PyObject *vis_py_host_call(PyObject *self, PyObject *args)
     needed = host(session, call, name, payload, buffer, cap);
     PyEval_RestoreThread(save);
     if (vis_py_raise_callback_interrupt(save)) {
-        free(buffer);
-        return NULL;
+        goto abort_reply;
     }
     if (needed >= cap) {
-        grown = (char *)realloc(buffer, (size_t)needed + 1);
+        grown = needed == INT_MAX ? NULL : (char *)realloc(buffer, (size_t)needed + 1);
         if (grown == NULL) {
-            free(buffer);
-            return PyErr_NoMemory();
+            PyErr_NoMemory();
+            goto abort_reply;
         }
         buffer = grown;
         cap = needed + 1;
@@ -1496,13 +1507,11 @@ static PyObject *vis_py_host_call(PyObject *self, PyObject *args)
         needed = host(session, call, name, payload, buffer, cap);
         PyEval_RestoreThread(save);
         if (vis_py_raise_callback_interrupt(save)) {
-            free(buffer);
-            return NULL;
+            goto abort_reply;
         }
         if (needed >= cap) {
-            free(buffer);
             PyErr_SetString(PyExc_RuntimeError, "host reply grew between calls");
-            return NULL;
+            goto abort_reply;
         }
     }
     if (needed < 0) {
@@ -1514,6 +1523,16 @@ static PyObject *vis_py_host_call(PyObject *self, PyObject *args)
     answer = PyUnicode_FromStringAndSize(buffer, (Py_ssize_t)needed);
     free(buffer);
     return answer;
+
+abort_reply:
+    if (binding.discard_reply && needed >= cap) {
+        /* Java cached a reply for a retry that will not happen. */
+        save = PyEval_SaveThread();
+        host(session, call, name, payload, NULL, 0);
+        PyEval_RestoreThread(save);
+    }
+    free(buffer);
+    return NULL;
 }
 
 /* Call every thunk on THIS thread, in order: the answer when there are fewer
@@ -2242,15 +2261,28 @@ static PyObject *vis_py_host_init(void)
 /* Bind the callable every `_vis_host.call` reaches; NULL unbinds, after which a
    guest calling a tool is told there is no host rather than crashing. The host
    may rebind at will: the pointer is read per call. Returns 0. */
-VIS_PY_EXPORT int vispython_host(void *fn)
+static int vis_py_bind_host(void *fn, int discard_reply)
 {
     vis_py_host_fn host;
 
     /* A cast from `void *` to a function pointer is not ISO C; copying the
        bytes is, and the JVM has no other way to hand over an upcall stub. */
     memcpy(&host, &fn, sizeof host);
-    vis_py_host = host;
+    pthread_mutex_lock(&vis_py_host_lock);
+    vis_py_host = (vis_py_host_binding){host, discard_reply};
+    pthread_mutex_unlock(&vis_py_host_lock);
     return 0;
+}
+
+VIS_PY_EXPORT int vispython_host(void *fn)
+{
+    return vis_py_bind_host(fn, 0);
+}
+
+/* Opt in to the discard notification without sending it to old hosts. */
+VIS_PY_EXPORT int vispython_host_with_discard(void *fn)
+{
+    return vis_py_bind_host(fn, 1);
 }
 
 /* The interpreter's own installation, added to the READABLE roots whenever a

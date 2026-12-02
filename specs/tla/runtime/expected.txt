@@ -8,9 +8,8 @@ mutants/RuntimeDiagnosticRing_ignoreFull.cfg fail RingIsBounded
 mutants/RuntimeDiagnosticRing_ignoreRoom.cfg fail OnlyWholeRecordsThatFit
 mutants/RuntimeDiagnosticRing_ignoreReportThreshold.cfg fail DropReportRequiresRoom
 RuntimeHostReplyRetry.cfg pass
-# baseline: defect of the modeled code — An abandoned reply can match the next callback.
-RuntimeHostReplyRetry.adversarial.cfg fail NoStaleReply
-mutants/RuntimeHostReplyRetry_ignoreInvocationId.cfg fail NoStaleReply
+RuntimeHostReplyRetry.adversarial.cfg pass
+mutants/RuntimeHostReplyRetry_ignoreAbortCleanup.cfg fail NoStaleReply
 mutants/RuntimeHostReplyRetry_ignorePendingReply.cfg fail InvokeOnce
 mutants/RuntimeHostReplyRetry_ignoreFirstInterrupt.cfg fail InterruptBeforeDelivery
 mutants/RuntimeHostReplyRetry_ignoreRetryInterrupt.cfg fail InterruptBeforeDelivery

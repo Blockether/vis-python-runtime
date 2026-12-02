@@ -89,7 +89,7 @@ public final class Interpreter {
       Map.entry("vispython_confine", descriptor(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT)),
       Map.entry("vispython_network", descriptor(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT)),
       Map.entry("vispython_trust", descriptor(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT)),
-      Map.entry("vispython_host", descriptor(ValueLayout.ADDRESS)),
+      Map.entry("vispython_host_with_discard", descriptor(ValueLayout.ADDRESS)),
       Map.entry("vispython_threads", descriptor(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT)),
       Map.entry("vispython_logging", descriptor(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT)),
       Map.entry("vispython_drain_log", descriptor(ValueLayout.ADDRESS, ValueLayout.JAVA_INT)),
@@ -693,6 +693,10 @@ public final class Interpreter {
    */
   private static int hostUpcall(MemorySegment session, MemorySegment call,
       MemorySegment name, MemorySegment payload, MemorySegment out, int capacity) {
+    if (out.address() == 0) {
+      PENDING.remove();
+      return 0;
+    }
     try {
       String caller = cString(session);
       String callId = cString(call);
@@ -773,7 +777,7 @@ public final class Interpreter {
   /** Bind a host that also receives the call id, or an empty string if absent. */
   public static void bindHostWithCall(CallHostFunction function) {
     host = function;
-    MethodHandle handle = handles().get("vispython_host");
+    MethodHandle handle = handles().get("vispython_host_with_discard");
     MemorySegment stub = hostStub();
     onRuntimeThread(() -> {
       try {

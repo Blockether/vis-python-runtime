@@ -93,6 +93,32 @@
                            (is (= "200000" (ran session "print(len(await big()))"))))
                          (testing "the tool ran once" (is (= 1 @calls)))))
 
+(harness/defbuilt-test
+  interrupted-oversized-host-reply-is-not-reused-test
+  (let [calls (atom 0)
+        waiting (promise)
+        release (promise)
+        session (harness/tool-session {"big" (fn [_]
+                                               (if (= 1 (swap! calls inc))
+                                                 (do (deliver waiting (runtime/thread-ident))
+                                                     @release
+                                                     (str/join (repeat 200000 "x")))
+                                                 "fresh"))})
+        reply (future (runtime/with-call
+                        "same-block"
+                        #(block session (str "try:\n"
+                                             "    await big()\n"
+                                             "except KeyboardInterrupt:\n"
+                                             "    print('interrupted')\n"
+                                             "print((await big())[:5])"))))]
+    (try
+      (let [ident (deref waiting 5000 nil)]
+        (is (some? ident) "the first host call reached its latch")
+        (when ident (is (true? (runtime/interrupt-thread! ident)))))
+      (finally (deliver release true)))
+    (is (= {:stdout "interrupted\nfresh\n" :error nil} (deref reply 5000 ::timeout)))
+    (is (= 2 @calls))))
+
 (harness/defbuilt-test host-utf8-test
                        (let [session (harness/tool-session {"shout" (fn [args]
                                                                       (str (first args)

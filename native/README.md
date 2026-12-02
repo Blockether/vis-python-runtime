@@ -3,7 +3,9 @@
 `vispython/vispython.c` defines the C ABI for embedded CPython. Entry points
 include `vispython_initialize`, `vispython_version`, `vispython_eval`, and
 `vispython_exec`. The ABI passes integers and NUL-terminated UTF-8 text.
-`vispython_host` accepts a callback pointer. The bridge manages CPython
+`vispython_host_with_discard` accepts a callback pointer. A null output buffer
+asks the callback to discard a reply that will not be retried. The legacy
+`vispython_host` does not send this notification. The bridge manages CPython
 references. The ABI does not pass `PyObject *` values to the host.
 
 `native/vispython/build.sh` installs the CPython build pinned in `.cpython-version`

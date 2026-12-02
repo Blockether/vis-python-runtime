@@ -165,7 +165,7 @@
 
 (defn- exercise-call-interrupt!
   "Drive a targeted interrupt while a host request from the call is pending."
-  [worker session op kind code expected]
+  [worker session op kind code expected & [host-value]]
   (let [run-id (swap! (:sequence worker) inc)
         interrupt-id (swap! (:sequence worker) inc)
         call (str "call-" run-id)
@@ -180,17 +180,21 @@
                                    "session" session "call" call}
                             kind (assoc "kind" kind)))
             (let [interrupted (read-message! worker)]
-              (send! worker {"id" (get host "id") "error" "interrupted by host"})
-              (let [run (read-message! worker)
-                    next-id (swap! (:sequence worker) inc)]
-                (send! worker {"op" "run-block" "id" next-id "session" session
-                               "call" call "code" "print(ready())"})
+              (send! worker (if host-value
+                              {"id" (get host "id") "value" host-value}
+                              {"id" (get host "id") "error" "interrupted by host"}))
+              (let [run (when-not host-value (read-message! worker))
+                    next-id (if host-value run-id (swap! (:sequence worker) inc))]
+                (when-not host-value
+                  (send! worker {"op" "run-block" "id" next-id "session" session
+                                 "call" call "code" "print(ready())"}))
                 (let [next-host (read-message! worker)]
                   (when-not (= ["host" call] [(get next-host "op") (get next-host "call")])
-                    (throw (ex-info "expected the next block's host request"
+                    (throw (ex-info "expected another host request"
                                     {:received next-host :log (slurp (:log worker))})))
                   (send! worker {"id" (get next-host "id") "value" "{\"value\":\"ok\"}"})
-                  [host interrupted run next-id (read-message! worker)])))))
+                  (let [next-run (read-message! worker)]
+                    [host interrupted (or run next-run) next-id next-run]))))))
         result (deref request 10000 ::timeout)]
     (when (= ::timeout result)
       (.destroyForcibly ^Process (:process worker))
@@ -344,6 +348,11 @@
          (doseq [op ["exec" "eval"]]
            (exercise-call-interrupt! worker session op nil "ready()"
                                      "vis-python: KeyboardInterrupt")))
+      (testing "an interrupt discards an oversized reply before the same block calls again"
+        (exercise-call-interrupt! worker session "run-block" nil
+                                  "try:\n    ready()\nexcept KeyboardInterrupt:\n    pass\nprint(ready())"
+                                  {"stdout" "ok\n" "error" nil}
+                                  (json/write-str {"value" (str/join (repeat 200000 "x"))})))
       (testing "native pool callbacks carry their caller's exact id"
         (exercise-pool-call! worker session))
       (testing "overlapping calls cannot write to each other's output"
