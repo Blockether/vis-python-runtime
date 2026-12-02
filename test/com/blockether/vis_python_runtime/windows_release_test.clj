@@ -80,7 +80,7 @@
     (is (str/includes? workflow "clojure -M:docs:test -d doc -n runtime-docs-test") path)
     (is (str/includes? workflow "target/vis-python-runtime-api-docs-*.zip") path)
     (is (str/includes? workflow "target/vis-python-runtime-*-javadoc.jar") path))
-  (is (str/includes? (slurp ".github/workflows/release.yml") "needs: [native, jar]")
+  (is (str/includes? (slurp ".github/workflows/release.yml") "needs: [check, native, jar]")
       "publication waits for supported platforms and API documentation, not Windows"))
 
 (deftest windows-build-inputs-are-pinned-test
