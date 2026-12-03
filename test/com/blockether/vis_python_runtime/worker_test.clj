@@ -380,8 +380,8 @@
                          (send! worker {"op" "run_block" "session" session "id" id
                                         "call" (str id) "code" code})
                          id))
-              begin (str "from vis_runtime import host_call\n"
-                         "req = host_call('__vis_rpc_start__:echo', '{\"args\":[\"async\"]}')\n")
+              begin (str "from vis_runtime import host_call\nimport json\n"
+                         "req = host_call('__vis_rpc_start__', json.dumps({'tool': 'echo', 'payload': '{\"args\":[\"async\"]}'}))\n")
               success (driver (str begin
                                    "reply = ''\nwhile not reply:\n"
                                    "    await asyncio.sleep(0.01)\n"

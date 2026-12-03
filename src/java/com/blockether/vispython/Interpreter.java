@@ -730,16 +730,16 @@ public final class Interpreter {
         if (bound == null) {
           throw new IllegalStateException("no host is bound to this interpreter");
         }
-        String asyncPrefix = "__vis_rpc_start__:";
-        if (tool.startsWith(asyncPrefix)) {
-          text = startHostRequest(bound, caller, callId, tool.substring(asyncPrefix.length()), body);
-        } else {
-          text = switch (tool) {
-            case "__vis_rpc_take__" -> takeHostReply(new HostKey(caller, body), false);
-            case "__vis_rpc_cancel__" -> takeHostReply(new HostKey(caller, body), true);
-            default -> String.valueOf(bound.call(caller, callId, tool, body));
-          };
-        }
+        text = switch (tool) {
+          case "__vis_rpc_start__" -> {
+            Map<String, Object> request = Json.object(body);
+            yield startHostRequest(bound, caller, callId, (String) request.get("tool"),
+                (String) request.get("payload"));
+          }
+          case "__vis_rpc_take__" -> takeHostReply(new HostKey(caller, body), false);
+          case "__vis_rpc_cancel__" -> takeHostReply(new HostKey(caller, body), true);
+          default -> String.valueOf(bound.call(caller, callId, tool, body));
+        };
       }
       int needed = writeReply(text, out, capacity);
       if (needed >= capacity) {

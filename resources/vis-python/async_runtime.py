@@ -798,9 +798,12 @@ class __VisResultStr__(str):
 
 def __vis_page_rpc__(request):
     route = globals().get("__vis_page_call__")
-    if route is None:
-        return __vis_task_rpc__("__vis_page_call__", request)
-    return route(request)
+    reply = __vis_task_rpc__("__vis_page_call__", request) if route is None else route(request)
+    if isinstance(reply, dict) and "__vis_file_error__" in reply:
+        error = reply["__vis_file_error__"]
+        cls = ValueError if error["kind"] == "ValueError" else RuntimeError
+        raise cls(error["message"])
+    return reply
 
 
 def __vis_page_next__(row):
@@ -840,7 +843,7 @@ class __VisTextPage__(__VisResultStr__):
 
 def __vis_page_sequence__(first, max_pages):
     row = first._vis_page
-    request = {**row["all"], "door": "page.pages", "max_pages": max_pages}
+    request = {**row["all"], "door": "page_pages", "max_pages": max_pages}
     rest = __vis_page_rpc__(request)
     if max_pages != 0:
         yield first
@@ -851,6 +854,9 @@ def __vis_page_result__(row):
     data = row.get("data") or {}
     if data.get("op") == "_bash_logs":
         result = __vis_typed_result__(data)
+        display = row.get("display")
+        if display is not None:
+            result._vis_display = display
     else:
         result = __VisTextPage__(row["text"])
         result.next_offset = row["next_offset"]
@@ -2329,7 +2335,10 @@ def __vis_start_host_task__(name, args, kwargs):
     if globals()["__vis_task_tools__"].get(name) == "rpc":
         from vis_runtime import host_call
 
-        ident = host_call("__vis_rpc_start__:_task_invoke", __vis_task_payload__((name,), fields))
+        import json
+
+        payload = __vis_task_payload__((name,), fields)
+        ident = host_call("__vis_rpc_start__", json.dumps({"tool": "_task_invoke", "payload": payload}))
         cls = __vis_host_task_types__.get(_RpcTask)
         if cls is None:
             cls = type("HostTask", (_RpcTask, __import__("asyncio").Task), {})
