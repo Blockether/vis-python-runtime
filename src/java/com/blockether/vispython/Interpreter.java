@@ -15,11 +15,17 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -114,6 +120,12 @@ public final class Interpreter {
    */
   private static final ThreadLocal<Object[]> PENDING = new ThreadLocal<>();
   private static final ThreadLocal<String> CALL = new ThreadLocal<>();
+  private static final ExecutorService HOST_REQUESTS = Executors.newThreadPerTaskExecutor(
+      Thread.ofVirtual().name("vis-python-host-", 0).factory());
+  private static final Semaphore HOST_SLOTS = new Semaphore(128);
+  private static final AtomicLong HOST_SEQUENCE = new AtomicLong();
+  private record HostKey(String session, String id) {}
+  private static final Map<HostKey, FutureTask<String>> HOST_PENDING = new ConcurrentHashMap<>();
 
   private static Map<String, MethodHandle> handles;
   private static Native.Library library;
@@ -661,6 +673,12 @@ public final class Interpreter {
    * leaked, for the life of the process.
    */
   public static boolean closeSession(String session) {
+    HOST_PENDING.forEach((key, task) -> {
+      if (key.session().equals(session) && HOST_PENDING.remove(key, task)) {
+        task.cancel(true);
+        HOST_SLOTS.release();
+      }
+    });
     exec(DEFAULT_SESSION, "import vis_runtime");
     return "True".equals(eval(DEFAULT_SESSION, "vis_runtime.close_session(" + literal(session) + ")"));
   }
@@ -712,7 +730,16 @@ public final class Interpreter {
         if (bound == null) {
           throw new IllegalStateException("no host is bound to this interpreter");
         }
-        text = String.valueOf(bound.call(caller, callId, tool, body));
+        String asyncPrefix = "__vis_rpc_start__:";
+        if (tool.startsWith(asyncPrefix)) {
+          text = startHostRequest(bound, caller, callId, tool.substring(asyncPrefix.length()), body);
+        } else {
+          text = switch (tool) {
+            case "__vis_rpc_take__" -> takeHostReply(new HostKey(caller, body), false);
+            case "__vis_rpc_cancel__" -> takeHostReply(new HostKey(caller, body), true);
+            default -> String.valueOf(bound.call(caller, callId, tool, body));
+          };
+        }
       }
       int needed = writeReply(text, out, capacity);
       if (needed >= capacity) {
@@ -727,6 +754,54 @@ public final class Interpreter {
           ? t.getClass().getName() : t.getMessage();
       writeReply(message, out, capacity);
       return -1;
+    }
+  }
+
+  /** Start one host request. The remaining operations are local to the interpreter. */
+  private static String startHostRequest(CallHostFunction bound, String caller, String call,
+      String tool, String payload) {
+    if (caller.isEmpty()) {
+      throw new IllegalStateException("A host request needs an active interpreter session");
+    }
+    if (!HOST_SLOTS.tryAcquire()) {
+      throw new IllegalStateException("Too many pending host requests");
+    }
+    String id = Long.toString(HOST_SEQUENCE.incrementAndGet());
+    HostKey key = new HostKey(caller, id);
+    FutureTask<String> task = new FutureTask<>(() -> bound.call(caller, call, tool, payload));
+    HOST_PENDING.put(key, task);
+    try {
+      HOST_REQUESTS.execute(task);
+    } catch (RejectedExecutionException e) {
+      if (HOST_PENDING.remove(key, task)) {
+        HOST_SLOTS.release();
+      }
+      throw e;
+    }
+    return id;
+  }
+
+  /** Return an empty string while the request runs; consume a complete reply once. */
+  private static String takeHostReply(HostKey key, boolean cancel)
+      throws InterruptedException, ExecutionException {
+    FutureTask<String> task = HOST_PENDING.get(key);
+    if (task == null) {
+      throw new IllegalStateException("This interpreter has no such host request");
+    }
+    if (!cancel && !task.isDone()) {
+      return "";
+    }
+    if (!HOST_PENDING.remove(key, task)) {
+      throw new IllegalStateException("This host reply was already read");
+    }
+    HOST_SLOTS.release();
+    if (cancel && task.cancel(true)) {
+      return "";
+    }
+    try {
+      return task.get();
+    } catch (CancellationException alreadyCancelled) {
+      return "";
     }
   }
 

@@ -374,6 +374,37 @@
                 (value! worker "run_block" "session" session "code" "print(await echo('hi'))"))]
           (is (nil? (get answer "error")) (str (get answer "error")))
           (is (= "<hi>" (str/trim (str (get answer "stdout")))))))
+      (testing "an async host call sends one request and cancellation sends only a control event"
+        (let [driver (fn [code]
+                       (let [id (swap! (:sequence worker) inc)]
+                         (send! worker {"op" "run_block" "session" session "id" id
+                                        "call" (str id) "code" code})
+                         id))
+              begin (str "from vis_runtime import host_call\n"
+                         "req = host_call('__vis_rpc_start__:echo', '{\"args\":[\"async\"]}')\n")
+              success (driver (str begin
+                                   "reply = ''\nwhile not reply:\n"
+                                   "    await asyncio.sleep(0.01)\n"
+                                   "    reply = host_call('__vis_rpc_take__', req)\n"
+                                   "print(reply)"))
+              host (read-message! worker)]
+          (is (= ["host" "echo" (str success)] (mapv host ["op" "tool" "call"])))
+          (send! worker {"id" (get host "id") "value" "ready"})
+          (let [reply (read-message! worker)]
+            (is (= success (get reply "id")))
+            (is (= "ready\n" (get (json/read-str (get reply "value")) "stdout"))))
+          (let [cancel (driver (str begin
+                                    "await asyncio.sleep(0.10)\n"
+                                    "assert host_call('__vis_rpc_cancel__', req) == ''"))
+                request (read-message! worker)
+                messages (repeatedly 2 #(read-message! worker))
+                by-event (group-by #(contains? % "event") messages)
+                event (first (get by-event true))
+                reply (first (get by-event false))]
+            (is (= "echo" (get request "tool")))
+            (is (= {"event" "host_cancel" "id" (get request "id")} event))
+            (is (= cancel (get reply "id")))
+            (is (nil? (get (json/read-str (get reply "value")) "error"))))))
       (testing "directory exhaustion returns partial results across the worker wire (Vis #279)"
         (value! worker
                 "exec"

@@ -36,11 +36,12 @@ import java.util.function.Supplier;
  *
  * <p>The wire is ONE line of JSON per message, both ways. A message carrying
  * {@code op} is a request, one without is its reply, so each side numbers its
- * own requests and no id can collide. The parent asks {@code install-runtime},
- * {@code install-sync-tool}, {@code install-tool}, {@code install-module},
- * {@code exec}, {@code run}, {@code run-block}, {@code eval}, {@code confine},
+ * own requests and no id can collide. A {@code host_cancel} event cancels an
+ * outstanding host request. The parent asks {@code install_runtime},
+ * {@code install_sync_tool}, {@code install_tool}, {@code install_module},
+ * {@code exec}, {@code run}, {@code run_block}, {@code eval}, {@code confine},
  * {@code network}, {@code trust}, {@code stdin}, {@code interrupt},
- * {@code stack-diagnostics}, {@code dump-stacks} and {@code close}. Ordinary
+ * {@code stack_diagnostics}, {@code dump_stacks} and {@code close}. Ordinary
  * operations take a {@code session} and optional {@code code}; stack diagnostics
  * use {@code code} only for the pre-confinement private destination path.
  * A reply carries {@code value} or {@code error}. The worker
@@ -145,16 +146,16 @@ public final class Worker {
     String code = text(message.get("code"));
     String call = text(message.get("call"));
     return switch (op) {
-      case "install_runtime", "install-runtime" -> Interpreter.installRuntime(session);
-      case "install_sync_tool", "install-sync-tool" -> Interpreter.installSyncTool(session, code);
-      case "install_tool", "install-tool" -> Interpreter.installTool(session, code);
-      case "install_module", "install-module" -> Interpreter.installModule(session, code);
+      case "install_runtime" -> Interpreter.installRuntime(session);
+      case "install_sync_tool" -> Interpreter.installSyncTool(session, code);
+      case "install_tool" -> Interpreter.installTool(session, code);
+      case "install_module" -> Interpreter.installModule(session, code);
       case "exec" -> runCall(session, call, () -> {
         Interpreter.exec(session, code);
         return null;
       });
       case "run" -> runCall(session, call, () -> Interpreter.run(session, code));
-      case "run_block", "run-block" -> runCall(session, call, () -> Interpreter.runBlock(session, code));
+      case "run_block" -> runCall(session, call, () -> Interpreter.runBlock(session, code));
       case "eval" -> runCall(session, call, () -> Interpreter.eval(session, code));
       // Policy is the PROCESS's, and this process is one session's, which is
       // the whole reason the worker exists.
@@ -188,8 +189,8 @@ public final class Worker {
         yield call.isEmpty() ? Interpreter.interrupt()
             : interruptCall(new CallKey(session, call), kind);
       }
-      case "stack_diagnostics", "stack-diagnostics" -> Interpreter.stackDiagnostics(code);
-      case "dump_stacks", "dump-stacks" -> Interpreter.dumpStacks();
+      case "stack_diagnostics" -> Interpreter.stackDiagnostics(code);
+      case "dump_stacks" -> Interpreter.dumpStacks();
       case "close" -> {
         Interpreter.trust(session, false);
         yield Interpreter.closeSession(session);
@@ -284,7 +285,16 @@ public final class Worker {
       try {
         message.put("id", id);
         send(message);
-        Map<String, Object> reply = waiting.join();
+        Map<String, Object> reply;
+        try {
+          reply = waiting.get();
+        } catch (InterruptedException cancelled) {
+          send(Map.of("event", "host_cancel", "id", id));
+          Thread.currentThread().interrupt();
+          throw new VisPythonException("The host request was cancelled", Map.of(), cancelled);
+        } catch (java.util.concurrent.ExecutionException failed) {
+          throw new VisPythonException("The host request failed", Map.of(), failed.getCause());
+        }
         if (reply.containsKey("error")) {
           throw new VisPythonException(text(reply.get("error")),
               Map.of("op", text(message.get("op"))));

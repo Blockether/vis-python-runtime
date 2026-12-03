@@ -643,7 +643,6 @@ class __VisShell__(__VisResult__):
         "start": "offset",
         "bytes": "limit",
     }
-    __vis_log_page_cap__ = 10
     __vis_log_text_reads__ = frozenset(
         (
             "count",
@@ -755,18 +754,8 @@ class __VisShell__(__VisResult__):
         return __vis_page_all__(self.__vis_log_spec__(), *args, **kwargs)
 
     def pages(self, max_pages=None):
-        # This page, then each ready page after it, lazily and bounded to ten by
-        # default. `__iter__` remains dict iteration; page walking is explicit.
         self.__vis_log_spec__()
-        __vis_cap__ = self.__vis_log_page_cap__ if max_pages is None else int(max_pages)
-        __vis_page__ = self
-        __vis_seen__ = 0
-        while __vis_page__ is not None:
-            yield __vis_page__
-            __vis_seen__ += 1
-            if __vis_seen__ >= __vis_cap__:
-                break
-            __vis_page__ = next(__vis_page__, None)
+        return __vis_page_sequence__(self, max_pages)
 
 
 class __VisResultList__(list):
@@ -835,21 +824,12 @@ def __vis_page_all__(row, max_pages=__vis_page_default__):
 
 class __VisTextPage__(__VisResultStr__):
     # Iteration still yields characters. Only the explicit page methods make RPCs.
-    __vis_page_cap__ = 10
 
     def __next__(self):
         return __vis_page_next__(self._vis_page)
 
     def pages(self, max_pages=None):
-        cap = self.__vis_page_cap__ if max_pages is None else int(max_pages)
-        page = self
-        for index in range(cap):
-            yield page
-            if index + 1 == cap:
-                return
-            page = next(page, None)
-            if page is None:
-                return
+        return __vis_page_sequence__(self, max_pages)
 
     def all(self, max_pages=__vis_page_default__):
         return __vis_page_all__(self._vis_page, max_pages)
@@ -858,12 +838,13 @@ class __VisTextPage__(__VisResultStr__):
         return str, (str(self),)
 
 
-# The Vis bootstrap can still load against this runtime during rollout.
-__VisGrep__ = __VisTextPage__
-
-
-def __vis_paged_spec__(_name, _args, _kwargs):
-    return None
+def __vis_page_sequence__(first, max_pages):
+    row = first._vis_page
+    request = {**row["all"], "door": "page.pages", "max_pages": max_pages}
+    rest = __vis_page_rpc__(request)
+    if max_pages != 0:
+        yield first
+    yield from map(__vis_as_result__, rest)
 
 
 def __vis_page_result__(row):
@@ -1758,18 +1739,29 @@ def __vis_clone_exception__(exc):
         return RuntimeError(str(exc))
 
 
-def __vis_task_rpc__(op, *args, **fields):
-    from vis_runtime import host_call, VisToolError, _tool_arg, _tool_records
+def __vis_task_payload__(args, fields):
+    from vis_runtime import _tool_arg, _tool_records
 
     payload = {"session": globals().get("__vis_session__"), "args": args, **fields}
     typed = bool(globals().get("__vis_typed_handles__"))
-    raw = __vis_json__.dumps(
+    return __vis_json__.dumps(
         _tool_records(payload), default=lambda value: _tool_arg(value, typed_handles=typed)
     )
-    reply = __vis_json__.loads(host_call(op, raw))
+
+
+def __vis_task_value__(raw):
+    from vis_runtime import VisToolError
+
+    reply = __vis_json__.loads(raw)
     if "error" in reply:
         raise VisToolError(reply["error"], reply.get("error_data"))
     return reply.get("value")
+
+
+def __vis_task_rpc__(op, *args, **fields):
+    from vis_runtime import host_call
+
+    return __vis_task_value__(host_call(op, __vis_task_payload__(args, fields)))
 
 
 __vis_host_tasks__ = __import__("weakref").WeakValueDictionary()
@@ -2060,8 +2052,10 @@ def __vis_install_concurrent_wait__():
 
         try:
             while pending:
-                host = [task for task in pending if isinstance(task, HostTask)]
-                local = pending - set(host)
+                host = [task for task in pending if isinstance(task, HostTask) and not isinstance(task, _RpcTask)]
+                rpc_done = {task for task in pending if isinstance(task, _RpcTask) and task.done()}
+                done.update(rpc_done)
+                local = {task for task in pending - set(host) if not isinstance(task, _RpcTask)}
                 requests = [(task._id, options(task)) for task in host if task._outcome is None]
                 outcomes = iter(__vis_task_rpc__("_task_await_batch", requests) if requests else ())
                 failed = False
@@ -2078,7 +2072,7 @@ def __vis_install_concurrent_wait__():
                 if not pending or (done and return_when == futures.FIRST_COMPLETED):
                     break
                 if return_when == futures.FIRST_EXCEPTION and (
-                    failed or any(not task.cancelled() and task.exception() is not None for task in local_done)
+                    failed or any(not task.cancelled() and task.exception() is not None for task in local_done | rpc_done)
                 ):
                     break
                 delay = 0.02 if deadline is None else min(0.02, deadline - __vis_time__.monotonic())
@@ -2257,16 +2251,91 @@ def __vis_task_handle__(row):
     return task
 
 
+class _RpcTask(HostTask):
+    # The interpreter owns the transport future. Observe it locally; on the wire
+    # there is one outstanding request and then its reply (or a cancel event).
+    def __init__(self, ident, name):
+        super().__init__(ident, name)
+        self._cancel_on_await = True
+
+    def _wire_reference(self):
+        return None  # Not an explicit background handle for the gateway wait tool.
+
+    def _settle_reply(self, raw):
+        try:
+            outcome = __vis_task_value__(raw)
+        except RuntimeError as error:
+            outcome = {"state": "failed", "error": str(error),
+                       "error_data": getattr(error, "vis_data", None)}
+        if "value" in outcome:
+            outcome["value"] = __vis_as_result__(outcome["value"])
+        self._outcome = outcome
+        self._notify()
+
+    def _request(self, **options):
+        from vis_runtime import host_call
+
+        if self._outcome is None:
+            try:
+                raw = host_call("__vis_rpc_take__", self._id)
+            except RuntimeError as error:
+                self._outcome = {"state": "failed", "error": str(error)}
+                self._notify()
+            else:
+                if raw:
+                    self._settle_reply(raw)
+        return self._outcome or {"state": "running"}
+
+    async def _wait(self, *, read, observe=False):
+        import asyncio as std_asyncio
+
+        while not self.done():
+            await std_asyncio.sleep(0.01)
+        return self._value() if read else self._outcome["state"]
+
+    def cancel(self, msg=None):
+        from vis_runtime import host_call
+
+        if self._outcome is not None:
+            return False
+        raw = host_call("__vis_rpc_cancel__", self._id)
+        if raw:
+            self._settle_reply(raw)
+            return False
+        self._outcome = {"state": "cancelled", "message": msg, "cancelling": 1}
+        self._notify()
+        return True
+
+    def cancelling(self):
+        return (self._outcome or {}).get("cancelling", 0)
+
+    def set_name(self, name):
+        self._host_name = str(name)
+
+    def uncancel(self):
+        if self._outcome is not None:
+            self._outcome["cancelling"] = 0
+        return 0
+
+
 def __vis_start_host_task__(name, args, kwargs):
     __vis_flush_writes__()
     import reprlib
 
     display = [reprlib.repr(value) for value in args]
     display.extend(f"{key}={reprlib.repr(value)}" for key, value in kwargs.items())
-    return __vis_task_handle__(__vis_task_rpc__(
-        "_task_start", name, tool_args=args, kwargs=kwargs,
-        call_display="(" + ", ".join(display) + ")",
-    ))
+    fields = {"tool_args": args, "kwargs": kwargs,
+              "call_display": "(" + ", ".join(display) + ")"}
+    if globals()["__vis_task_tools__"].get(name) == "rpc":
+        from vis_runtime import host_call
+
+        ident = host_call("__vis_rpc_start__:_task_invoke", __vis_task_payload__((name,), fields))
+        cls = __vis_host_task_types__.get(_RpcTask)
+        if cls is None:
+            cls = type("HostTask", (_RpcTask, __import__("asyncio").Task), {})
+            __vis_host_task_types__[_RpcTask] = cls
+        return cls(ident, name)
+    return __vis_task_handle__(__vis_task_rpc__("_task_start", name, **fields))
 
 
 class LocalTask:
