@@ -145,16 +145,16 @@ public final class Worker {
     String code = text(message.get("code"));
     String call = text(message.get("call"));
     return switch (op) {
-      case "install-runtime" -> Interpreter.installRuntime(session);
-      case "install-sync-tool" -> Interpreter.installSyncTool(session, code);
-      case "install-tool" -> Interpreter.installTool(session, code);
-      case "install-module" -> Interpreter.installModule(session, code);
+      case "install_runtime", "install-runtime" -> Interpreter.installRuntime(session);
+      case "install_sync_tool", "install-sync-tool" -> Interpreter.installSyncTool(session, code);
+      case "install_tool", "install-tool" -> Interpreter.installTool(session, code);
+      case "install_module", "install-module" -> Interpreter.installModule(session, code);
       case "exec" -> runCall(session, call, () -> {
         Interpreter.exec(session, code);
         return null;
       });
       case "run" -> runCall(session, call, () -> Interpreter.run(session, code));
-      case "run-block" -> runCall(session, call, () -> Interpreter.runBlock(session, code));
+      case "run_block", "run-block" -> runCall(session, call, () -> Interpreter.runBlock(session, code));
       case "eval" -> runCall(session, call, () -> Interpreter.eval(session, code));
       // Policy is the PROCESS's, and this process is one session's, which is
       // the whole reason the worker exists.
@@ -188,8 +188,8 @@ public final class Worker {
         yield call.isEmpty() ? Interpreter.interrupt()
             : interruptCall(new CallKey(session, call), kind);
       }
-      case "stack-diagnostics" -> Interpreter.stackDiagnostics(code);
-      case "dump-stacks" -> Interpreter.dumpStacks();
+      case "stack_diagnostics", "stack-diagnostics" -> Interpreter.stackDiagnostics(code);
+      case "dump_stacks", "dump-stacks" -> Interpreter.dumpStacks();
       case "close" -> {
         Interpreter.trust(session, false);
         yield Interpreter.closeSession(session);

@@ -10,6 +10,7 @@ import sys as __vis_sys__
 import time as __vis_time__
 import weakref as __vis_weakref__
 
+from vis_runtime import _ToolHandle as __vis_ToolHandle__
 from vis_runtime import interruptible_sleep as __vis_interruptible_sleep__
 from vis_records import (
     is_record as __vis_is_record__,
@@ -712,21 +713,13 @@ class __VisShell__(__VisResult__):
                 return getattr(__vis_out__, __vis_name__)
         return super().__getattr__(__vis_name__)
 
-    def __vis_log_page__(self, __vis_args__):
-        __vis_page__ = self.__vis_op__("_bash_logs", __vis_args__)
-        __vis_page__.__vis_logs_spec__ = dict(__vis_args__)
-        if "__vis_shell_route__" in self.__dict__:
-            __vis_page__.__vis_shell_route__ = self.__vis_shell_route__
-        return __vis_page__
+    def __vis_log_page__(self, args):
+        return self.__vis_op__("_bash_logs", args)
 
     def __vis_log_spec__(self):
-        __vis_spec__ = getattr(self, "__vis_logs_spec__", None)
-        if __vis_spec__ is None:
-            raise RuntimeError(
-                "shell log paging starts on a log page; call "
-                "sh.logs(0, lines=100) first."
-            )
-        return __vis_spec__
+        if "_vis_page" not in self.__dict__:
+            raise RuntimeError("Shell log paging starts on a log page; call sh.logs(0, lines=100) first.")
+        return self._vis_page
 
     def __vis_logs__(self, offset=None, lines=None, limit=None, **aliases):
         # Read the log and return NOW — nothing blocks on the caller's behalf.
@@ -756,33 +749,10 @@ class __VisShell__(__VisResult__):
         return self.__vis_log_page__(args)
 
     def __next__(self):
-        # Continue only what this page can read NOW. Forward paging ends at the
-        # snapshot's EOF even while the process is live; a later `logs()` starts a
-        # fresh snapshot. A negative line window walks toward byte zero instead.
-        __vis_spec__ = self.__vis_log_spec__()
-        __vis_lines__ = __vis_spec__.get("lines")
-        __vis_backward__ = __vis_lines__ is not None and int(__vis_lines__) < 0
-        if __vis_backward__:
-            __vis_cursor__ = self.get("offset")
-            if (
-                __vis_cursor__ is None
-                or int(__vis_cursor__) <= 0
-                or __vis_cursor__ == __vis_spec__.get("offset")
-            ):
-                raise StopIteration
-        else:
-            if self.get("is_eof"):
-                raise StopIteration
-            __vis_cursor__ = self.get("next_offset")
-            if (
-                __vis_cursor__ is None
-                or __vis_cursor__ == self.get("offset")
-                or __vis_cursor__ == __vis_spec__.get("offset")
-            ):
-                raise StopIteration
-        __vis_next__ = dict(__vis_spec__)
-        __vis_next__["offset"] = int(__vis_cursor__)
-        return self.__vis_log_page__(__vis_next__)
+        return __vis_page_next__(self.__vis_log_spec__())
+
+    def all(self, *args, **kwargs):
+        return __vis_page_all__(self.__vis_log_spec__(), *args, **kwargs)
 
     def pages(self, max_pages=None):
         # This page, then each ready page after it, lazily and bounded to ten by
@@ -837,150 +807,75 @@ class __VisResultStr__(str):
         return []
 
 
-def __vis_grep_next_offset__(__vis_text__):
-    # Line 1 of a search answer names the LITERAL next call whenever the sweep was
-    # capped:
-    #
-    #   grep 'q'  50 hits · 3 of 30 files  capped by limit → next(r) or grep({…, "offset": 50})
-    #
-    # The renderer OWNS that sentence (`grep-summary-line`, pinned verbatim by
-    # `core_test`), so reading the offset back out of it reads the CONTRACT, not
-    # scraped prose. No cap, no arrow, no offset — and None then means this page
-    # already IS the whole answer.
-    __vis_head__ = __vis_text__.split("\n", 1)[0]
-    __vis_marker__ = '"offset": '
-    __vis_at__ = __vis_head__.rfind(__vis_marker__)
-    if __vis_at__ < 0:
-        return None
-    __vis_digits__ = ""
-    for __vis_ch__ in __vis_head__[__vis_at__ + len(__vis_marker__) :]:
-        if not __vis_ch__.isdigit():
-            break
-        __vis_digits__ += __vis_ch__
-    return int(__vis_digits__) if __vis_digits__ else None
+def __vis_page_rpc__(request):
+    route = globals().get("__vis_page_call__")
+    if route is None:
+        return __vis_task_rpc__("__vis_page_call__", request)
+    return route(request)
 
 
-def __vis_paged_spec__(__vis_nm__, __vis_a__, __vis_k__):
-    # What a PAGED search would need to continue itself — `(tool-name, options map)`
-    # — or None when this call is not one. Read BEFORE the call runs: `__vis_exec_call__`
-    # releases `fn`/`a`/`k` in its `finally` the moment it has an answer, so a spec
-    # taken from the settled thunk is always empty.
-    #
-    # grep takes exactly ONE options map (kwargs ARE that map, a positional query is
-    # refused), so the next page is that map plus `offset`. A call shaped any other
-    # way pages to None, and `next(g)` then refuses BY NAME instead of quietly
-    # searching for something else.
-    if __vis_nm__ not in __vis_paged_tools__:
-        return None
-    if len(__vis_a__) == 1 and isinstance(__vis_a__[0], dict):
-        return (__vis_nm__, dict(__vis_a__[0]))
-    if __vis_k__ and not __vis_a__:
-        return (__vis_nm__, dict(__vis_k__))
-    return (__vis_nm__, None)
+def __vis_page_next__(row):
+    request = row["next"]
+    if request is None:
+        raise StopIteration
+    return __vis_as_result__(__vis_page_rpc__(request))
 
 
-class __VisGrep__(__VisResultStr__):
-    # A SEARCH ANSWER THAT KNOWS HOW TO CONTINUE. `limit` caps a page (50 hits by
-    # default), so a wide sweep answers a SLICE, and the only thing between the
-    # caller and the rest of it used to be retyping the whole call with `offset` —
-    # the step nobody takes, which is how a capped page gets read as "that is all
-    # there is". Line 1 still names that next call, because a printed block is
-    # head-clipped and the truncation must survive the clip; this makes the same
-    # fact a METHOD, so walking the rest costs no retyping and no arithmetic.
-    #
-    # It IS the text: every str operation, slice, `in`, `print`, `.startswith`
-    # behaves, and `.get`/`.keys` still answer the uniform result probe. `__iter__`
-    # is deliberately NOT overridden — iterating a string means CHARACTERS
-    # everywhere else in Python, and a page walk that quietly stole that would
-    # break `"".join(g)` and `list(g)`. Pages are walked by name:
-    #
-    #   g.next_offset          where the next page starts, None when complete
-    #   next(g)                the next page (a __VisGrep__ too); StopIteration
-    #                          when there is none, so `next(g, None)` is the
-    #                          sentinel form
-    #   for page in g.pages(): every page from this one, BOUNDED
-    #   g.all()                every page as ONE text, bounded, and it SAYS so
-    #
-    # Every page is a real host search, so the walk is bounded by default: an
-    # unbounded one would pour a whole tree into the block that asked for a slice.
+__vis_page_default__ = object()
+
+
+def __vis_page_all__(row, max_pages=__vis_page_default__):
+    request = row["all"]
+    if request is None:
+        raise RuntimeError("The host did not supply a window for this page.")
+    if max_pages is not __vis_page_default__:
+        request = {**request, "max_pages": max_pages}
+    return __vis_as_result__(__vis_page_rpc__(request))
+
+
+class __VisTextPage__(__VisResultStr__):
+    # Iteration still yields characters. Only the explicit page methods make RPCs.
     __vis_page_cap__ = 10
-    # A worker routes searches through its host, not extension module globals.
-    __vis_page_route__ = None
-
-    def __vis_paged__(self, __vis_tool__, __vis_spec__):
-        self.__vis_tool__ = __vis_tool__
-        self.__vis_spec__ = __vis_spec__
-        self.next_offset = __vis_grep_next_offset__(self)
-        self.is_capped = self.next_offset is not None
-        return self
 
     def __next__(self):
-        # THE NEXT PAGE. `next(g)` is what Python already calls this, so a walk over
-        # pages needs no vocabulary of its own; a page that already IS the whole
-        # answer raises StopIteration, which makes `next(g, None)` the sentinel form
-        # and lets `pages()` end the way every Python walk ends. `__iter__` stays the
-        # str's own (characters), so this is the PROTOCOL name, not a claim that a
-        # search answer is an iterator.
-        if self.next_offset is None:
-            raise StopIteration
-        if self.__vis_spec__ is None:
-            raise RuntimeError(
-                self.__vis_tool__ + ": this page cannot continue itself — it did not"
-                " come from a single options map. Re-issue the search as"
-                ' grep({"query": q, ...}) and page from that result.'
-            )
-        __vis_next__ = dict(self.__vis_spec__)
-        __vis_next__["offset"] = self.next_offset
-        __vis_route__ = type(self).__vis_page_route__
-        if __vis_route__ is not None:
-            return __vis_settle__(__vis_route__(self.__vis_tool__, __vis_next__))
-        __vis_fn__ = globals().get(self.__vis_tool__)
-        if __vis_fn__ is None:
-            raise RuntimeError(
-                self.__vis_tool__ + " is not available in this sandbox, so this page"
-                " cannot continue."
-            )
-        return __vis_settle__(__vis_fn__(__vis_next__))
+        return __vis_page_next__(self._vis_page)
 
     def pages(self, max_pages=None):
-        # This page, then each following one, up to `max_pages` (10 by default).
-        # A generator: stop early and the searches that would have followed are
-        # never run.
-        __vis_cap__ = self.__vis_page_cap__ if max_pages is None else int(max_pages)
-        __vis_page__ = self
-        __vis_seen__ = 0
-        while __vis_page__ is not None:
-            yield __vis_page__
-            __vis_seen__ += 1
-            if __vis_seen__ >= __vis_cap__:
-                break
-            __vis_page__ = next(__vis_page__, None)
+        cap = self.__vis_page_cap__ if max_pages is None else int(max_pages)
+        page = self
+        for index in range(cap):
+            yield page
+            if index + 1 == cap:
+                return
+            page = next(page, None)
+            if page is None:
+                return
 
-    def all(self, max_pages=None):
-        # Every page as ONE text. When the bound stops the walk before the search
-        # runs out, the last line SAYS so and names the call that continues —
-        # a silent stop here would be the very truncation this class exists to end.
-        __vis_cap__ = self.__vis_page_cap__ if max_pages is None else int(max_pages)
-        __vis_parts__ = []
-        __vis_last__ = None
-        for __vis_page__ in self.pages(__vis_cap__):
-            __vis_parts__.append(str(__vis_page__))
-            __vis_last__ = __vis_page__
-        __vis_text__ = "\n".join(__vis_parts__)
-        if __vis_last__ is not None and __vis_last__.next_offset is not None:
-            __vis_text__ += (
-                "\n… stopped after "
-                + str(__vis_cap__)
-                + " pages — more hits remain: "
-                + self.__vis_tool__
-                + '({…, "offset": '
-                + str(__vis_last__.next_offset)
-                + "}), a higher max_pages, or a narrower search."
-            )
-        return __VisResultStr__(__vis_text__)
+    def all(self, max_pages=__vis_page_default__):
+        return __vis_page_all__(self._vis_page, max_pages)
+
+    def __reduce__(self):
+        return str, (str(self),)
 
 
-__vis_paged_tools__ = frozenset(("grep", "find_files", "find"))
+# The Vis bootstrap can still load against this runtime during rollout.
+__VisGrep__ = __VisTextPage__
+
+
+def __vis_paged_spec__(_name, _args, _kwargs):
+    return None
+
+
+def __vis_page_result__(row):
+    data = row.get("data") or {}
+    if data.get("op") == "_bash_logs":
+        result = __vis_typed_result__(data)
+    else:
+        result = __VisTextPage__(row["text"])
+        result.next_offset = row["next_offset"]
+        result.is_capped = row["next"] is not None
+    result._vis_page = row
+    return result
 
 
 def __vis_typed_result__(__vis_d__):
@@ -1024,7 +919,7 @@ def __vis_typed_value__(__vis_v__):
     return __vis_v__
 
 
-def __vis_as_result__(__vis_v__, __vis_paging__=None):
+def __vis_as_result__(__vis_v__, _legacy_paging=None):
     # Normalize a tool result so EVERY value answers the dict probes
     # (.get/.keys/.items/.values) — the shape the model reaches for when it iterates the
     # store. A dict is typed HERE, at the one seam a host answer arrives through: the
@@ -1034,11 +929,10 @@ def __vis_as_result__(__vis_v__, __vis_paging__=None):
     # `res.get('op')` is safe on the whole set without an isinstance guard, and a list
     # of results (what `par` answers) carries typed elements. Rare scalars
     # (int/float/None/bytes) pass through.
-    #
-    # `__vis_paging__` is `__vis_paged_spec__`'s answer for the call that produced this
-    # value: a PAGED search answers text that can continue itself (see __VisGrep__),
-    # and only the call knows the options map to continue WITH.
     if isinstance(__vis_v__, dict):
+        page = __vis_v__.get("__vis_page__")
+        if isinstance(page, dict):
+            return __vis_page_result__(page)
         children = __vis_v__.get("__vis_subagent_tasks__")
         if isinstance(children, list):
             return [__vis_task_handle__(row) for row in children]
@@ -1058,24 +952,15 @@ def __vis_as_result__(__vis_v__, __vis_paging__=None):
             ]
         )
     if isinstance(__vis_v__, str):
-        if __vis_paging__ is not None:
-            return __VisGrep__(__vis_v__).__vis_paged__(
-                __vis_paging__[0], __vis_paging__[1]
-            )
         return __VisResultStr__(__vis_v__)
     return __vis_v__
 
 
 def __vis_settle_call__(__vis_c__):
-    # THE one place a deferred tool call becomes a result. The paging spec is read
-    # first, on purpose: `__vis_exec_call__` releases the callable and its arguments
-    # as soon as it has an answer, so anything the answer needs to know about its OWN
-    # call has to be taken while the call is still holding it.
-    __vis_paging__ = __vis_paged_spec__(__vis_c__.nm, __vis_c__.a, __vis_c__.k)
     result = __vis_exec_call__(__vis_c__)
     if __vis_c__.resolve_host_task and isinstance(result, HostTask):
         result = __vis_drive__(__vis_wait_thread_task__(result))
-    return __vis_as_result__(__vis_pyify__(result), __vis_paging__)
+    return __vis_as_result__(__vis_pyify__(result))
 
 
 async def __vis_wait_thread_task__(task):
@@ -1090,11 +975,10 @@ async def __vis_wait_thread_task__(task):
 async def __vis_settle_call_async__(call):
     if not call.resolve_host_task:
         return __vis_settle_call__(call)
-    paging = __vis_paged_spec__(call.nm, call.a, call.k)
     result = __vis_exec_call__(call)
     if isinstance(result, HostTask):
         result = await __vis_wait_thread_task__(result)
-    return __vis_as_result__(__vis_pyify__(result), paging)
+    return __vis_as_result__(__vis_pyify__(result))
 
 
 def __vis_pyify__(x):
@@ -1878,9 +1762,11 @@ def __vis_task_rpc__(op, *args, **fields):
     from vis_runtime import host_call, VisToolError, _tool_arg, _tool_records
 
     payload = {"session": globals().get("__vis_session__"), "args": args, **fields}
-    reply = __vis_json__.loads(
-        host_call(op, __vis_json__.dumps(_tool_records(payload), default=_tool_arg))
+    typed = bool(globals().get("__vis_typed_handles__"))
+    raw = __vis_json__.dumps(
+        _tool_records(payload), default=lambda value: _tool_arg(value, typed_handles=typed)
     )
+    reply = __vis_json__.loads(host_call(op, raw))
     if "error" in reply:
         raise VisToolError(reply["error"], reply.get("error_data"))
     return reply.get("value")
@@ -1944,8 +1830,11 @@ class _HostWaits:
             self._schedule(delay=True)
 
 
-class HostTask:
+class HostTask(__vis_ToolHandle__):
     __slots__ = ()
+
+    def _wire_reference(self):
+        return {"__vis_handle__": {"kind": "task", "id": self._id}}
 
     def __init__(self, ident, name):
         self._id = ident
@@ -2230,6 +2119,9 @@ class SubagentTask(HostTask):
     def task_id(self):
         return self._id
 
+    def _legacy_wire_reference(self):
+        return self._child_session_id
+
     def record(self):
         """Read this attempt's record without consuming the result."""
         if self._outcome is not None and "value" in self._outcome:
@@ -2255,9 +2147,21 @@ class BashTask(HostTask):
         self._generation = row.get("token", row.get("generation"))
         self._set_snapshot(row["snapshot"])
 
+    def _snapshot_result(self, value, *, preserve_running=False):
+        display = None
+        if isinstance(value.get("__vis_display__"), str) and isinstance(value.get("value"), dict):
+            display, value = value["__vis_display__"], value["value"]
+        if preserve_running and value.get("status") == "running" and self._snapshot.get("already_running"):
+            value = {**value, "already_running": True}
+        result = __VisShell__({"op": "bash", **value})
+        result.__vis_shell_route__ = self._shell_op
+        with_display = globals().get("__vis_with_display__")
+        if display is not None and with_display is not None:
+            with_display(result, display)
+        return result
+
     def _set_snapshot(self, value):
-        self._snapshot = __VisShell__({"op": "bash", **value})
-        self._snapshot.__vis_shell_route__ = self._shell_op
+        self._snapshot = self._snapshot_result(value)
 
     def _decode(self, value):
         self._set_snapshot(value)
@@ -2275,7 +2179,7 @@ class BashTask(HostTask):
 
     def _shell_op(self, name, args):
         value = __vis_task_rpc__(name, {**args, "id": self._snapshot["id"], "token": self._generation})
-        return __vis_typed_value__(value)
+        return __vis_as_result__(value) if name != "__vis_bash_snapshot__" else value
 
     @property
     def task_id(self):
@@ -2304,11 +2208,7 @@ class BashTask(HostTask):
         if self._outcome is not None:
             return self._snapshot
         value = self._shell_op("__vis_bash_snapshot__", {"task_id": self._id})
-        if value.get("status") == "running" and self._snapshot.get("already_running"):
-            value = {**value, "already_running": True}
-        result = __VisShell__({"op": "bash", **value})
-        result.__vis_shell_route__ = self._shell_op
-        return result
+        return self._snapshot_result(value, preserve_running=True)
 
     def __await__(self):
         # An unbounded wait on a process that never exits stops the whole turn.
@@ -2348,7 +2248,7 @@ def __vis_task_handle__(row):
             __vis_host_task_types__[base] = cls
         task = cls(ident, row["name"]) if base is HostTask else cls(row)
         task._cancel_on_await = row.get("cancel_on_await", True)
-        if isinstance(task, BashTask) and row["snapshot"].get("already_running"):
+        if isinstance(task, BashTask) and task._snapshot.get("already_running"):
             task._cancel_on_await = False
         task._view_watch = row.get("readiness") == "view"
         __vis_host_tasks__[ident] = task
@@ -3811,16 +3711,10 @@ def __vis_deferred__(realfn, nm="tool"):
             if nm == "bash" and (len(a) > 1 or (a and not isinstance(a[0], str))):
                 raise TypeError("bash takes one string command and keyword options.")
             return __vis_start_host_task__(nm, a, k)
-        if nm == "council.changed":
-            # Registration already returns the host Task. Do not defer it or start another Task.
+        immediate = globals().get("__vis_immediate_tools__")
+        # Older hosts do not advertise that the watch already returns its task.
+        if immediate.get(nm) if immediate is not None else nm == "council.changed":
             return __vis_as_result__(realfn(*a, **k))
-        if nm == "council.run":
-            from vis_runtime import _council_task_refs
-
-            if a:
-                a = (_council_task_refs(a[0], SubagentTask), *a[1:])
-            elif "tasks" in k:
-                k = {**k, "tasks": _council_task_refs(k["tasks"], SubagentTask)}
         c = __vis_Call__(realfn, a, k, nm)
         # An EAGER tool changes state, so it runs where it is called. Deferred, a call
         # that a holder only stored (`results.append(patch(p, edits, v))`) ran nothing,

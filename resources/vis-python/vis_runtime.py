@@ -795,25 +795,19 @@ def host_call(name, payload):
     return _vis_host.call(name, payload)
 
 
-def _council_task_refs(tasks, handle_type):
-    """Encode only child references in a Council launch."""
-    def ref(value):
-        return value.session_id if isinstance(value, handle_type) else value
+class _ToolHandle:
+    """Base for local objects that represent a host registry entry."""
 
-    def spec(value):
-        if not isinstance(value, dict):
-            return value
-        value = dict(value)
-        if "child" in value:
-            value["child"] = ref(value["child"])
-        if isinstance(value.get("after"), (list, tuple)):
-            value["after"] = [ref(item) for item in value["after"]]
-        return value
+    __slots__ = ()
 
-    return [spec(value) for value in tasks] if isinstance(tasks, (list, tuple)) else spec(tasks)
+    def _wire_reference(self):
+        raise NotImplementedError
+
+    def _legacy_wire_reference(self):
+        return str(self)
 
 
-def _tool_arg(value):
+def _tool_arg(value, *, typed_handles=True):
     """One argument JSON cannot carry, as data or text the host can use.
 
     A record crosses as its DATA: a dataclass instance that the model built
@@ -838,6 +832,8 @@ def _tool_arg(value):
     path-like whose `__fspath__` raises, which is not a path — crosses as its
     `str`, the honest limit of a text boundary.
     """
+    if isinstance(value, _ToolHandle):
+        return value._wire_reference() if typed_handles else value._legacy_wire_reference()
     if isinstance(value, (bytes, bytearray)):
         return str(value)
     if (
@@ -891,7 +887,7 @@ def _tool_records(value, path=()):
     return [_tool_records(item, path) for item in value]
 
 
-def _host_tool(name, session=None):
+def _host_tool(name, session=None, *, namespace=None):
     """The guest half of the host tool `name`: JSON out, JSON back.
 
     Arguments travel separately as `{"args": [...], "kwargs": {...}}`; the reply
@@ -911,7 +907,10 @@ def _host_tool(name, session=None):
                 "args": _tool_records(args),
                 "kwargs": _tool_records(kwargs),
             },
-            default=_tool_arg,
+            default=functools.partial(
+                _tool_arg,
+                typed_handles=namespace is None or bool(namespace.get("__vis_typed_handles__")),
+            ),
         )
         reply = json.loads(host_call(name, payload))
         if "error" in reply:
@@ -933,15 +932,12 @@ def install_tool(namespace, name):
     deferred = namespace.get("__vis_deferred__")
     if deferred is None:
         raise RuntimeError("install(namespace) has to run before a tool is bound")
+    call = _host_tool(name, namespace.get("__vis_session__"), namespace=namespace)
     if "." in name:
-        namespace["__vis_set_dotted_tool__"](
-            name, _host_tool(name, namespace.get("__vis_session__"))
-        )
+        namespace["__vis_set_dotted_tool__"](name, call)
         protected = name.split(".", 1)[0]
     else:
-        namespace[name] = deferred(
-            _host_tool(name, namespace.get("__vis_session__")), name
-        )
+        namespace[name] = deferred(call, name)
         protected = name
     namespace["__vis_protected_names__"] = sorted(
         set(namespace.get("__vis_protected_names__") or ()) | {protected}
@@ -959,7 +955,7 @@ def install_sync_tool(namespace, name):
     """
     if "__vis_session__" not in namespace:
         raise RuntimeError("install(namespace) has to run before a tool is bound")
-    namespace[name] = _host_tool(name, namespace.get("__vis_session__"))
+    namespace[name] = _host_tool(name, namespace.get("__vis_session__"), namespace=namespace)
     return name
 
 

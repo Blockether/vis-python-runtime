@@ -186,7 +186,7 @@
               (let [run (when-not host-value (read-message! worker))
                     next-id (if host-value run-id (swap! (:sequence worker) inc))]
                 (when-not host-value
-                  (send! worker {"op" "run-block" "id" next-id "session" session
+                  (send! worker {"op" "run_block" "id" next-id "session" session
                                  "call" call "code" "print(ready())"}))
                 (let [next-host (read-message! worker)]
                   (when-not (= ["host" call] [(get next-host "op") (get next-host "call")])
@@ -204,7 +204,7 @@
       (is (= call (get host "call")))
       (is (= {"id" interrupt-id "value" true} interrupted))
       (is (= run-id (get run "id")))
-       (is (= expected (if (= "run-block" op)
+       (is (= expected (if (= "run_block" op)
                          (some-> (get run "value") json/read-str)
                          (get run "error"))))
       (is (= next-id (get next-run "id")))
@@ -217,7 +217,7 @@
   (let [first-id (swap! (:sequence worker) inc)
         second-id (swap! (:sequence worker) inc)
         run-block (fn [id code]
-                    (send! worker {"op" "run-block" "id" id "session" session
+                    (send! worker {"op" "run_block" "id" id "session" session
                                    "call" (str "output-" id) "code" code})
                     (read-message! worker))
         release (fn [host]
@@ -287,7 +287,7 @@
 
     (try
       (testing "the interpreter answers over the wire"
-        (value! worker "install-runtime" "session" session)
+        (value! worker "install_runtime" "session" session)
         (is (= runtime/version
                (value! worker "eval" "session" session "code" "VIS_PYTHON_RUNTIME_VERSION")))
         (is (= "2" (value! worker "run" "session" session "code" "1 + 1"))))
@@ -335,11 +335,11 @@
                                      "[child.returncode, child.stdout, child.stderr]"))))))
              (finally (value! worker "trust" "session" session "code" "0"))))
       (testing "targeted interruption defaults to KeyboardInterrupt and accepts cancel"
-        (value! worker "install-sync-tool" "session" session "code" "ready")
-        (exercise-call-interrupt! worker session "run-block" nil
+        (value! worker "install_sync_tool" "session" session "code" "ready")
+        (exercise-call-interrupt! worker session "run_block" nil
                                   "try:\n    ready()\nfinally:\n    print('cleanup')"
                                   {"stdout" "cleanup\n" "error" "KeyboardInterrupt"})
-        (exercise-call-interrupt! worker session "run-block" "cancel"
+        (exercise-call-interrupt! worker session "run_block" "cancel"
                                   (str "from importlib import import_module\n"
                                        "try:\n    ready()\n"
                                        "except import_module('asyncio').CancelledError:\n"
@@ -349,7 +349,7 @@
            (exercise-call-interrupt! worker session op nil "ready()"
                                      "vis-python: KeyboardInterrupt")))
       (testing "an interrupt discards an oversized reply before the same block calls again"
-        (exercise-call-interrupt! worker session "run-block" nil
+        (exercise-call-interrupt! worker session "run_block" nil
                                   "try:\n    ready()\nexcept KeyboardInterrupt:\n    pass\nprint(ready())"
                                   {"stdout" "ok\n" "error" nil}
                                   (json/write-str {"value" (str/join (repeat 200000 "x"))})))
@@ -368,10 +368,10 @@
           "echo"
           (fn [args]
             (str "<" (first args) ">")))
-        (value! worker "install-tool" "session" session "code" "echo")
+        (value! worker "install_tool" "session" session "code" "echo")
         (let [answer
               (json/read-str
-                (value! worker "run-block" "session" session "code" "print(await echo('hi'))"))]
+                (value! worker "run_block" "session" session "code" "print(await echo('hi'))"))]
           (is (nil? (get answer "error")) (str (get answer "error")))
           (is (= "<hi>" (str/trim (str (get answer "stdout")))))))
       (testing "directory exhaustion returns partial results across the worker wire (Vis #279)"
@@ -384,7 +384,7 @@
                             "scan_root.mkdir()\n(scan_root / 'entry').touch()\n"))
         (let [answer
               (json/read-str (value! worker
-                                     "run-block"
+                                     "run_block"
                                      "session" session
                                      "code" (str "scan_kept = 279\n"
                                                  "for _ in range(10001):\n"
@@ -392,7 +392,7 @@
 
               recovered
               (json/read-str (value! worker
-                                     "run-block"
+                                     "run_block"
                                      "session" session
                                      "code" "print(scan_kept, len(os.listdir(scan_root)))"))]
 
@@ -416,7 +416,7 @@ async def library_call():
     loop.call_later(0.01, future.set_result, 'library')
     return await future")
         (let [answer (json/read-str (value! worker
-                                            "run-block"
+                                            "run_block"
                                             "session" session
                                             "code"
                                             "print(await gather(library_call(), echo('host')))"))]
@@ -424,7 +424,7 @@ async def library_call():
           (is (= "['library', '<host>']" (str/trim (str (get answer "stdout")))))))
       (testing "a tool the parent refuses is a catchable failure in the block"
         (let [answer (json/read-str (value! worker
-                                            "run-block"
+                                            "run_block"
                                             "session" session
                                             "code" (str "try:\n" "    await missing()\n"
                                                         "except Exception as e:\n"
@@ -444,17 +444,17 @@ async def library_call():
         (let [inside
               (json/read-str
                 (value! worker
-                        "run-block"
+                        "run_block"
                         "session" session
                         "code" (str "print(open(" (pr-str (str root "/inside.txt")) ").read())")))
 
               outside
               (json/read-str
-                (value! worker "run-block" "session" session "code" "open('/etc/hosts').read()"))
+                (value! worker "run_block" "session" session "code" "open('/etc/hosts').read()"))
 
               process
               (json/read-str (value! worker
-                                     "run-block"
+                                     "run_block"
                                      "session" session
                                      "code" "__import__('subprocess').run(['true'])"))]
 
@@ -506,7 +506,7 @@ async def library_call():
                  "session" session
                  "code" (json/write-str
                           {"read" [home] "write" [home] "refusal" "fixture roots only"}))
-         (value! worker "install-runtime" "session" session)
+         (value! worker "install_runtime" "session" session)
          (is (= "41"
                 (value! worker
                         "eval"
@@ -569,7 +569,7 @@ async def library_call():
                    "code" (json/write-str {"read" (conj roots cold-home)
                                            "write" [(:home worker)]
                                            "refusal" "fixture roots only"}))
-           (value! worker "install-runtime" "session" "cold")
+           (value! worker "install_runtime" "session" "cold")
            (is (= "42" (value! worker "eval" "session" "cold" "code" "str(6 * 7)")))
            (is (not (.exists (io/file cold-home ".vis/python/sources")))
                "A confined worker must not extract sources into the host cache")
@@ -701,39 +701,39 @@ assert custom.verify_flags & ssl.VERIFY_CRL_CHECK_LEAF
         (io/file work "entered")
 
         session
-        "stack-diagnostics"]
+        "stack_diagnostics"]
 
     (try
       (if (str/starts-with? (Native/platform) "windows-")
         (is (= {"status" "unavailable" "reason" "unsupported-build"}
-               (bounded-stack-request! worker "dump-stacks")))
+               (bounded-stack-request! worker "dump_stacks")))
         (do
           (is (= {"status" "unavailable" "reason" "not-configured"}
-                 (bounded-stack-request! worker "dump-stacks")))
+                 (bounded-stack-request! worker "dump_stacks")))
           (is (= {"status" "unavailable" "reason" "absolute-path-required"}
-                 (bounded-stack-request! worker "stack-diagnostics" "code" "relative.log")))
+                 (bounded-stack-request! worker "stack_diagnostics" "code" "relative.log")))
           (spit artifact "existing file stays intact")
           (is (= {"status" "unavailable" "reason" "open-failed"}
-                 (bounded-stack-request! worker "stack-diagnostics" "code" (str artifact))))
+                 (bounded-stack-request! worker "stack_diagnostics" "code" (str artifact))))
           (is (= "existing file stays intact" (slurp artifact)))
           (io/delete-file artifact)
           (is (= {"status" "ready"}
-                 (bounded-stack-request! worker "stack-diagnostics" "code" (str artifact))))
+                 (bounded-stack-request! worker "stack_diagnostics" "code" (str artifact))))
           (is (= "rw-------"
                  (java.nio.file.attribute.PosixFilePermissions/toString
                    (Files/getPosixFilePermissions (.toPath artifact)
                                                   (make-array java.nio.file.LinkOption 0)))))
           (is (zero? (.length artifact)) "healthy setup emits no stack content")
           (is (= {"status" "unavailable" "reason" "already-configured"}
-                 (bounded-stack-request! worker "stack-diagnostics" "code" (str artifact))))
-          (is (= {"status" "written"} (bounded-stack-request! worker "dump-stacks")))
+                 (bounded-stack-request! worker "stack_diagnostics" "code" (str artifact))))
+          (is (= {"status" "written"} (bounded-stack-request! worker "dump_stacks")))
           (is (= {"status" "unavailable" "reason" "not-configured"}
-                 (bounded-stack-request! worker "stack-diagnostics" "code" "")))
+                 (bounded-stack-request! worker "stack_diagnostics" "code" "")))
           (is (= {"status" "unavailable" "reason" "not-configured"}
-                 (bounded-stack-request! worker "dump-stacks")))
+                 (bounded-stack-request! worker "dump_stacks")))
           (io/delete-file artifact)
           (is (= {"status" "ready"}
-                 (bounded-stack-request! worker "stack-diagnostics" "code" (str artifact))))
+                 (bounded-stack-request! worker "stack_diagnostics" "code" (str artifact))))
           (value!
             worker
             "exec"
@@ -749,7 +749,7 @@ def churn_threads():
 churn = threading.Thread(target=churn_threads, daemon=True)
 churn.start()")
           (dotimes [_ 30]
-            (is (= {"status" "written"} (bounded-stack-request! worker "dump-stacks"))))
+            (is (= {"status" "written"} (bounded-stack-request! worker "dump_stacks"))))
           (value! worker "exec" "session" session "code" "stop_churn.set()
 churn.join()")
           (value! worker
@@ -758,7 +758,7 @@ churn.join()")
                   (json/write-str {"read" [work] "write" [work] "refusal" "fixture policy"}))
           (is (= {"status" "unavailable" "reason" "already-confined"}
                  (bounded-stack-request! worker
-                                         "stack-diagnostics"
+                                         "stack_diagnostics"
                                          "code"
                                          (str (io/file home "late.log")))))
           (is (string? (get (request! worker
@@ -803,13 +803,13 @@ churn.join()")
               (Thread/sleep 5)
               (recur (inc attempt))))
           (is (.exists entered) "the background C loop was entered after exec replied")
-          (is (= {"status" "written"} (bounded-stack-request! worker "dump-stacks")))
+          (is (= {"status" "written"} (bounded-stack-request! worker "dump_stacks")))
           (let [text (slurp artifact)]
             (is (str/includes? text "occupy_guest") "stack is present before worker termination")
             (is (str/includes? text "defined line"))
             (is (not (str/includes? text "STACK_PRIVATE_LOCAL_SENTINEL"))))
           (is (.isAlive ^Process (:process worker)) "capture does not kill a GIL-held worker")
-          (is (= {"status" "written"} (bounded-stack-request! worker "dump-stacks")))
+          (is (= {"status" "written"} (bounded-stack-request! worker "dump_stacks")))
           (is (< (.length artifact) 65536) "repeated capture replaces the bounded artifact")))
       (finally (.close ^SocketChannel (:channel worker))
                (.destroyForcibly ^Process (:process worker))
@@ -847,7 +847,7 @@ churn.join()")
 
     (try (spit replacement "replacement must survive")
          (is (= {"status" "ready"}
-                (bounded-stack-request! worker "stack-diagnostics" "code" (str artifact))))
+                (bounded-stack-request! worker "stack_diagnostics" "code" (str artifact))))
          (value! worker
                  "exec"
                  "session" "descriptor"
@@ -886,9 +886,9 @@ churn.join()")
                              "os.dup2(replacement_fd, diagnostic_fd)
 "))
          (is (= {"status" "unavailable" "reason" "descriptor-replaced"}
-                (bounded-stack-request! worker "dump-stacks")))
+                (bounded-stack-request! worker "dump_stacks")))
          (is (= {"status" "unavailable" "reason" "not-configured"}
-                (bounded-stack-request! worker "stack-diagnostics" "code" "")))
+                (bounded-stack-request! worker "stack_diagnostics" "code" "")))
          (is (= "True"
                 (value! worker
                         "eval"
