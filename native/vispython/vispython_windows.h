@@ -304,6 +304,7 @@ static int vis_py_win_component_safe(const wchar_t *part, size_t length)
 
 static int vis_py_win_canonical(const char *path, char *out, size_t cap)
 {
+    static const wchar_t disk[] = L"\\Device\\HarddiskVolume";
     wchar_t *input = vis_py_win_wide(path);
     wchar_t *absolute = NULL, *work = NULL, *resolved = NULL;
     wchar_t drive[4];
@@ -347,14 +348,17 @@ static int vis_py_win_canonical(const char *path, char *out, size_t cap)
         if (kept > 3) kept--;
         work[kept] = L'\0';
     }
+    /* The DOS volume lookup can fail in an AppContainer even for a readable
+     * file. Keep the normalized kernel name for both paths and their roots. */
     length = GetFinalPathNameByHandleW(handle, resolved, PATH_MAX,
-                                        FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-    if (length < 7 || length >= PATH_MAX || wcsncmp(resolved, L"\\\\?\\", 4) != 0 ||
-        resolved[5] != L':' || resolved[6] != L'\\') goto done;
-    /* Remove the DOS namespace prefix only AFTER the kernel resolves the path. */
-    memmove(resolved, resolved + 4, (length - 3) * sizeof *resolved);
-    length -= 4;
-    while (length > 3 && resolved[length - 1] == L'\\') resolved[--length] = L'\0';
+                                        FILE_NAME_NORMALIZED | VOLUME_NAME_NT);
+    /* Accept only local disk volumes, including after a reparse point. */
+    i = sizeof disk / sizeof *disk - 1;
+    if (length <= i || length >= PATH_MAX || wcsncmp(resolved, disk, i) != 0) goto done;
+    if (resolved[i] < L'0' || resolved[i] > L'9') goto done;
+    do { i++; } while (resolved[i] >= L'0' && resolved[i] <= L'9');
+    if (resolved[i] != L'\\' && resolved[i] != L'\0') goto done;
+    while (length > i && resolved[length - 1] == L'\\') resolved[--length] = L'\0';
     if (kept < total) {
         size_t tail = kept;
         if (absolute[tail] == L'\\') tail++;

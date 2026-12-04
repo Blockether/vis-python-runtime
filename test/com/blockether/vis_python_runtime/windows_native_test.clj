@@ -227,6 +227,21 @@
                                  (runtime/eval-str session "ConsoleIO('CONIN$', 'invalid')")))
            (finally (runtime/close-session! session))))))
 
+(defn- make-junction!
+  [^Path link ^Path target]
+  (let [process (-> (ProcessBuilder. ^"[Ljava.lang.String;"
+                                     (into-array String
+                                                 ["cmd.exe" "/d" "/c" "mklink" "/J" (str link)
+                                                  (str target)]))
+                    (.redirectErrorStream true)
+                    (.start))]
+    (when-not (.waitFor process 10 TimeUnit/SECONDS)
+      (.destroyForcibly process)
+      (throw (ex-info "Junction creation timed out" {})))
+    (let [output (slurp (.getInputStream process))]
+      (when-not (zero? (.exitValue process))
+        (throw (ex-info "Junction creation failed" {:output output}))))))
+
 (deftest windows-native-junction-escape-test
   (when windows?
     (let [inside
@@ -235,42 +250,39 @@
           outside
           (temporary-directory "vis-junction-outside-")
 
-          junction
-          (.resolve inside "escape")
+          local
+          (.resolve inside "local")
 
-          secret
-          (.resolve outside "secret.txt")
+          allowed
+          (.resolve inside "allowed")
 
-          process
-          (-> (ProcessBuilder. ^"[Ljava.lang.String;"
-                               (into-array String
-                                           ["cmd.exe" "/d" "/c" "mklink" "/J" (str junction)
-                                            (str outside)]))
-              (.redirectErrorStream true)
-              (.start))
+          refused
+          (.resolve inside "refused")]
 
-          output
-          (do (when-not (.waitFor process 10 java.util.concurrent.TimeUnit/SECONDS)
-                (.destroyForcibly process)
-                (throw (ex-info "Junction creation timed out" {})))
-              (slurp (.getInputStream process)))]
-
-      (is (= 0 (.exitValue process)) output)
-      (spit (str secret) "private")
-      (runtime/confine! [] [(str inside)])
-      (is (thrown-with-msg? VisPythonException
-                            #"vis sandbox"
-                            (runtime/eval-str "windows-junction"
-                                              (read-expression (.resolve junction "secret.txt")))))
-      (is (thrown-with-msg? VisPythonException
-                            #"vis sandbox"
-                            (runtime/eval-str "windows-junction"
-                                              (str "open("
-                                                   (python-string (.resolve junction "new.txt"))
-                                                   ", 'w').write('escape')"))))
-      (is (not (.exists (.toFile (.resolve outside "new.txt")))))
-      (runtime/confine! [] [])
-      (Files/delete junction))))
+      (Files/createDirectory local (make-array FileAttribute 0))
+      (spit (str (.resolve local "sample.txt")) "inside")
+      (spit (str (.resolve outside "sample.txt")) "outside")
+      (try (make-junction! allowed local)
+           (make-junction! refused outside)
+           (runtime/confine! [] [(str inside)])
+           (is (= "inside"
+                  (runtime/eval-str "windows-junction"
+                                    (read-expression (.resolve allowed "sample.txt")))))
+           (is (thrown-with-msg? VisPythonException
+                                 #"vis sandbox"
+                                 (runtime/eval-str "windows-junction"
+                                                   (read-expression (.resolve refused
+                                                                              "sample.txt")))))
+           (is (thrown-with-msg? VisPythonException
+                                 #"vis sandbox"
+                                 (runtime/eval-str "windows-junction"
+                                                   (str "open("
+                                                        (python-string (.resolve refused "new.txt"))
+                                                        ", 'w').write('refused')"))))
+           (is (not (.exists (.toFile (.resolve outside "new.txt")))))
+           (finally (runtime/confine! [] [])
+                    (Files/deleteIfExists allowed)
+                    (Files/deleteIfExists refused))))))
 
 (deftest windows-native-policy-and-diagnostics-test
   (when windows?
