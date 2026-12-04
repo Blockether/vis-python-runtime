@@ -216,6 +216,9 @@
           (doseq [path (str/split-lines (slurp (io/resource "vis-python-runtime/SOURCES")))]
             (with-open [in (io/input-stream (io/resource path))]
               (io/copy in (io/file root path))))
+          (doseq [name ["core.txt" "capabilities.txt"]]
+            (with-open [in (io/input-stream (io/resource (str "vis-session-package/" name)))]
+              (io/copy in (io/file root name))))
           (let [{:keys [^Process process ^SocketChannel channel ^File log] :as worker}
                 (start! (fn [socket scratch]
                           (into (pop (jvm-argv socket scratch))
@@ -233,7 +236,16 @@
                              ["error" "code"])))
               (let [hello (value! worker "hello" "role" "session" "protocol_version" 1 "limits" {})]
                 (is (= 1 (get hello "protocol_version")))
-                (is (contains? (set (get hello "capabilities")) "session_context")))
+                (is (contains? (set (get hello "capabilities")) "session_context"))
+                (is (contains? (set (get hello "capabilities")) "prompt_sections")))
+              (is (= "invalid_facts" (get-in (request! worker "prompt_sections" "facts" []) ["error" "code"])))
+              (let [off (value! worker "prompt_sections" "facts" {"bound_tools" []})
+                    on (value! worker "prompt_sections" "facts"
+                               {"bound_tools" ["session.bash" "session.show_attachment" "session.attach"]})]
+                (is (= (slurp (io/file root "core.txt")) (get off "core") (get on "core")))
+                (is (str/includes? (get off "capabilities") "`bash` is not bound"))
+                (is (str/includes? (get on "capabilities") "`attach`, `show_attachment`"))
+                (is (str/includes? (get on "capabilities") "Use the sandbox `bash` verb.")))
               (is (= "unsupported_op" (get-in (request! worker "exec") ["error" "code"])))
               (is (= {} (value! worker "bind_data" "slots"
                                 {"session_context" {"session" {"workspace" {"root" (str root)}}

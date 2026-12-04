@@ -200,7 +200,7 @@ public final class Worker {
               ? evaluation.output(block, payload) : tools.call(session, block, tool, payload));
       Interpreter.exec(SESSION, "__import__('vis_runtime')._PACKAGE_OUTPUT = True");
       ready = true;
-      return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of("check_source", "session_context", "session_services")));
+      return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of("check_source", "session_context", "session_services", "prompt_sections")));
     }
 
     private Map<String, Object> eval(Map<String, Object> message) {
@@ -216,6 +216,7 @@ public final class Worker {
         case "hello" -> hello(message);
         case "eval" -> eval(message);
         case "check_source" -> ready ? RuntimeSessionSource.check(SESSION, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
+        case "prompt_sections" -> ready ? RuntimeSessionPrompt.sections(root, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "cancel" -> evaluation.cancel(message);
         case "capture" -> ready ? RuntimeSessionState.capture(SESSION) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "restore" -> ready ? RuntimeSessionState.restore(SESSION, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");

@@ -1,1 +1,3 @@
-Run a Python block and read its printed output.
+Run Python in the session sandbox. The block runs as a script. Each Vis capability is a plain Python name.
+
+Raw result: Only the `print(...)` output; an unprinted value does not come back. An error always shows, as a failed tool result.
