@@ -17,3 +17,4 @@ vis-python/vis_session_services.py
 vis-python/vis_session_shell.py
 vis-python/vis_session_source.py
 vis-python/vis_snapshot.py
+vis-python/vis_state_migration.py

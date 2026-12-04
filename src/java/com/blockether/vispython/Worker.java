@@ -202,7 +202,7 @@ public final class Worker {
       Interpreter.exec(SESSION, "__import__('vis_session_sdk').install(globals(), "
           + Json.write(root.resolve("sdk").toString()) + ")");
       ready = true;
-      return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of("check_source", "session_context", "session_services", "prompt_sections")));
+      return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of("check_source", "session_context", "session_services", "prompt_sections", "migrate_state")));
     }
 
     void enqueueEval(ExecutorService lane, Map<String, Object> message) {
@@ -237,6 +237,7 @@ public final class Worker {
         case "cancel" -> evaluation.cancel(message);
         case "capture" -> ready ? RuntimeSessionState.capture(SESSION) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "restore" -> ready ? RuntimeSessionState.restore(SESSION, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
+        case "migrate_state", "state_chunk", "restore_state" -> ready ? RuntimeSessionMigration.answer(SESSION, scratch, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "bind_tools" -> ready ? tools.bind(message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "bind_data" -> ready ? RuntimeSessionContext.bind(SESSION, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "stop" -> Map.of("value", Map.of());
