@@ -16,7 +16,7 @@ This directory binds slot A to this runtime and checks the same models here.
 Facts that the binding states about this runtime:
 
 - The runtime ID is `python` and the state format is `vis-python-package`
-  (`package/session/vis-runtime.json.in`, `session.state.format_id`).
+  (`package/session/vis-runtime.json`, `session.state.format_id`).
 - The host audits the sandbox policy over RPC before a block of this runtime.
   `HostSandboxGrantEpoch` starts from that slot.
 - The host saves the state after a completed guest error of this runtime.

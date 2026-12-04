@@ -1,2 +1,0 @@
-This is Vis Python, not project Python. Imports do not install packages. Use bound tools.
-`subprocess`, `os.system` and `os.popen` cannot start a process here. Use the sandbox `bash` verb if it is bound.

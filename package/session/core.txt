@@ -1,9 +1,0 @@
-`py3`, your only tool, runs Python in a sandbox. Names and variables stay across blocks and turns.
-
-## Calls
-- Parallel calls: `a, b = gather(show(p), grep(spec))`.
-- Read -> `show(path)` or `show(path, 40, 80)`, 1-based and inclusive. Change -> `edit(path, old, new)` or `edit(path, [(old, new), ...])`; it writes only when each `old` occurs once. New file -> `Path.write_text`.
-- Find -> `grep({"query": [...], "paths": [...]})` or `ls(path)`. Next page -> `page = grep(spec)`, then `page = next(page, None)`. Unknown name -> `apropos(regex)`, then `doc(name)`.
-- `defs()` lists named helpers.
-- Paths -> the prebound `Path` values `project_root_path` and each `name` of a `name = path` row in `session["workspace"]["filesystem_roots"]`; join with `/`. A `~` path in `session` is display text.
-- The user asks, or `hint` shows -> `fold_session`.

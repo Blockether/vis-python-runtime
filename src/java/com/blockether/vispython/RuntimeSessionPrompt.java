@@ -19,8 +19,13 @@ final class RuntimeSessionPrompt {
       return RuntimeSessionTools.failure("invalid_facts", "Supply a prompt facts object.");
     }
     try {
-      String core = Files.readString(root.resolve("core.txt"));
-      String fallback = Files.readString(root.resolve("capabilities.txt"));
+      Map<String, Object> manifest = Json.object(Files.readString(root.resolve("vis-runtime.json")));
+      if (!(manifest.get("session") instanceof Map<?, ?> session)
+          || !(session.get("prompts") instanceof Map<?, ?> prompts)
+          || !(prompts.get("core") instanceof String core)
+          || !(prompts.get("capabilities") instanceof String fallback)) {
+        return missingPrompt();
+      }
       if (!(facts.get("bound_tools") instanceof List<?> tools)) {
         return Map.of("value", Map.of("core", core, "capabilities", fallback.stripTrailing()));
       }
@@ -39,8 +44,12 @@ final class RuntimeSessionPrompt {
             + "Nothing here can start a process. Turn on 'Bash commands' in the settings dialog.");
       }
       return Map.of("value", Map.of("core", core, "capabilities", String.join("\n", lines)));
-    } catch (IOException e) {
-      return RuntimeSessionTools.failure("prompt_unavailable", "The runtime prompt files cannot be read.");
+    } catch (IOException | VisPythonException e) {
+      return missingPrompt();
     }
+  }
+
+  private static Map<String, Object> missingPrompt() {
+    return RuntimeSessionTools.failure("prompt_unavailable", "The runtime manifest prompts cannot be read.");
   }
 }

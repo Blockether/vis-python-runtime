@@ -8,7 +8,7 @@ GuestIds == {GuestA, GuestB}
 
 \* The revision stands for an immutable artifact revision, not a worker ID.
 GuestPin(runtime, revision) == <<runtime, revision>>
-\* package/session/vis-runtime.json.in session.state.format_id.
+\* package/session/vis-runtime.json session.state.format_id.
 GuestFormat(runtime) == IF runtime = GuestA THEN "vis-python-package" ELSE "peer-format"
 OtherGuest(runtime) == IF runtime = GuestA THEN GuestB ELSE GuestA
 \* A session without a runtime ID gets this runtime.

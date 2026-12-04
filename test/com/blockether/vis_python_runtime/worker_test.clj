@@ -250,9 +250,8 @@
           (doseq [path (str/split-lines (slurp (io/resource "vis-python-runtime/SOURCES")))]
             (with-open [in (io/input-stream (io/resource path))]
               (io/copy in (io/file root path))))
-          (doseq [name ["core.txt" "capabilities.txt"]]
-            (with-open [in (io/input-stream (io/resource (str "vis-session-package/" name)))]
-              (io/copy in (io/file root name))))
+          (with-open [in (io/input-stream (io/resource "vis-session-package/vis-runtime.json"))]
+            (io/copy in (io/file root "vis-runtime.json")))
           (let [{:keys [^Process process ^SocketChannel channel ^File log] :as worker}
                 (start! (fn [socket scratch]
                           (into (pop (jvm-argv socket scratch))
@@ -291,10 +290,14 @@
                 (is (= "72\n" (get (value-with-output! worker "eval" "block" "ref" "source_ref" seal) "stdout")))
                 (reset! (:output worker) []))
               (is (= "invalid_facts" (get-in (request! worker "prompt_sections" "facts" []) ["error" "code"])))
-              (let [off (value! worker "prompt_sections" "facts" {"bound_tools" []})
+              (let [manifest (json/read-str (slurp (io/file root "vis-runtime.json") :encoding "UTF-8"))
+                    prompts (get-in manifest ["session" "prompts"])
+                    fallback (value! worker "prompt_sections" "facts" {})
+                    off (value! worker "prompt_sections" "facts" {"bound_tools" []})
                     on (value! worker "prompt_sections" "facts"
                                {"bound_tools" ["session.bash" "session.show_attachment" "session.attach"]})]
-                (is (= (slurp (io/file root "core.txt")) (get off "core") (get on "core")))
+                (is (= (get prompts "core") (get fallback "core") (get off "core") (get on "core")))
+                (is (= (str/trimr (get prompts "capabilities")) (get fallback "capabilities")))
                 (is (str/includes? (get off "capabilities") "`bash` is not bound"))
                 (is (str/includes? (get on "capabilities") "`attach`, `show_attachment`"))
                 (is (str/includes? (get on "capabilities") "Use the sandbox `bash` verb.")))

@@ -7,7 +7,8 @@
    needs symlinks and executable bits. `platform-archive` therefore writes
    `target/vis-python-runtime-<platform>-<version>.tar.gz`; a consumer downloads
    one release asset, unpacks it and calls `runtime/use-library!`."
-  (:require [clojure.java.io :as io]
+  (:require [clojure.data.json :as json]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.tools.build.api :as b]))
 
@@ -134,13 +135,15 @@
         descriptor
         (io/file target "vis-runtime.json")
 
-        template
-        (slurp (io/file source "vis-runtime.json.in"))]
+        manifest
+        (json/read-str (slurp (io/file source "vis-runtime.json") :encoding "UTF-8"))]
 
     (io/make-parents descriptor)
-    (spit descriptor (str/replace template "@VERSION@" version))
-    (doseq [file ["tool.txt" "core.txt" "capabilities.txt" "vis_extension_peer.py"]]
-      (io/copy (io/file source file) (io/file target file)))
+    (spit descriptor
+          (str (json/write-str (assoc manifest "version" version) :escape-unicode false) "\n")
+          :encoding
+          "UTF-8")
+    (io/copy (io/file source "vis_extension_peer.py") (io/file target "vis_extension_peer.py"))
     (write-session-sdk! target)))
 
 (defn- compile-java!

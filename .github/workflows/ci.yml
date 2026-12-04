@@ -45,6 +45,13 @@ jobs:
           VIS_PYTHON_NATIVE_PATH="$PWD/target/archive-check-${{ matrix.platform }}" \
             clojure -M:test -n com.blockether.vis-python-runtime.worker-test
 
+      - name: Validate the staged runtime manifest
+        if: matrix.platform == 'linux-x64'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/manifest-venv"
+          "$RUNNER_TEMP/manifest-venv/bin/python" -m pip install 'jsonschema==4.26.0'
+          "$RUNNER_TEMP/manifest-venv/bin/python" scripts/check-runtime-manifest.py target/classes/vis-session-package
+
   darwin:
     name: build + test ${{ matrix.platform }}
     runs-on: macos-26
