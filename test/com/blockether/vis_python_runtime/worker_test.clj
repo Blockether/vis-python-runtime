@@ -158,6 +158,76 @@
     (is (nil? (get reply "error")) (str op " failed: " (get reply "error")))
     (get reply "value")))
 
+(harness/defbuilt-test
+  session-package-test
+  (let [library
+        (io/file (:path (runtime/resolve-library)))
+
+        interpreter
+        (io/file (.getParentFile library) "python")]
+
+    (if (or (str/starts-with? (Native/platform) "windows-") (not (.isDirectory interpreter)))
+      (println "SKIP session-package-test - needs a Unix platform archive")
+      (let [root
+            (io/file (harness/temp-dir "vis-session-package"))
+
+            native
+            (io/file root "native")
+
+            guest
+            (io/file root "vis-python")]
+
+        (try
+          (.mkdir native)
+          (.mkdir guest)
+          ;; This socket test does not use a jail. Reuse the local platform archive.
+          (doseq [[name file] [[(Native/libraryName) library] ["python" interpreter]]]
+            (Files/createSymbolicLink (.toPath (io/file native name))
+                                      (.toPath file)
+                                      (make-array java.nio.file.attribute.FileAttribute 0)))
+          (doseq [path (str/split-lines (slurp (io/resource "vis-python-runtime/SOURCES")))]
+            (with-open [in (io/input-stream (io/resource path))]
+              (io/copy in (io/file root path))))
+          (let [{:keys [^Process process ^SocketChannel channel ^File log] :as worker}
+                (start! (fn [socket scratch]
+                          (into (pop (jvm-argv socket scratch))
+                                ["--runtime-session" socket scratch (str root)]))
+                        {Native/NATIVE_PATH_ENV (str (io/file root "wrong-library"))
+                         "VIS_PYTHON_HOME" (str (io/file root "wrong-interpreter"))})]
+            (try
+              (is (= "invalid_eval"
+                     (get-in (request! worker "eval" "source" "print(1)") ["error" "code"])))
+              (is (= "invalid_hello"
+                     (get-in (request! worker "hello" "role" "extension" "protocol_version" 1)
+                             ["error" "code"])))
+              (is (= {"protocol_version" 1 "capabilities" []}
+                     (value! worker "hello" "role" "session" "protocol_version" 1 "limits" {})))
+              (is (= "unsupported_op" (get-in (request! worker "exec") ["error" "code"])))
+              (is
+                (= {"stdout" "42\n" "settled" true}
+                   (value! worker "eval" "block" "one" "source" "n = 6; print(n * 7)" "limits" {})))
+              (let [fault (value! worker
+                                  "eval"
+                                  "block" "two"
+                                  "source" "print(n); raise ValueError('Example fault')")]
+                (is (= "6\n" (get fault "stdout")))
+                (is (= true (get fault "settled")))
+                (is (= "guest_error" (get-in fault ["error" "code"])))
+                (is (str/includes? (get-in fault ["error" "message"]) "Example fault")))
+              (is (= {} (value! worker "stop")))
+              (is (.waitFor process 5 TimeUnit/SECONDS) (slurp log))
+              (is (zero? (.exitValue process)) (slurp log))
+              (finally (.destroyForcibly process)
+                       (.close channel)
+                       (.waitFor process 5 TimeUnit/SECONDS)
+                       (.delete log))))
+          (finally
+            ;; Files.walk does not follow the links to the local archive.
+            (with-open [tree (Files/walk (.toPath root)
+                                         (make-array java.nio.file.FileVisitOption 0))]
+              (doseq [path (reverse (iterator-seq (.iterator tree)))]
+                (Files/deleteIfExists path)))))))))
+
 (defn- read-message!
   [worker]
   (when-let [line (.readLine ^BufferedReader (:reader worker))]

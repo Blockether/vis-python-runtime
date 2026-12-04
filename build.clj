@@ -61,6 +61,23 @@
     (io/make-parents vfile)
     (spit vfile version)))
 
+(defn- write-session-package!
+  [target-dir]
+  (let [source
+        (io/file "package/session")
+
+        target
+        (io/file target-dir "vis-session-package")
+
+        descriptor
+        (io/file target "vis-runtime.json")]
+
+    (io/make-parents descriptor)
+    (spit descriptor
+          (str/replace (slurp (io/file source "vis-runtime.json.in")) "@VERSION@" version))
+    (doseq [file ["tool.txt" "core.txt" "capabilities.txt"]]
+      (io/copy (io/file source file) (io/file target file)))))
+
 (defn javac
   "Compile the Java bridge into `target/classes`.
 
@@ -77,7 +94,8 @@
             ;; The FFM calls are restricted by design and the runtime opts in
             ;; with `--enable-native-access`, so that warning is noise here.
             :javac-opts ["--release" "22" "-Xlint:all,-restricted"]})
-  (write-version-resource! class-dir))
+  (write-version-resource! class-dir)
+  (write-session-package! class-dir))
 
 (defn- pom-data
   [description]

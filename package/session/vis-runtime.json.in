@@ -1,0 +1,22 @@
+{
+  "descriptor_version": 1,
+  "id": "python",
+  "version": "@VERSION@",
+  "display_name": "Python",
+  "language": "python",
+  "protocol_version": 1,
+  "roles": ["session"],
+  "commands": {
+    "session": [
+      "jre/bin/java", "--enable-native-access=ALL-UNNAMED",
+      "-cp", "${runtime_dir}/worker.jar", "com.blockether.vispython.Worker",
+      "--runtime-session", "${control_socket}", "${scratch_dir}", "${runtime_dir}"
+    ]
+  },
+  "sandbox": {"boot_read": ["."], "allocations": ["scratch"], "network": {"session": "none"}},
+  "session": {
+    "tool": {"name": "py3", "source_parameter": "code", "description": "tool.txt"},
+    "state": {"ephemeral": "This worker does not save session state."},
+    "prompts": {"core": "core.txt", "capabilities": "capabilities.txt"}
+  }
+}

@@ -9,6 +9,7 @@ import java.net.UnixDomainSocketAddress;
 import java.nio.channels.Channels;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -72,6 +74,7 @@ public final class Worker {
 
   /**
    * {@code vis-python-worker <control-socket> [--resolved-sources] [source-directory ...]},
+   * {@code --runtime-session <control-socket> <scratch-dir> <runtime-dir>},
    * or {@code --version}. With {@code --resolved-sources}, the host supplies every runtime
    * source root, resolved before OS confinement; the worker never extracts bundled sources.
    */
@@ -82,11 +85,20 @@ public final class Worker {
     }
     if (args.length == 0 || args[0].isBlank()) {
       System.err.println("usage: " + EXECUTABLE
-          + " <control-socket> [--resolved-sources] [source-directory ...]");
+          + " <control-socket> [--resolved-sources] [source-directory ...]"
+          + " | --runtime-session <control-socket> <scratch-dir> <runtime-dir>");
       System.exit(2);
     }
     try {
-      serve(Path.of(args[0]), List.of(args).subList(1, args.length));
+      if ("--runtime-session".equals(args[0])) {
+        if (args.length != 4) {
+          throw new IllegalArgumentException(
+              "--runtime-session needs a control socket, scratch directory and runtime directory");
+        }
+        serveSession(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]));
+      } else {
+        serve(Path.of(args[0]), List.of(args).subList(1, args.length));
+      }
       System.exit(0);
     } catch (Throwable t) {
       t.printStackTrace();
@@ -136,6 +148,81 @@ public final class Worker {
       } finally {
         Interpreter.stackDiagnostics("");
       }
+    }
+  }
+
+  private static void serveSession(Path socket, Path scratch, Path root) throws IOException {
+    try (SocketChannel channel = SocketChannel.open(UnixDomainSocketAddress.of(socket))) {
+      var session = new RuntimeSession(root.toAbsolutePath(), scratch.toAbsolutePath());
+      new Peer(channel).pumpSession(session::answer);
+    }
+  }
+
+  /** The opt-in package owns one ephemeral session and does not bind host tools. */
+  private static final class RuntimeSession {
+    private static final String SESSION = "runtime-session";
+    private static final int OUTPUT_LIMIT = 1_048_576;
+    private final Path root;
+    private final Path scratch;
+    private boolean ready;
+
+    RuntimeSession(Path root, Path scratch) {
+      this.root = root;
+      this.scratch = scratch;
+    }
+
+    private static Map<String, String> fault(String code, String message) {
+      return Map.of("code", code, "message", message);
+    }
+
+    private Map<String, Object> hello(Map<String, Object> message) {
+      if (ready || !Long.valueOf(1).equals(message.get("protocol_version"))
+          || !"session".equals(message.get("role"))) {
+        return Map.of("error", fault("invalid_hello", "Expected one hello for session protocol 1."));
+      }
+      Path nativeRoot = root.resolve("native");
+      Path home = nativeRoot.resolve("python");
+      Path sources = root.resolve("vis-python");
+      if (!Files.isDirectory(home) || !Files.isRegularFile(sources.resolve("vis_runtime.py"))) {
+        throw new IllegalStateException("The package is missing its interpreter or guest sources.");
+      }
+      Native.use(nativeRoot.resolve(Native.libraryName()).toString());
+      Interpreter.initializeResolved(List.of(sources.toString()), home.toString(),
+          scratch.resolve("pycache").toString(), null);
+      Interpreter.installRuntime(SESSION);
+      ready = true;
+      return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of()));
+    }
+
+    private Map<String, Object> eval(Map<String, Object> message) {
+      if (!ready || !(message.get("source") instanceof String source)) {
+        return Map.of("error", fault("invalid_eval", "Send hello before eval and supply source text."));
+      }
+      Map<String, Object> block = Json.object(Interpreter.runBlock(SESSION, source));
+      String stdout = text(block.get("stdout"));
+      String error = text(block.get("error"));
+      Map<String, Object> result = new LinkedHashMap<>();
+      result.put("settled", true);
+      if (stdout.codePointCount(0, stdout.length()) > OUTPUT_LIMIT) {
+        result.put("stdout", stdout.substring(0, stdout.offsetByCodePoints(0, OUTPUT_LIMIT)));
+        result.put("error", fault("output_limit", "The block output exceeded the limit."));
+      } else {
+        result.put("stdout", stdout);
+        if (!error.isBlank()) {
+          int end = error.offsetByCodePoints(0, Math.min(4096, error.codePointCount(0, error.length())));
+          result.put("error", fault("guest_error", error.substring(0, end)));
+        }
+      }
+      return Map.of("value", result);
+    }
+
+    Map<String, Object> answer(Map<String, Object> message) {
+      return switch (text(message.get("op"))) {
+        case "hello" -> hello(message);
+        case "eval" -> eval(message);
+        case "stop" -> Map.of("value", Map.of());
+        default -> Map.of("error", fault("unsupported_op", "This session operation is not supported."));
+      };
     }
   }
 
@@ -316,6 +403,34 @@ public final class Worker {
         reply.put("error", reason);
       }
       send(reply);
+    }
+
+    /** This mode has no reentrant host calls. Reply in order and exit after stop. */
+    void pumpSession(Function<Map<String, Object>, Map<String, Object>> handle) throws IOException {
+      try {
+        String line;
+        while ((line = reader.readLine()) != null) {
+          if (line.isBlank()) {
+            continue;
+          }
+          Map<String, Object> message = Json.object(line);
+          Map<String, Object> reply = new LinkedHashMap<>();
+          reply.put("id", message.get("id"));
+          try {
+            reply.putAll(handle.apply(message));
+          } catch (RuntimeException e) {
+            send(Map.of("id", message.get("id"), "error",
+                RuntimeSession.fault("worker_failure", "The worker could not complete the request.")));
+            throw e;
+          }
+          send(reply);
+          if ("stop".equals(message.get("op"))) {
+            return;
+          }
+        }
+      } finally {
+        requests.shutdownNow();
+      }
     }
 
     /**
