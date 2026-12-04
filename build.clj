@@ -75,10 +75,8 @@
     (io/make-parents descriptor)
     (spit descriptor
           (str/replace (slurp (io/file source "vis-runtime.json.in")) "@VERSION@" version))
-    (doseq [file ["tool.txt" "core.txt" "capabilities.txt"]]
-      (io/copy (io/file source file) (io/file target file)))
-    (io/copy (io/file "resources/vis-python/vis_extension_peer.py")
-             (io/file target "vis_extension_peer.py"))))
+    (doseq [file ["tool.txt" "core.txt" "capabilities.txt" "vis_extension_peer.py"]]
+      (io/copy (io/file source file) (io/file target file)))))
 
 (defn javac
   "Compile the Java bridge into `target/classes`.
