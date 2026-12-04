@@ -202,18 +202,18 @@ public final class Worker {
       Interpreter.exec(SESSION, "__import__('vis_session_sdk').install(globals(), "
           + Json.write(root.resolve("sdk").toString()) + ")");
       ready = true;
-      return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of("check_source", "session_context", "session_services", "prompt_sections", "migrate_state")));
+      return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of("check_source", "session_context", "session_services", "prompt_sections", "migrate_state", "chunked_session")));
     }
 
     void enqueueEval(ExecutorService lane, Map<String, Object> message) {
-      if (!(message.get("source") instanceof String source)
+      if (!RuntimeSessionCheckpoint.hasSource(message)
           || !(message.get("block") instanceof String blockId) || blockId.isBlank()) {
         lane.execute(() -> peer.answerSession(ignored -> invalidEval(), message));
       } else if (!evaluation.enqueue(blockId)) {
         peer.answerSession(ignored -> RuntimeSessionTools.failure(
             "duplicate_block", "An eval with this block ID is already queued or active."), message);
       } else {
-        lane.execute(() -> peer.answerSession(ignored -> eval(blockId, source), message));
+        lane.execute(() -> peer.answerSession(ignored -> eval(blockId, message), message));
       }
     }
 
@@ -221,8 +221,15 @@ public final class Worker {
       return Map.of("error", fault("invalid_eval", "Send hello before eval and supply block and source."));
     }
 
-    private Map<String, Object> eval(String blockId, String source) {
+    private Map<String, Object> eval(String blockId, Map<String, Object> message) {
       if (!ready) {
+        evaluation.discard(blockId);
+        return invalidEval();
+      }
+      final String source;
+      try {
+        source = RuntimeSessionCheckpoint.source(scratch, message);
+      } catch (IOException | IllegalArgumentException e) {
         evaluation.discard(blockId);
         return invalidEval();
       }
@@ -232,9 +239,10 @@ public final class Worker {
     Map<String, Object> answer(Map<String, Object> message) {
       return switch (text(message.get("op"))) {
         case "hello" -> hello(message);
-        case "check_source" -> ready ? RuntimeSessionSource.check(SESSION, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
+        case "check_source" -> ready ? RuntimeSessionCheckpoint.check(SESSION, scratch, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "prompt_sections" -> ready ? RuntimeSessionPrompt.sections(root, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "cancel" -> evaluation.cancel(message);
+        case "capture_state" -> ready ? RuntimeSessionCheckpoint.capture(SESSION, scratch) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "capture" -> ready ? RuntimeSessionState.capture(SESSION) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "restore" -> ready ? RuntimeSessionState.restore(SESSION, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "migrate_state", "state_chunk", "restore_state" -> ready ? RuntimeSessionMigration.answer(SESSION, scratch, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");

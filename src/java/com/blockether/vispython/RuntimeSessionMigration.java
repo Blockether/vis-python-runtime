@@ -26,7 +26,14 @@ final class RuntimeSessionMigration {
     Path out = scratch.resolve("state-transfer-out");
     try {
       return switch (String.valueOf(message.get("op"))) {
-        case "state_chunk" -> chunk(in, out, message);
+        case "state_chunk" -> {
+          try {
+            yield chunk(in, out, message);
+          } catch (IOException | IllegalArgumentException e) {
+            if ("write".equals(message.get("action"))) Files.deleteIfExists(in);
+            throw e;
+          }
+        }
         case "migrate_state" -> {
           try {
             verify(in, message.get("seal"));
@@ -108,8 +115,7 @@ final class RuntimeSessionMigration {
       throws IOException {
     try {
       verify(in, expected);
-      Interpreter.run(session, "__import__('vis_state_migration').restore(globals(), "
-          + Json.write(in.toString()) + ")");
+      RuntimeSessionCheckpoint.restore(session, in);
       return Map.of("value", Map.of());
     } finally {
       Files.deleteIfExists(in);

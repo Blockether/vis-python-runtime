@@ -68,13 +68,13 @@ def _check(namespace, source):
     return {"problems": []}
 
 
-def check(namespace, source):
+def check(namespace, source, max_repair_bytes=1048576):
     """Return source problems, or the repaired source if it passes the same check."""
     try:
         return _check(namespace, source)
     except SyntaxError as error:
         repaired = _close_delimiters(source, error)
-        if repaired is not None and len(repaired) <= 1048576:
+        if repaired is not None and len(repaired.encode("utf-8")) <= max_repair_bytes:
             try:
                 result = _check(namespace, repaired)
                 if not result["problems"]:

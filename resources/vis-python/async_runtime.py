@@ -6492,7 +6492,7 @@ def __vis_split_snapshot__(src):
     return (values, unsaved, "\n".join(src.split("\n", cut - 1)[: cut - 1]) + "\n")
 
 
-def __vis_restore_defs__(src):
+def __vis_restore_defs__(src, raw_values=None):
     # Re-create a previous process's helpers, imports and variables. Registering
     # the source FIRST gives the helpers a real `<prog:N>` entry, so
     # `defs("name")` and `inspect.getsource` read a restored helper back exactly
@@ -6505,6 +6505,8 @@ def __vis_restore_defs__(src):
     g = globals()
     before = set(g)
     values, unsaved, head = __vis_split_snapshot__(src)
+    if raw_values is not None:
+        values = raw_values
     name = __vis_register_source__(head)
     g["__vis_restored_block__"] = name
     # A name that is a BOUND TOOL *now* is never restored, whatever it was when the
@@ -6544,7 +6546,8 @@ def __vis_restore_defs__(src):
         loaded = False
         for n in sorted(blobs):
             try:
-                g[n] = __vis_unpickle_value__(base64.b64decode(blobs[n]))
+                raw = blobs[n] if raw_values is not None else base64.b64decode(blobs[n])
+                g[n] = __vis_unpickle_value__(raw)
             except Exception as exc:
                 errors[n] = __vis_failure_text__(exc)
                 continue

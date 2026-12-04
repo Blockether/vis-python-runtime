@@ -14,6 +14,8 @@
             [com.blockether.vis-python-runtime :as runtime]
             [com.blockether.vis-python-runtime.harness :as harness])
   (:import [com.blockether.vispython Json Native Worker]
+           [java.security MessageDigest]
+           [java.util Base64 HexFormat]
            [java.io BufferedReader BufferedWriter File InputStreamReader OutputStreamWriter]
            [java.net StandardProtocolFamily UnixDomainSocketAddress]
            [java.nio.channels Channels ServerSocketChannel SocketChannel]
@@ -269,7 +271,25 @@
               (let [hello (value! worker "hello" "role" "session" "protocol_version" 1 "limits" {})]
                 (is (= 1 (get hello "protocol_version")))
                 (is (contains? (set (get hello "capabilities")) "session_context"))
-                (is (contains? (set (get hello "capabilities")) "prompt_sections")))
+                (is (contains? (set (get hello "capabilities")) "prompt_sections"))
+                (is (contains? (set (get hello "capabilities")) "chunked_session")))
+              (let [source "print(72)"
+                    bytes (.getBytes source StandardCharsets/UTF_8)
+                    encoded (.encodeToString (Base64/getEncoder) bytes)
+                    seal {"size" (alength bytes)
+                          "digest" (.formatHex (HexFormat/of) (.digest (MessageDigest/getInstance "SHA-256") bytes))}
+                    upload! (fn [offset data] (request! worker "state_chunk" "action" "write" "offset" offset "data" data))]
+                (doseq [[offset data] [[0 encoded] [10 encoded] [9 (apply str (repeat (inc (* 1024 1024)) "A"))]]]
+                  (is (= {} (get (upload! 0 encoded) "value")))
+                  (is (= "invalid_state_transfer" (get-in (upload! offset data) ["error" "code"])))
+                  (is (= "invalid_eval"
+                         (get-in (request! worker "eval" "block" "broken-chunk" "source_ref" seal) ["error" "code"]))))
+                (is (= {} (get (upload! 0 encoded) "value")))
+                (is (= "invalid_eval" (get-in (request! worker "eval" "block" "short-chunk"
+                                                     "source_ref" (update seal "size" inc)) ["error" "code"])))
+                (is (= {} (get (upload! 0 encoded) "value")))
+                (is (= "72\n" (get (value-with-output! worker "eval" "block" "ref" "source_ref" seal) "stdout")))
+                (reset! (:output worker) []))
               (is (= "invalid_facts" (get-in (request! worker "prompt_sections" "facts" []) ["error" "code"])))
               (let [off (value! worker "prompt_sections" "facts" {"bound_tools" []})
                     on (value! worker "prompt_sections" "facts"
