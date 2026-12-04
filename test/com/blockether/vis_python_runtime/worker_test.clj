@@ -149,6 +149,14 @@
                            {"id" (get message "id")
                             "error" (str "no tool named " (get message "tool"))}))
                   (recur))
+                (= "host_call" (get message "op"))
+                (let [tool (get @tools (get message "service"))]
+                  (send! worker
+                         (assoc (if tool
+                                  (tool message)
+                                  {"error" {"code" "unknown_tool" "message" "No test handler."}})
+                           "id" (get message "id")))
+                  (recur))
                 (= id (get message "id")) message
                 :else (recur)))))))
 
@@ -214,6 +222,74 @@
                 (is (= true (get fault "settled")))
                 (is (= "guest_error" (get-in fault ["error" "code"])))
                 (is (str/includes? (get-in fault ["error" "message"]) "Example fault")))
+              (let [row {"tool" "sample/answer"
+                         "summary" "Return one answer."
+                         "contract" {"parameters" [{"name" "query" "required" true}
+                                                    {"name" "limit" "required" false}]}}
+                    calls (atom [])]
+                (swap! (:tools worker) assoc "sample/answer"
+                  (fn [frame]
+                    (swap! calls conj (dissoc frame "id"))
+                    (if (= "bad" (get-in frame ["payload" "query"]))
+                      {"error" {"code" "refused" "message" "Example refusal."
+                                "data" {"why" 7}}}
+                      {"value" [42 nil]})))
+                (is (= {} (value! worker "bind_tools" "add" [row] "remove" [])))
+                (is (= "[42, None]\n"
+                       (get (value! worker "eval" "block" "three" "source"
+                                    "saved = sample_answer; print(sample_answer('tea', limit=2))")
+                            "stdout")))
+                (is (= [{"op" "host_call" "call" "three" "service" "sample/answer"
+                         "payload" {"query" "tea" "limit" 2}}]
+                       @calls))
+                (is (= "refused 7\n"
+                       (get (value! worker "eval" "block" "four" "source"
+                                    (str "try:\n  sample_answer('bad')\n"
+                                         "except Exception as e:\n  print(e.vis_data['code'], e.vis_data['data']['why'])"))
+                            "stdout")))
+                (is (= "[42, None] [42, None]\n"
+                       (get (value! worker "eval" "block" "parallel" "source"
+                                    (str "import _vis_host, threading\n"
+                                         "print(*_vis_host.par([lambda: sample_answer('one'), "
+                                         "lambda: sample_answer('two')]))"))
+                            "stdout")))
+                (is (= #{"one" "two"}
+                       (set (map #(get-in % ["payload" "query"]) (drop 2 @calls)))))
+                (is (= "tool_not_bound\n"
+                       (get (value! worker "eval" "block" "other-thread" "source"
+                                    (str "import threading\n"
+                                         "def outside_block():\n"
+                                         "  try: sample_answer('outside')\n"
+                                         "  except Exception as e: print(e.vis_data['code'])\n"
+                                         "t = threading.Thread(target=outside_block); t.start(); t.join()"))
+                            "stdout")))
+                (is (= {} (value! worker "bind_tools" "add" [] "remove" ["sample/answer"])))
+                (is (= "False\n"
+                       (get (value! worker "eval" "block" "five" "source"
+                                    "print('sample_answer' in globals())")
+                            "stdout")))
+                (doseq [source ["saved('tea')"
+                                (str "import _vis_host, json; print(json.loads("
+                                     "_vis_host.call('sample/answer', '{}'))['error']['code'])")]]
+                  (let [result (value! worker "eval" "block" "six" "source" source)]
+                    (is (str/includes? (or (get-in result ["error" "message"])
+                                           (get result "stdout"))
+                                       "tool_not_bound"))))
+                (is (= 4 (count @calls)))
+                (is (= {} (value! worker "bind_data" "slots" {"test_data" {"text" ["quote \" Ω"]}})))
+                (is (= "quote \" Ω\n"
+                       (get (value! worker "eval" "block" "seven" "source"
+                                    "print(test_data['text'][0])")
+                            "stdout")))
+                (is (str/includes?
+                      (get-in (value! worker "eval" "block" "eight" "source"
+                                      "test_data['text'] = 'updated'") ["error" "message"])
+                      "TypeError")))
+              (doseq [source ["open('/etc/hosts').read()" "import socket; socket.socket()"]]
+                (is (str/includes?
+                      (get-in (value! worker "eval" "block" "denied" "source" source)
+                              ["error" "message"])
+                      "PermissionError")))
               (is (= {} (value! worker "stop")))
               (is (.waitFor process 5 TimeUnit/SECONDS) (slurp log))
               (is (zero? (.exitValue process)) (slurp log))

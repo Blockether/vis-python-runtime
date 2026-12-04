@@ -1,11 +1,10 @@
 package com.blockether.vispython;
 
 import java.io.BufferedReader;
-import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
 import java.net.UnixDomainSocketAddress;
+import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
@@ -153,22 +152,25 @@ public final class Worker {
 
   private static void serveSession(Path socket, Path scratch, Path root) throws IOException {
     try (SocketChannel channel = SocketChannel.open(UnixDomainSocketAddress.of(socket))) {
-      var session = new RuntimeSession(root.toAbsolutePath(), scratch.toAbsolutePath());
-      new Peer(channel).pumpSession(session::answer);
+      Peer peer = new Peer(channel);
+      var session = new RuntimeSession(root.toAbsolutePath(), scratch.toAbsolutePath(), peer);
+      peer.pumpSession(session::answer);
     }
   }
 
-  /** The opt-in package owns one ephemeral session and does not bind host tools. */
+  /** The opt-in package owns one session. */
   private static final class RuntimeSession {
     private static final String SESSION = "runtime-session";
     private static final int OUTPUT_LIMIT = 1_048_576;
     private final Path root;
     private final Path scratch;
+    private final RuntimeSessionTools tools;
     private boolean ready;
 
-    RuntimeSession(Path root, Path scratch) {
+    RuntimeSession(Path root, Path scratch, Peer peer) {
       this.root = root;
       this.scratch = scratch;
+      this.tools = new RuntimeSessionTools(SESSION, message -> peer.requestFrame(message, false));
     }
 
     private static Map<String, String> fault(String code, String message) {
@@ -189,16 +191,21 @@ public final class Worker {
       Native.use(nativeRoot.resolve(Native.libraryName()).toString());
       Interpreter.initializeResolved(List.of(sources.toString()), home.toString(),
           scratch.resolve("pycache").toString(), null);
+      Interpreter.confine(List.of(root.toString()), List.of(scratch.toString()), null);
+      Interpreter.network(false, "This runtime package has no network access.");
       Interpreter.installRuntime(SESSION);
+      Interpreter.bindHostWithCall(tools::call);
       ready = true;
       return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of()));
     }
 
     private Map<String, Object> eval(Map<String, Object> message) {
-      if (!ready || !(message.get("source") instanceof String source)) {
-        return Map.of("error", fault("invalid_eval", "Send hello before eval and supply source text."));
+      if (!ready || !(message.get("source") instanceof String source)
+          || !(message.get("block") instanceof String blockId) || blockId.isBlank()) {
+        return Map.of("error", fault("invalid_eval", "Send hello before eval and supply block and source."));
       }
-      Map<String, Object> block = Json.object(Interpreter.runBlock(SESSION, source));
+      Map<String, Object> block = Json.object(tools.withBlock(blockId,
+          () -> Interpreter.withCall(blockId, () -> Interpreter.runBlock(SESSION, source))));
       String stdout = text(block.get("stdout"));
       String error = text(block.get("error"));
       Map<String, Object> result = new LinkedHashMap<>();
@@ -220,6 +227,8 @@ public final class Worker {
       return switch (text(message.get("op"))) {
         case "hello" -> hello(message);
         case "eval" -> eval(message);
+        case "bind_tools" -> ready ? tools.bind(message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
+        case "bind_data" -> ready ? RuntimeSessionData.bind(SESSION, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "stop" -> Map.of("value", Map.of());
         default -> Map.of("error", fault("unsupported_op", "This session operation is not supported."));
       };
@@ -332,7 +341,8 @@ public final class Worker {
   /** The parent, over one live connection: what to read, what to write, who waits. */
   private static final class Peer {
     private final BufferedReader reader;
-    private final BufferedWriter writer;
+    private final SocketChannel channel;
+    private final Object writeLock = new Object();
     private final Map<Long, CompletableFuture<Map<String, Object>>> pending =
         new ConcurrentHashMap<>();
     private final AtomicLong sequence = new AtomicLong();
@@ -345,18 +355,17 @@ public final class Worker {
     Peer(SocketChannel channel) {
       reader = new BufferedReader(
           new InputStreamReader(Channels.newInputStream(channel), StandardCharsets.UTF_8));
-      writer = new BufferedWriter(
-          new OutputStreamWriter(Channels.newOutputStream(channel), StandardCharsets.UTF_8));
+      this.channel = channel;
     }
 
     /** Write one message. A reply and a fresh request may race; a torn line is unparseable. */
     void send(Map<String, Object> message) {
-      String line = Json.write(message);
-      synchronized (writer) {
+      ByteBuffer bytes = StandardCharsets.UTF_8.encode(Json.write(message) + "\n");
+      synchronized (writeLock) {
         try {
-          writer.write(line);
-          writer.newLine();
-          writer.flush();
+          while (bytes.hasRemaining()) {
+            channel.write(bytes);
+          }
         } catch (IOException e) {
           throw new VisPythonException("the vis process that owns this worker is gone",
               Map.of("op", text(message.get("op"))), e);
@@ -366,27 +375,39 @@ public final class Worker {
 
     /** Ask the parent and answer its reply value; its error throws here. Work has no timeout. */
     String request(Map<String, Object> message) {
-      long id = sequence.incrementAndGet();
+      Map<String, Object> reply = requestFrame(message, true);
+      if (reply.containsKey("error")) {
+        throw new VisPythonException(text(reply.get("error")),
+            Map.of("op", text(message.get("op"))));
+      }
+      return text(reply.get("value"));
+    }
+
+    Map<String, Object> requestFrame(Map<String, Object> message, boolean legacy) {
       CompletableFuture<Map<String, Object>> waiting = new CompletableFuture<>();
-      pending.put(id, waiting);
-      try {
-        message.put("id", id);
-        send(message);
-        Map<String, Object> reply;
+      long id;
+      synchronized (writeLock) {
+        id = sequence.incrementAndGet();
+        pending.put(id, waiting);
+        var frame = new LinkedHashMap<>(message);
+        frame.put("id", id);
         try {
-          reply = waiting.get();
-        } catch (InterruptedException cancelled) {
+          send(frame);
+        } catch (RuntimeException e) {
+          pending.remove(id);
+          throw e;
+        }
+      }
+      try {
+        return waiting.get();
+      } catch (InterruptedException cancelled) {
+        if (legacy) {
           send(Map.of("event", "host_cancel", "id", id));
-          Thread.currentThread().interrupt();
-          throw new VisPythonException("The host request was cancelled", Map.of(), cancelled);
-        } catch (java.util.concurrent.ExecutionException failed) {
-          throw new VisPythonException("The host request failed", Map.of(), failed.getCause());
         }
-        if (reply.containsKey("error")) {
-          throw new VisPythonException(text(reply.get("error")),
-              Map.of("op", text(message.get("op"))));
-        }
-        return text(reply.get("value"));
+        Thread.currentThread().interrupt();
+        throw new VisPythonException("The host request was cancelled", Map.of(), cancelled);
+      } catch (java.util.concurrent.ExecutionException failed) {
+        throw new VisPythonException("The host request failed", Map.of(), failed.getCause());
       } finally {
         pending.remove(id);
       }
@@ -405,8 +426,13 @@ public final class Worker {
       send(reply);
     }
 
-    /** This mode has no reentrant host calls. Reply in order and exit after stop. */
+    /** The reader settles reverse calls while the session lane runs guest code. */
     void pumpSession(Function<Map<String, Object>, Map<String, Object>> handle) throws IOException {
+      ExecutorService lane = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "vis-runtime-session");
+        thread.setDaemon(true);
+        return thread;
+      });
       try {
         String line;
         while ((line = reader.readLine()) != null) {
@@ -414,23 +440,56 @@ public final class Worker {
             continue;
           }
           Map<String, Object> message = Json.object(line);
-          Map<String, Object> reply = new LinkedHashMap<>();
-          reply.put("id", message.get("id"));
-          try {
-            reply.putAll(handle.apply(message));
-          } catch (RuntimeException e) {
-            send(Map.of("id", message.get("id"), "error",
-                RuntimeSession.fault("worker_failure", "The worker could not complete the request.")));
-            throw e;
-          }
-          send(reply);
-          if ("stop".equals(message.get("op"))) {
-            return;
+          switch (text(message.get("op"))) {
+            case "" -> completeReply(message);
+            case "cancel" -> answerSession(handle, message);
+            default -> lane.execute(() -> answerSession(handle, message));
           }
         }
       } finally {
+        failPending();
+        lane.shutdownNow();
         requests.shutdownNow();
       }
+    }
+
+    private void answerSession(Function<Map<String, Object>, Map<String, Object>> handle,
+        Map<String, Object> message) {
+      try {
+        var reply = new LinkedHashMap<>(handle.apply(message));
+        reply.put("id", message.get("id"));
+        send(reply);
+        if ("stop".equals(message.get("op"))) {
+          channel.shutdownInput();
+        }
+      } catch (Exception e) {
+        try {
+          var reply = new LinkedHashMap<>(RuntimeSessionTools.failure(
+              "worker_failure", "The worker could not complete the request."));
+          reply.put("id", message.get("id"));
+          send(reply);
+        } finally {
+          try {
+            channel.close();
+          } catch (IOException ignored) {
+            // The reader is already closed.
+          }
+        }
+      }
+    }
+
+    private void completeReply(Map<String, Object> message) {
+      if (message.get("id") instanceof Number id) {
+        CompletableFuture<Map<String, Object>> waiting = pending.get(id.longValue());
+        if (waiting != null) {
+          waiting.complete(message);
+        }
+      }
+    }
+
+    private void failPending() {
+      var gone = new IOException("The host closed the control connection.");
+      pending.values().forEach(waiting -> waiting.completeExceptionally(gone));
     }
 
     /**
@@ -448,17 +507,12 @@ public final class Worker {
           Map<String, Object> message = Json.object(line);
           if (message.containsKey("op")) {
             requests.submit(() -> answer(message));
-          } else if (message.get("id") instanceof Number id) {
-            CompletableFuture<Map<String, Object>> waiting = pending.get(id.longValue());
-            if (waiting != null) {
-              waiting.complete(message);
-            }
+          } else {
+            completeReply(message);
           }
         }
       } finally {
-        for (CompletableFuture<Map<String, Object>> waiting : pending.values()) {
-          waiting.complete(Map.of("error", "the vis process that owns this worker is gone"));
-        }
+        failPending();
         requests.shutdownNow();
       }
     }

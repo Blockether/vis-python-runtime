@@ -1,1 +1,3 @@
-This session has no host tools and does not save state.
+This session can call bound host tools.
+Pass required arguments by position. Pass optional arguments by name.
+This session does not save state.
