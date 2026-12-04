@@ -142,6 +142,16 @@ jobs:
       - uses: DeLaGuardo/setup-clojure@13.6.1
         with:
           cli: latest
+      # Maven Central rate-limits the shared runner addresses (429). Reuse the
+      # resolved dependencies so that a docs run does not fetch them again.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+            ~/.deps.clj
+          key: docs-deps-${{ hashFiles('deps.edn') }}
+          restore-keys: docs-deps-
       - name: Check Clojure format in changed files
         shell: bash
         env:
