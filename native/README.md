@@ -9,7 +9,7 @@ asks the callback to discard a reply that will not be retried. The legacy
 references. The ABI does not pass `PyObject *` values to the host.
 
 `native/vispython/build.sh` installs the CPython build pinned in `.cpython-version`
-into `resources/prebuilds/<platform>/python/`. It links the bridge against that
+into `generated/prebuilds/<platform>/python/`. It links the bridge against that
 interpreter. The archive keeps the bridge and interpreter tree together.
 `Locations.pythonHome` uses `VIS_PYTHON_HOME` when you set it to a nonblank path.
 Otherwise, it looks for `python/` next to the library. The bridge passes this

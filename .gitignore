@@ -2,7 +2,7 @@ target/
 .cpcache/
 .clj-kondo/.cache/
 .lsp/
-resources/prebuilds/
+generated/prebuilds/
 native/vispython/build/
 native/vispython/cpython/
 .DS_Store

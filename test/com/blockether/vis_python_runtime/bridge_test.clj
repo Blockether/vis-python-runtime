@@ -1,7 +1,7 @@
 (ns com.blockether.vis-python-runtime.bridge-test
   "Proves the whole boundary end to end: a real CPython started inside this JVM
    through FFM, evaluating real Python, and reporting a real Python exception as
-   data. Requires `native/vispython/build.sh` to have run — `resources/prebuilds/`
+   data. Requires `native/vispython/build.sh` to have run — `generated/prebuilds/`
    is build output, so a checkout without it has no library to bind and the
    suite says so instead of pretending to pass."
   (:require [clojure.data.json :as json]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build libvispython for THIS machine into resources/prebuilds/<platform>/.
+# Build libvispython for THIS machine into generated/prebuilds/<platform>/.
 #
 # The prebuild directory is the shipping unit: the cdylib AND the vendored
 # CPython tree it was linked against, side by side. `resolve-python-home` finds
@@ -32,7 +32,7 @@ else
   cc_arch=()
 fi
 
-out="$repo/resources/prebuilds/$os-$arch"
+out="$repo/generated/prebuilds/$os-$arch"
 mkdir -p "$out"
 
 if [ "${VIS_PYTHON_SYSTEM:-0}" = "1" ]; then

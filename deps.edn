@@ -7,7 +7,7 @@
 ;; The cdylib is resolved at runtime from VIS_PYTHON_NATIVE_PATH or from a path
 ;; the host names after unpacking the platform release archive
 ;; vis-python-runtime-<platform>-<version>.tar.gz.
-{:paths ["src/clj" "resources" "target/classes"]
+{:paths ["src/clj" "resources" "generated" "target/classes"]
  ;; The bridge is Java, compiled into `target/classes`: FFM downcalls that are
  ;; `invokeExact` against a known signature, and a host upcall whose target is a
  ;; static method — the two shapes a GraalVM native image can keep. Clojure

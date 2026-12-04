@@ -231,7 +231,7 @@
 
 (defn worker-image
   "Compile `com.blockether.vispython.Worker` into
-   `resources/prebuilds/<platform>/vis-python-worker`, beside the cdylib it
+   `generated/prebuilds/<platform>/vis-python-worker`, beside the cdylib it
    loads — where `Locations/worker` finds it and where `platform-archive` ships
    it. The classpath is the compiled bridge plus `resources/`: the FFM
    registrations and the resource globs the image needs ride in
@@ -247,7 +247,7 @@
       (throw (ex-info (str "no worker image for " platform " — GraalVM CE has no build there")
                       {:platform platform :known worker-platforms})))
     (javac nil)
-    (let [out (io/file "resources/prebuilds" platform (worker-executable platform))
+    (let [out (io/file "generated/prebuilds" platform (worker-executable platform))
           args [(native-image-launcher) "-cp"
                 (str/join java.io.File/pathSeparator [class-dir "resources"])
                 "--enable-native-access=ALL-UNNAMED" "-H:+UnlockExperimentalVMOptions"
@@ -266,7 +266,7 @@
 
 (defn platform-archive
   "Write the release asset for one platform: everything under
-   `resources/prebuilds/<platform>/` — the embedding library, vendored interpreter
+   `generated/prebuilds/<platform>/` — the embedding library, vendored interpreter
    and native worker where available — as a gzipped tar.
    Contents sit at the archive root, where Locations resolves them. tar preserves
    Unix symlinks and executable bits."
@@ -276,7 +276,7 @@
     (when-not (native-platforms platform)
       (throw (ex-info (str "Unknown native platform: " platform)
                       {:platform platform :known native-platforms})))
-    (let [dir (io/file "resources/prebuilds" platform)
+    (let [dir (io/file "generated/prebuilds" platform)
           libs (mapv #(io/file dir %) (native-libs platform))
           worker (io/file dir (worker-executable platform))
           out (io/file (format "target/%s-%s-%s.tar.gz" (name lib) platform version))]

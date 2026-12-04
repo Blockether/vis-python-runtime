@@ -14,7 +14,7 @@ $runtime = if ($env:VIS_PYTHON_NATIVE_PATH) {
     }
     else { $env:VIS_PYTHON_NATIVE_PATH }
 }
-else { Join-Path $repo 'resources/prebuilds/windows-x64' }
+else { Join-Path $repo 'generated/prebuilds/windows-x64' }
 foreach ($name in @('vispython.dll', 'vis-python-worker.exe', 'python/python.exe')) {
     if (-not (Test-Path -LiteralPath (Join-Path $runtime $name) -PathType Leaf)) {
         throw "Windows execution cannot be skipped: missing $name in $runtime"

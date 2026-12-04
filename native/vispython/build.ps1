@@ -33,7 +33,7 @@ function Get-VerifiedFile([string] $Url, [string] $Destination, [string] $Digest
 
 $pythonPin = Read-Pin '.cpython-version'
 $uvPin = Read-Pin '.uv-version'
-$out = Join-Path $repo 'resources/prebuilds/windows-x64'
+$out = Join-Path $repo 'generated/prebuilds/windows-x64'
 $stage = Join-Path $repo ('target/windows-runtime-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $stage -Force
 try {

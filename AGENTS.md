@@ -14,7 +14,7 @@ This repo owns embedded CPython and confinement; Vis owns host tools and UI.
 - Host calls: JSON in and out, no re-encoding (`host_test.clj`).
 - Diagnostics: bounded C ring, off by default, host pull even during blocks. Only host-selected names, counts and times; no guest data, paths or exception text (`log_test.clj`).
 - Load on first use (`VIS_PYTHON_NATIVE_PATH` or classpath); no build-time linking or fixed `System/loadLibrary`.
-- No runtime deps in `deps.edn`; no Clojars. Consumers pin release commits with tools.deps. GitHub Releases ship the jar and native archives. Keep `libvispython` in `resources/prebuilds/`, not on PATH. Vis owns the process-jail consumer. Archives preserve symlinks and execute bits.
+- No runtime deps in `deps.edn`; no Clojars. Consumers pin release commits with tools.deps. GitHub Releases ship the jar and native archives. Keep `libvispython` in `generated/prebuilds/`, not on PATH. Vis owns the process-jail consumer. Archives preserve symlinks and execute bits.
 - Version only from `VIS_PYTHON_VERSION`; no overrides or snapshot suffixes. Generate `vis-python-runtime/VERSION`, not bare `VERSION`.
 
 ## Decide
