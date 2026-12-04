@@ -10,11 +10,19 @@ from vis_runtime import VisToolError, host_call
 
 _tools = {}
 _slots = set()
+_surface_names = None
 
 
 def binding_names():
     """The globals that the host binds again when it starts a package worker."""
     return _slots | {call.__name__ for call in _tools.values()}
+
+
+def _protect_bindings(namespace):
+    global _surface_names
+    if _surface_names is None:
+        _surface_names = set(namespace["__vis_protected_names__"])
+    namespace["__vis_protected_names__"] = sorted(_surface_names | binding_names())
 
 
 def _local_name(tool_id):
@@ -64,6 +72,7 @@ def bind_tools(namespace, text):
     namespace.update(names)
     _tools.clear()
     _tools.update(staged)
+    _protect_bindings(namespace)
 
 
 def _freeze(value):
@@ -81,3 +90,4 @@ def bind_data(namespace, text):
         raise ValueError("The data slots need distinct local names.")
     namespace.update(values)
     _slots.update(values)
+    _protect_bindings(namespace)

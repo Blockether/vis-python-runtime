@@ -6633,21 +6633,13 @@ def __vis_restore_defs__(src):
     return len(__vis_user_defs__())
 
 
-def __vis_run_async__(src):
+def __vis_compile_block__(src, __vis_file__, tree, *, record_imports=False):
     g = globals()
-    __vis_pin_runtime__(g)
-    g["__vis_err_pos__"] = (
-        None  # deepest <prog> failing position, computed by __vis_err_pos_now__
-    )
-    g["__vis_err_obj__"] = (
-        None  # the raised exception, stashed for that host-driven lookup
-    )
-    __vis_file__ = __vis_register_source__(src)
-    tree = __vis_ast__.parse(src)
     __vis_flags__ = __vis_future_flags__(tree)
     __vis_check_module_scope__(tree, src)
     __vis_check_tool_shadow__(tree, src)
-    __vis_note_dotted_imports__(tree)
+    if record_imports:
+        __vis_note_dotted_imports__(tree)
     tree = __vis_normalize_module__(tree, __vis_flags__)
     assigned = __vis_assigned_names__(tree.body)
     # SHADOWING a bound tool / sandbox name is ALLOWED — but only for THIS block.
@@ -6716,6 +6708,22 @@ def __vis_run_async__(src):
                 __vis_txt__,
             ),
         ) from None
+    return __vis_code__, assigned, __vis_prot__
+
+
+def __vis_run_async__(src):
+    g = globals()
+    __vis_pin_runtime__(g)
+    g["__vis_err_pos__"] = (
+        None  # deepest <prog> failing position, computed by __vis_err_pos_now__
+    )
+    g["__vis_err_obj__"] = (
+        None  # the raised exception, stashed for that host-driven lookup
+    )
+    __vis_file__ = __vis_register_source__(src)
+    __vis_code__, assigned, __vis_prot__ = __vis_compile_block__(
+        src, __vis_file__, __vis_ast__.parse(src), record_imports=True
+    )
     exec(__vis_code__, g)
     __vis_kept__ = {n: g[n] for n in __vis_prot__ if n in g}
     try:
