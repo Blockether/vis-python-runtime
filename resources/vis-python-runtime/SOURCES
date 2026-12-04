@@ -10,6 +10,7 @@ vis-python/vis_records.py
 vis-python/vis_runtime.py
 vis-python/vis_session.py
 vis-python/vis_session_context.py
+vis-python/vis_session_coordination.py
 vis-python/vis_session_discovery.py
 vis-python/vis_session_sdk.py
 vis-python/vis_session_services.py

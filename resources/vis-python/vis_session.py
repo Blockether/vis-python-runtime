@@ -61,6 +61,7 @@ def _wrapper(row):
 
 def bind_tools(namespace, text):
     __import__("vis_session_services").bind_tools(namespace, json.loads(text), _tools, _slots, _wrapper)
+    __import__("vis_session_coordination").bind_council(namespace, _tools, _slots)
     _protect_bindings(namespace)
 
 
@@ -74,6 +75,8 @@ def _freeze(value):
 
 def bind_data(namespace, text):
     slots = json.loads(text)
+    if "session_mcp_catalogs" in slots:
+        __import__("vis_session_coordination").bind_mcp(namespace, _slots, slots.pop("session_mcp_catalogs"))
     values = {_local_name(slot): _freeze(value) for slot, value in slots.items()}
     if len(values) != len(slots) or any(call.__name__ in values for call in _tools.values()):
         raise ValueError("The data slots need distinct local names.")

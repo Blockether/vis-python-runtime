@@ -49,6 +49,9 @@ def _attachment_value(value):
 
 def wrap(namespace, row, invoke):
     """Use a local shim for an admitted service; leave ordinary bindings alone."""
+    coordination = __import__("vis_session_coordination").wrap(row, invoke)
+    if coordination is not None:
+        return coordination
     service = row["tool"].removeprefix("session.")
     if row["tool"] == service:
         return invoke
