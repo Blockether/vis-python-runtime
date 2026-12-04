@@ -21,6 +21,7 @@ This repo owns embedded CPython and confinement; Vis owns host tools and UI.
 
 - Choose files -> read only relevant owners; keep details in code/tests.
 - In scope -> proceed locally; fix your failures and report blockers.
+- TLA+ models live in `resources/tla/`; `scripts/check-tla` checks them. The jar does not ship them.
 - Docs-only change -> check content, links and diff; no native rebuild.
 - Runtime change -> test affected code. Report JVM and native-image results separately; builds prove neither.
 - Commit, push, publish or change external systems -> only on request. End-to-end consumer work covers commit, push, pin bump and release if native libs change; report them.

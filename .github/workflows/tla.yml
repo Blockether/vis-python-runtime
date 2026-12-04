@@ -5,9 +5,9 @@ name: TLA+ models
 on:
   push:
     branches: [main]
-    paths: ["specs/tla/**", "scripts/check-tla", ".github/workflows/tla.yml"]
+    paths: ["resources/tla/**", "scripts/check-tla", ".github/workflows/tla.yml"]
   pull_request:
-    paths: ["specs/tla/**", "scripts/check-tla", ".github/workflows/tla.yml"]
+    paths: ["resources/tla/**", "scripts/check-tla", ".github/workflows/tla.yml"]
   workflow_dispatch:
 
 permissions:
@@ -23,5 +23,5 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/vis-tla
-          key: vis-tla-${{ hashFiles('specs/tla/everystate.lock') }}
+          key: vis-tla-${{ hashFiles('resources/tla/everystate.lock') }}
       - run: scripts/check-tla

@@ -89,7 +89,7 @@ scripts/check-tla
 Use Python 3 on macOS arm64 or Linux x64 or arm64 with glibc 2.35 or later.
 The first run downloads and verifies the pinned checker. You do not need a JDK
 or a native build. The check compares all results with `expected.txt`, including
-expected failures. See the [runtime models](specs/tla/runtime) for the code map,
+expected failures. See the [runtime models](resources/tla/runtime) for the code map,
 limits, and results. Use `--only RuntimeHostReplyRetry` to check one model.
 
 ## License
