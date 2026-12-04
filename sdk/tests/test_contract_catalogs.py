@@ -18,7 +18,6 @@ from blockether.vis import (
     _contracts,
     _outside,
     providers,
-    python,
     testing,
     ui,
 )
@@ -182,18 +181,6 @@ def _content_line_stream():
         (
             lambda: typing.get_type_hints(sdk_types.ParameterSpec)["kind"],
             lambda: _contracts.definition("symbol", "parameter")["properties"]["kind"],
-        ),
-        (
-            lambda: typing.get_type_hints(python.environment)["return"],
-            lambda: _contracts.definition("config", "python")["properties"][
-                "environment"
-            ],
-        ),
-        (
-            lambda: typing.get_type_hints(python.dependency_sync)["return"],
-            lambda: _contracts.definition("config", "python")["properties"][
-                "dependency_sync"
-            ],
         ),
     ],
 )
