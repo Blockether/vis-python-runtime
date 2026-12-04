@@ -1256,13 +1256,19 @@ def _capture_block(source, namespace, runner, is_sandbox=True):
         if is_sandbox:
             sys.stderr = _STDERR
             _drain_late(stream, session)
-        runner(source)
+        sdk = namespace.get("__vis_package_sdk__") if is_sandbox else None
+        if sdk is None:
+            runner(source)
+            result = {}
+        else:
+            result = sdk.run(runner, source)
     except BaseException as exc:
+        result = {}
         error = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
     finally:
         output.stream = None
         _output.call = previous
-    return {"stdout": stream.getvalue(), "error": error}
+    return {"stdout": stream.getvalue(), "error": error, **result}
 
 
 def run_block(source, namespace):

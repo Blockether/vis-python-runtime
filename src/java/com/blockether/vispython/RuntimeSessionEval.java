@@ -1,6 +1,7 @@
 package com.blockether.vispython;
 
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -58,11 +59,13 @@ final class RuntimeSessionEval {
       active = block;
     }
     String error;
+    Object value = null;
     boolean truncated;
     try {
       Map<String, Object> result = Json.object(
           Interpreter.withCall(id, () -> Interpreter.runBlock(session, source)));
       error = result.get("error") instanceof String text ? text : "";
+      value = result.get("value");
     } catch (VisPythonException e) {
       if (!block.cancelled) throw e;
       error = "";
@@ -78,7 +81,9 @@ final class RuntimeSessionEval {
       int end = error.offsetByCodePoints(0, Math.min(4096, error.codePointCount(0, error.length())));
       return result("guest_error", error.substring(0, end));
     }
-    return Map.of("value", Map.of("stdout", "", "settled", true));
+    var result = new LinkedHashMap<String, Object>(Map.of("stdout", "", "settled", true));
+    if (value != null) result.put("value", value);
+    return Map.of("value", result);
   }
 
   Map<String, Object> cancel(Map<String, Object> message) {

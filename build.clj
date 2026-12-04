@@ -61,6 +61,72 @@
     (io/make-parents vfile)
     (spit vfile version)))
 
+(defn- sdk-source!
+  "Fetch the pinned SDK tree. Keep it separate from the package and build output."
+  []
+  (let [[repo pin]
+        (str/split (str/trim (slurp "package/session/sdk.lock")) #"\s+")
+
+        dir
+        (io/file "target" (str "session-sdk-" pin))]
+
+    (letfn [(git! [& args]
+              (let [{:keys [exit]} (b/process {:command-args (into ["git"] args) :dir (str dir)})]
+                (when-not (zero? exit)
+                  (throw (ex-info "Could not fetch the session SDK." {:exit exit})))))]
+      (when-not (.isDirectory (io/file dir "packages/vis-agent/src/blockether/vis"))
+        (.mkdirs dir)
+        (git! "init" "--quiet")
+        (git! "sparse-checkout" "set"
+              "packages/vis-agent/src/blockether/vis"
+              "packages/vis-contract/resources/vis-contract/schema")
+        (git! "fetch" "--quiet" "--depth=1" repo pin)
+        (git! "checkout" "--quiet" "--detach" pin)))
+    dir))
+
+(defn- write-session-sdk!
+  [target]
+  (let [source
+        (sdk-source!)
+
+        sdk
+        (io/file source "packages/vis-agent/src/blockether/vis")
+
+        schemas
+        (io/file source "packages/vis-contract/resources/vis-contract/schema")
+
+        relative
+        (fn [root file]
+          (str/replace (str (.relativize (.toPath ^java.io.File root) (.toPath ^java.io.File file)))
+                       "\\"
+                       "/"))
+
+        files
+        (sort-by
+          first
+          (concat
+            (for [file
+                  (file-seq sdk)
+
+                  :when (and (.isFile ^java.io.File file)
+                             (or (str/ends-with? (str file) ".py")
+                                 (= "_extension_services.json" (.getName ^java.io.File file))))]
+
+              [(str "sdk/blockether/vis/" (relative sdk file)) file])
+            (for [file
+                  (file-seq schemas)
+
+                  :when (and (.isFile ^java.io.File file) (str/ends-with? (str file) ".json"))]
+
+              [(str "sdk/blockether/vis/_data/schema/" (relative schemas file)) file])))]
+
+    (b/delete {:path (str (io/file target "sdk"))})
+    (doseq [[path source] files]
+      (let [out (io/file target path)]
+        (io/make-parents out)
+        (io/copy source out)))
+    (spit (io/file target "sdk-files.txt") (str (str/join "\n" (map first files)) "\n"))))
+
 (defn- write-session-package!
   [target-dir]
   (let [source
@@ -76,7 +142,8 @@
     (spit descriptor
           (str/replace (slurp (io/file source "vis-runtime.json.in")) "@VERSION@" version))
     (doseq [file ["tool.txt" "core.txt" "capabilities.txt" "vis_extension_peer.py"]]
-      (io/copy (io/file source file) (io/file target file)))))
+      (io/copy (io/file source file) (io/file target file)))
+    (write-session-sdk! target)))
 
 (defn javac
   "Compile the Java bridge into `target/classes`.

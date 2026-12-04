@@ -199,6 +199,8 @@ public final class Worker {
           (SESSION.equals(session) || session.isEmpty()) && RuntimeSessionEval.OUTPUT_TOOL.equals(tool)
               ? evaluation.output(block, payload) : tools.call(session, block, tool, payload));
       Interpreter.exec(SESSION, "__import__('vis_runtime')._PACKAGE_OUTPUT = True");
+      Interpreter.exec(SESSION, "__import__('vis_session_sdk').install(globals(), "
+          + Json.write(root.resolve("sdk").toString()) + ")");
       ready = true;
       return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of("check_source", "session_context", "session_services", "prompt_sections")));
     }

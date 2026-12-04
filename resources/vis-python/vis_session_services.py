@@ -96,6 +96,9 @@ def wrap(namespace, row, invoke):
             raise TypeError("attach: give a file path or bytes.")
         if "audience" in aliases:
             raise TypeError("attach: audience named twice - pass one.")
+        sdk = namespace.get("__vis_package_sdk__")
+        if sdk is not None and sdk.is_app(source):
+            return sdk.attach(source, {**options, **aliases})
         encoded = _attachment_value(source)
         if isinstance(encoded, dict) and len(encoded["base64"]) > 1_048_576:
             raise ValueError("attach: the package wire limit was exceeded. Attach a workspace file by path.")

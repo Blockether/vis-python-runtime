@@ -6654,11 +6654,13 @@ def __vis_compile_block__(src, __vis_file__, tree, *, record_imports=False):
     __vis_prot__ = set(g.get("__vis_protected_names__") or [])
     __vis_shadow__ = [n for n in assigned if n in __vis_prot__ and n in g]
     assigned = [n for n in assigned if n not in __vis_shadow__]
-    # The block's own value is NOT collected. `py3` has ONE success
-    # channel — what the block PRINTED — so a trailing bare expression is left an
-    # `Expr` statement: it still EVALUATES (a bare tool call runs, auto-settled
-    # above), and its value is discarded exactly like every other statement's.
+    # Only the package runner has a JSON value channel. Other callers still
+    # discard the value of the last expression and get the text from print.
     body = list(tree.body)
+    if g.get("__vis_package_sdk__") is not None and body:
+        tail = body[-1]
+        if isinstance(tail, __vis_ast__.Expr):
+            body[-1] = __vis_ast__.copy_location(__vis_ast__.Return(tail.value), tail)
     seed = [
         __vis_ast__.parse(n + " = globals()[" + repr(n) + "]").body[0]
         for n in __vis_shadow__
@@ -6737,7 +6739,7 @@ def __vis_run_async__(src):
                 await std_asyncio.sleep(0)
             return await g["__vis_main__"]()
 
-        __vis_drive__(run_block())
+        __vis_package_value__ = __vis_drive__(run_block())
     except BaseException as __vis_err__:
         # Keep the original failure, and the block it failed in, for the host's
         # separate position lookup.
@@ -6752,7 +6754,7 @@ def __vis_run_async__(src):
         # is on disk now, success or failure alike.
         __vis_flush_writes__()
         __vis_keep_protected__(g, __vis_kept__)
-    return assigned
+    return assigned if g.get("__vis_package_sdk__") is None else __vis_package_value__
 
 
 def __vis_keep_protected__(g, kept):
