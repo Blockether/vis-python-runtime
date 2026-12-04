@@ -127,7 +127,7 @@
     (spit (io/file target "sdk-files.txt") (str (str/join "\n" (map first files)) "\n"))))
 
 (defn- write-session-package!
-  [target extension?]
+  [target]
   (let [source
         (io/file "package/session")
 
@@ -138,13 +138,8 @@
         (slurp (io/file source "vis-runtime.json.in"))]
 
     (io/make-parents descriptor)
-    (spit descriptor
-          (-> template
-              (str/replace "@VERSION@" version)
-              (str/replace #"(?s)@EXTENSION@(.*?)@END_EXTENSION@" (if extension? "$1" ""))))
-    (doseq [file (cond-> ["tool.txt" "core.txt" "capabilities.txt"]
-                   extension?
-                   (conj "vis_extension_peer.py"))]
+    (spit descriptor (str/replace template "@VERSION@" version))
+    (doseq [file ["tool.txt" "core.txt" "capabilities.txt" "vis_extension_peer.py"]]
       (io/copy (io/file source file) (io/file target file)))
     (write-session-sdk! target)))
 
@@ -170,7 +165,7 @@
   (let [out (io/file class-dir "vis-sdk/project.toml")]
     (io/make-parents out)
     (io/copy (io/file "sdk/pyproject.toml") out))
-  (write-session-package! (io/file class-dir "vis-session-package") true))
+  (write-session-package! (io/file class-dir "vis-session-package")))
 
 (defn- pom-data
   [description]
@@ -218,8 +213,7 @@
   "Stage fresh worker classes, guest sources and session data for build-package."
   [{:keys [output classes]}]
   (compile-java! classes)
-  ;; Do not activate the extension role before the extension cutover.
-  (write-session-package! (io/file output) false)
+  (write-session-package! (io/file output))
   (package-python-sources! output))
 
 (defn jar

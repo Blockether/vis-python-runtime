@@ -5,20 +5,20 @@
   "display_name": "Python",
   "language": "python",
   "protocol_version": 1,
-  "roles": ["session"@EXTENSION@, "extension"@END_EXTENSION@],
+  "roles": ["session", "extension"],
   "commands": {
-@EXTENSION@    "package": ["native/python/bin/python3.14", "-I", "-B", "${runtime_dir}/vis_extension_peer.py"],
+    "package": ["native/python/bin/python3.14", "-I", "-B", "${runtime_dir}/vis_extension_peer.py"],
     "extension": [
       "native/python/bin/python3.14", "-I", "-B", "${runtime_dir}/vis_extension_peer.py",
       "worker", "${control_socket}"
     ],
-@END_EXTENSION@    "session": [
+    "session": [
       "jre/bin/java", "--enable-native-access=ALL-UNNAMED",
       "-cp", "${runtime_dir}/worker.jar", "com.blockether.vispython.Worker",
       "--runtime-session", "${control_socket}", "${scratch_dir}", "${runtime_dir}"
     ]
   },
-@EXTENSION@  "platforms": {
+  "platforms": {
     "windows-x64": {"commands": {
       "package": ["native/python/python.exe", "-I", "-B", "${runtime_dir}/vis_extension_peer.py"],
       "extension": [
@@ -27,7 +27,7 @@
       ]
     }}
   },
-@END_EXTENSION@  "sandbox": {"boot_read": ["."], "allocations": ["scratch"], "network": {"session": "none", "extension": "none", "prepare": "none"}},
+  "sandbox": {"boot_read": ["."], "allocations": ["scratch"], "network": {"session": "none", "extension": "none", "prepare": "none"}},
   "session": {
     "tool": {"name": "py3", "source_parameter": "code", "description": "tool.txt"},
     "state": {"format_id": "vis-python-package", "format_version": 1},
