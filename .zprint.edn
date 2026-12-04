@@ -33,7 +33,7 @@
  ;;
  ;; fn: for single-arity forms, put the signature vector on its own line before the body.
  ;;
- ;; Requires {:search-config? true} when invoking zprint.main (see bin/format).
+ ;; Use {:search-config? true} with zprint.main, as in the CI format check.
  :fn-map
  {"map" :hang
   "mapv" :hang

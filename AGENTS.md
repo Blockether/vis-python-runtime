@@ -31,7 +31,7 @@ This repo owns embedded CPython and confinement; Vis owns host tools and UI.
 - Change the host-call contract -> verify in Vis. Host shims stay in Vis: `resources/vis-host-python/extension_bootstrap.py`.
 - FFM alias -> set `--enable-native-access=ALL-UNNAMED`.
 - New downcall -> register in `resources/META-INF/native-image/com.blockether/vis-python-runtime/`, not consumer flags (`native_reachability_test.clj`).
-- Edit Clojure -> `.zprint.edn`, blank line between top-level forms, final newline; keep form comments.
+- Edit Clojure -> keep form comments and a blank line between top-level forms.
 - Tests or lint -> keep existing setup (cognitect test-runner, `clojure.test`, not Lazytest).
 - Need a skill -> none here; do not copy Vis UI skills.
 
