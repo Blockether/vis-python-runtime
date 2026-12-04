@@ -6,6 +6,7 @@ import io
 from os import fspath
 
 import vis_session_discovery
+import vis_session_shell
 
 
 def _wire(value):
@@ -62,6 +63,9 @@ def wrap(namespace, row, invoke):
         if fault:
             raise getattr(builtins, fault["kind"], ValueError)(fault["message"])
         return value
+
+    if (shell := vis_session_shell.wrap(namespace, service, reply)) is not None:
+        return shell
 
     def page(*args, **kwargs):
         return namespace["__vis_as_result__"](reply(*args, **kwargs))

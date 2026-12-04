@@ -1,0 +1,130 @@
+"""Local shell handles. The host owns the processes, waits and log cursors."""
+
+from math import isfinite
+from os import fspath
+from weakref import WeakValueDictionary
+
+
+def _seconds(value, *, required=False):
+    if value is None and not required:
+        return 0
+    if value is None:
+        raise TypeError("wait needs a timeout for a bash handle: wait(sh, timeout=seconds)")
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value < 0:
+        raise ValueError("Give a finite, nonnegative number of seconds.")
+    return value
+
+
+def _bindings(namespace):
+    deferred = namespace["__vis_Call__"]
+    handles = WeakValueDictionary()
+
+    class BashTask(namespace["BashTask"]):
+        def __init__(self, row):
+            super().__init__(row)
+            self._apply(row)
+
+        def _ref(self):
+            return {"id": self._id, "token": self._generation}
+
+        def _apply(self, row):
+            self._set_snapshot({"__vis_display__": row["display"], "value": row["snapshot"]})
+
+        def _shell_call(self, operation, options):
+            return namespace["_session_shell_operation"](self._ref(), operation, options)
+
+        def _shell_op(self, name, args):
+            if name == "_bash_logs":
+                return namespace["__vis_as_result__"](self._shell_call("logs", {k: v for k, v in args.items() if k != "id"}))
+            if name == "_bash_type":
+                self._shell_call("send", args)
+                return None
+            raise ValueError("Unknown shell handle operation.")
+
+        def snapshot(self):
+            row = self._shell_call("snapshot", {})
+            return self._snapshot_result({"__vis_display__": row["display"], "value": row["snapshot"]}, preserve_running=True)
+
+        def cancel(self, msg=None):
+            """Stop this process. Return false if it already stopped."""
+            return self._shell_call("cancel", {})
+
+        def done(self):
+            return self.snapshot().status != "running"
+
+        def cancelled(self):
+            return self.snapshot().status == "stopped"
+
+        def result(self):
+            row = self._shell_call("snapshot", {})
+            if row["snapshot"]["status"] == "running":
+                raise namespace["InvalidStateError"]("Result is not ready.")
+            self._apply(row)
+            return self._snapshot
+
+    def observe(shells, timeout):
+        reply = namespace["_session_shell_wait"]([sh._ref() for sh in shells], timeout)
+        for index, info in zip(reply["done"], reply["finished"], strict=True):
+            if info["snapshot"] is not None:
+                shells[index]._apply(info)
+        return ({shells[i] for i in reply["done"]}, {shells[i] for i in reply["pending"]})
+
+    def open_shell(invoke, options, timeout):
+        row = invoke(options)
+        if not isinstance(row, dict) or "token" not in row:
+            return namespace["__vis_as_result__"](row)
+        key = (row["id"], row["token"])
+        sh = handles.get(key)
+        if sh is None:
+            sh = handles[key] = BashTask(row)
+        else:
+            sh._apply(row)
+        if timeout:
+            done, _ = observe((sh,), timeout)
+            if not done:
+                sh._set_snapshot(sh.snapshot())
+        return sh
+
+    def bind_bash(invoke):
+        def bash(command=None, opts=None, *, id=None, cwd=None, op=None, env=None, stdin=None,
+                 wait=None, timeout=None, **kwargs):
+            """Start a confined shell. Use wait=seconds to wait for its exit."""
+            if isinstance(command, dict) and opts is None:
+                command, opts = None, command
+            if opts is not None and not isinstance(opts, dict):
+                raise TypeError("bash takes one command and keyword options.")
+            options = {**(opts or {}), **kwargs}
+            if command is not None and "command" in options:
+                raise TypeError("bash command is named twice.")
+            if cwd is not None:
+                cwd = fspath(cwd)
+            named = dict(command=command, id=id, cwd=cwd, op=op, env=env, stdin=stdin, timeout=timeout)
+            options.update((key, val) for key, val in named.items() if val is not None)
+            seconds = _seconds(options.pop("wait", wait))
+            return deferred(open_shell, (invoke, options, seconds), {}, "bash")
+        return bash
+
+    def wait(shells, timeout=None):
+        """Wait for the first shell to exit. Return (done, pending) sets."""
+        shells = tuple(shells) if isinstance(shells, (list, tuple, set, frozenset)) else (shells,)
+        if not shells or not all(isinstance(sh, BashTask) for sh in shells):
+            raise TypeError("wait takes a bash handle or a nonempty collection of bash handles.")
+        return deferred(observe, (shells, _seconds(timeout, required=True)), {}, "wait")
+
+    return bind_bash, wait
+
+
+def wrap(namespace, service, reply):
+    """Adapt a bound shell service without giving it any new authority."""
+    if service not in ("bash", "shell_operation", "shell_wait"):
+        return None
+    if "__vis_package_shell__" not in namespace:
+        namespace["__vis_package_shell__"] = _bindings(namespace)
+    bind_bash, wait = namespace["__vis_package_shell__"]
+    if service == "bash":
+        return bind_bash(reply)
+    if service == "shell_wait":
+        namespace["_session_shell_wait"] = reply
+        return wait
+    reply.__name__ = "_session_shell_operation"
+    return reply
