@@ -14,6 +14,7 @@ import ast
 import base64
 import dis
 import hashlib
+import json
 import os
 import sys
 import types
@@ -308,3 +309,92 @@ def dependents(namespace, restored, lost):
                 found[name] |= more
                 changed = True
     return {name: sorted(names) for name, names in sorted(found.items()) if names}
+
+
+# Package checkpoints use the same helper and pickle codec, but carry each
+# value in its own opaque blob. Tags distinguish pickles from raw spills.
+_PACKAGE_SOURCE_BYTES = 1 << 20
+_PACKAGE_VALUE_BYTES = 12 << 20
+# Leave room in the 20 MiB frame for source, names, inventory and omissions.
+_PACKAGE_ENCODED_VALUES = 17 << 20
+_PACKAGE_ROWS = 1024
+
+
+def _package_entries(entries):
+    """Keep bounded names and a count of the rows that could not be listed."""
+    kept = {
+        name: row for name, row in entries.items()
+        if name.isidentifier() and len(name.encode("utf-8")) <= 256
+    }
+    dropped = len(entries) - len(kept)
+    if len(kept) > _PACKAGE_ROWS or (dropped and len(kept) == _PACKAGE_ROWS):
+        kept = dict(list(kept.items())[: _PACKAGE_ROWS - 1])
+        dropped = len(entries) - len(kept)
+    return kept, dropped
+
+
+def capture_package(namespace):
+    """Return helper source, tagged blobs, inventory and omissions."""
+    text, entries = namespace["__vis_snapshot__"](_PACKAGE_SOURCE_BYTES)
+    pickles, _unsaved_names, source = namespace["__vis_split_snapshot__"](text)
+    values = {}
+    inventory = {}
+    omissions = {}
+    entries, unlisted = _package_entries(entries)
+    source_bytes = len(json.dumps(source, ensure_ascii=False).encode("utf-8"))
+    room = min(_PACKAGE_ENCODED_VALUES, (18 << 20) - source_bytes)
+    for name, (kind, status) in entries.items():
+        if name in pickles:
+            data = b"p" + base64.b64decode(pickles[name])
+        elif status == "saved":
+            inventory[name] = kind
+            continue
+        elif type(namespace.get(name)) in KINDS:
+            value = namespace[name]
+            tag = b"s" if type(value) is str else b"b"
+            if len(value) >= _PACKAGE_VALUE_BYTES:
+                omissions[name] = "does not fit in the package checkpoint"
+                continue
+            data = tag + _data(value)
+        else:
+            omissions[name] = status
+            continue
+        encoded_size = (len(data) + 2) // 3 * 4
+        if len(data) > _PACKAGE_VALUE_BYTES or encoded_size > room:
+            omissions[name] = "does not fit in the package checkpoint"
+            continue
+        room -= encoded_size
+        values[name] = base64.b64encode(data).decode("ascii")
+        inventory[name] = kind
+    if unlisted:
+        omissions["<inventory>"] = f"The checkpoint did not list {unlisted} names."
+    return {"source": source, "values": values, "inventory": inventory, "omissions": omissions}
+
+
+def restore_package(namespace, source, values):
+    """Replay the saved state in a new interpreter session."""
+    pickles = {}
+    spills = {}
+    protected = set(namespace.get("__vis_protected_names__") or [])
+    if len(source.encode("utf-8")) > _PACKAGE_SOURCE_BYTES or len(values) > _PACKAGE_ROWS:
+        raise ValueError("The package checkpoint exceeds its limit.")
+    if sum(map(len, values.values())) > _PACKAGE_ENCODED_VALUES:
+        raise ValueError("The package checkpoint exceeds its value budget.")
+    for name, encoded in values.items():
+        if not name.isidentifier() or name.startswith("__") or len(name) > 256:
+            raise ValueError("The package checkpoint has an invalid name.")
+        raw = base64.b64decode(encoded, validate=True)
+        if not raw or len(raw) > _PACKAGE_VALUE_BYTES:
+            raise ValueError("The package checkpoint has an invalid value size.")
+        tag, data = raw[:1], raw[1:]
+        if tag == b"p":
+            pickles[name] = base64.b64encode(data).decode("ascii")
+        elif tag in (b"b", b"s"):
+            if name not in protected:
+                spills[name] = data.decode("utf-8", "surrogatepass") if tag == b"s" else data
+        else:
+            raise ValueError("The package checkpoint has an unknown value tag.")
+    ast.parse(source)
+    namespace.update(spills)
+    namespace["__vis_restore_defs__"](source + "\n__vis_values__ = " + repr(pickles))
+    return {}

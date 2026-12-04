@@ -161,7 +161,8 @@ public final class Worker {
   /** The opt-in package owns one session. */
   private static final class RuntimeSession {
     private static final String SESSION = "runtime-session";
-    private static final int OUTPUT_LIMIT = 1_048_576;
+    private final RuntimeSessionEval evaluation = new RuntimeSessionEval();
+    private final Peer peer;
     private final Path root;
     private final Path scratch;
     private final RuntimeSessionTools tools;
@@ -170,6 +171,7 @@ public final class Worker {
     RuntimeSession(Path root, Path scratch, Peer peer) {
       this.root = root;
       this.scratch = scratch;
+      this.peer = peer;
       this.tools = new RuntimeSessionTools(SESSION, message -> peer.requestFrame(message, false));
     }
 
@@ -194,7 +196,10 @@ public final class Worker {
       Interpreter.confine(List.of(root.toString()), List.of(scratch.toString()), null);
       Interpreter.network(false, "This runtime package has no network access.");
       Interpreter.installRuntime(SESSION);
-      Interpreter.bindHostWithCall(tools::call);
+      Interpreter.bindHostWithCall((session, block, tool, payload) ->
+          (SESSION.equals(session) || session.isEmpty()) && RuntimeSessionEval.OUTPUT_TOOL.equals(tool)
+              ? evaluation.output(block, payload) : tools.call(session, block, tool, payload));
+      Interpreter.exec(SESSION, "__import__('vis_runtime')._PACKAGE_OUTPUT = True");
       ready = true;
       return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of()));
     }
@@ -204,29 +209,16 @@ public final class Worker {
           || !(message.get("block") instanceof String blockId) || blockId.isBlank()) {
         return Map.of("error", fault("invalid_eval", "Send hello before eval and supply block and source."));
       }
-      Map<String, Object> block = Json.object(tools.withBlock(blockId,
-          () -> Interpreter.withCall(blockId, () -> Interpreter.runBlock(SESSION, source))));
-      String stdout = text(block.get("stdout"));
-      String error = text(block.get("error"));
-      Map<String, Object> result = new LinkedHashMap<>();
-      result.put("settled", true);
-      if (stdout.codePointCount(0, stdout.length()) > OUTPUT_LIMIT) {
-        result.put("stdout", stdout.substring(0, stdout.offsetByCodePoints(0, OUTPUT_LIMIT)));
-        result.put("error", fault("output_limit", "The block output exceeded the limit."));
-      } else {
-        result.put("stdout", stdout);
-        if (!error.isBlank()) {
-          int end = error.offsetByCodePoints(0, Math.min(4096, error.codePointCount(0, error.length())));
-          result.put("error", fault("guest_error", error.substring(0, end)));
-        }
-      }
-      return Map.of("value", result);
+      return tools.withBlock(blockId, () -> evaluation.eval(SESSION, blockId, source, peer::send));
     }
 
     Map<String, Object> answer(Map<String, Object> message) {
       return switch (text(message.get("op"))) {
         case "hello" -> hello(message);
         case "eval" -> eval(message);
+        case "cancel" -> evaluation.cancel(message);
+        case "capture" -> ready ? RuntimeSessionState.capture(SESSION) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
+        case "restore" -> ready ? RuntimeSessionState.restore(SESSION, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "bind_tools" -> ready ? tools.bind(message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "bind_data" -> ready ? RuntimeSessionData.bind(SESSION, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "stop" -> Map.of("value", Map.of());

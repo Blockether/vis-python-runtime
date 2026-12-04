@@ -139,7 +139,9 @@
         (when (nil? line)
           (throw (ex-info "the worker hung up" {:op op :log (slurp (:log worker))})))
         (let [message (json/read-str line)]
-          (cond (= "host" (get message "op"))
+          (cond (= "output" (get message "event"))
+                (do (when-let [output (:output worker)] (swap! output conj message)) (recur))
+                (= "host" (get message "op"))
                 (let [tool (get @tools (get message "tool"))
                       args (get (json/read-str (get message "payload")) "args")]
 
@@ -165,6 +167,12 @@
   (let [reply (apply request! worker op (mapcat identity fields))]
     (is (nil? (get reply "error")) (str op " failed: " (get reply "error")))
     (get reply "value")))
+
+(defn- value-with-output!
+  [worker op & fields]
+  (reset! (:output worker) [])
+  (let [value (apply value! worker op fields)]
+    (assoc value "stdout" (apply str (map #(get % "data") @(:output worker))))))
 
 (harness/defbuilt-test
   session-package-test
@@ -201,7 +209,10 @@
                           (into (pop (jvm-argv socket scratch))
                                 ["--runtime-session" socket scratch (str root)]))
                         {Native/NATIVE_PATH_ENV (str (io/file root "wrong-library"))
-                         "VIS_PYTHON_HOME" (str (io/file root "wrong-interpreter"))})]
+                         "VIS_PYTHON_HOME" (str (io/file root "wrong-interpreter"))})
+
+                worker
+                (assoc worker :output (atom []))]
             (try
               (is (= "invalid_eval"
                      (get-in (request! worker "eval" "source" "print(1)") ["error" "code"])))
@@ -212,13 +223,23 @@
                      (value! worker "hello" "role" "session" "protocol_version" 1 "limits" {})))
               (is (= "unsupported_op" (get-in (request! worker "exec") ["error" "code"])))
               (is
-                (= {"stdout" "42\n" "settled" true}
-                   (value! worker "eval" "block" "one" "source" "n = 6; print(n * 7)" "limits" {})))
+                (= {"stdout" "" "settled" true}
+                   (value! worker "eval" "block" "one" "source" "n = list(range(6)); payload = b'x' * 2000000; print(len(n) * 7)"
+                           "limits" {})))
+              (is (= "42\n" (apply str (map #(get % "data") @(:output worker)))))
+              (let [saved (value! worker "capture")]
+                (is (= {"n" "variable" "payload" "variable"} (get saved "inventory")))
+                (is (string? (get-in saved ["values" "payload"])))
+                (is (empty? (get saved "omissions")))
+                (is (= "restore_failed"
+                       (get-in (request! worker "restore" "values" {"n" "?"}) ["error" "code"]))))
+              (reset! (:output worker) [])
               (let [fault (value! worker
                                   "eval"
                                   "block" "two"
-                                  "source" "print(n); raise ValueError('Example fault')")]
-                (is (= "6\n" (get fault "stdout")))
+                                  "source" "print(len(n)); raise ValueError('Example fault')")]
+                (is (= "" (get fault "stdout")))
+                (is (= "6\n" (apply str (map #(get % "data") @(:output worker)))))
                 (is (= true (get fault "settled")))
                 (is (= "guest_error" (get-in fault ["error" "code"])))
                 (is (str/includes? (get-in fault ["error" "message"]) "Example fault")))
@@ -236,19 +257,19 @@
                       {"value" [42 nil]})))
                 (is (= {} (value! worker "bind_tools" "add" [row] "remove" [])))
                 (is (= "[42, None]\n"
-                       (get (value! worker "eval" "block" "three" "source"
+                       (get (value-with-output! worker "eval" "block" "three" "source"
                                     "saved = sample_answer; print(sample_answer('tea', limit=2))")
                             "stdout")))
                 (is (= [{"op" "host_call" "call" "three" "service" "sample/answer"
                          "payload" {"query" "tea" "limit" 2}}]
                        @calls))
                 (is (= "refused 7\n"
-                       (get (value! worker "eval" "block" "four" "source"
+                       (get (value-with-output! worker "eval" "block" "four" "source"
                                     (str "try:\n  sample_answer('bad')\n"
                                          "except Exception as e:\n  print(e.vis_data['code'], e.vis_data['data']['why'])"))
                             "stdout")))
                 (is (= "[42, None] [42, None]\n"
-                       (get (value! worker "eval" "block" "parallel" "source"
+                       (get (value-with-output! worker "eval" "block" "parallel" "source"
                                     (str "import _vis_host, threading\n"
                                          "print(*_vis_host.par([lambda: sample_answer('one'), "
                                          "lambda: sample_answer('two')]))"))
@@ -256,7 +277,7 @@
                 (is (= #{"one" "two"}
                        (set (map #(get-in % ["payload" "query"]) (drop 2 @calls)))))
                 (is (= "tool_not_bound\n"
-                       (get (value! worker "eval" "block" "other-thread" "source"
+                       (get (value-with-output! worker "eval" "block" "other-thread" "source"
                                     (str "import threading\n"
                                          "def outside_block():\n"
                                          "  try: sample_answer('outside')\n"
@@ -265,31 +286,35 @@
                             "stdout")))
                 (is (= {} (value! worker "bind_tools" "add" [] "remove" ["sample/answer"])))
                 (is (= "False\n"
-                       (get (value! worker "eval" "block" "five" "source"
+                       (get (value-with-output! worker "eval" "block" "five" "source"
                                     "print('sample_answer' in globals())")
                             "stdout")))
                 (doseq [source ["saved('tea')"
                                 (str "import _vis_host, json; print(json.loads("
                                      "_vis_host.call('sample/answer', '{}'))['error']['code'])")]]
-                  (let [result (value! worker "eval" "block" "six" "source" source)]
+                  (let [result (value-with-output! worker "eval" "block" "six" "source" source)]
                     (is (str/includes? (or (get-in result ["error" "message"])
                                            (get result "stdout"))
                                        "tool_not_bound"))))
                 (is (= 4 (count @calls)))
                 (is (= {} (value! worker "bind_data" "slots" {"test_data" {"text" ["quote \" Ω"]}})))
                 (is (= "quote \" Ω\n"
-                       (get (value! worker "eval" "block" "seven" "source"
+                       (get (value-with-output! worker "eval" "block" "seven" "source"
                                     "print(test_data['text'][0])")
                             "stdout")))
                 (is (str/includes?
-                      (get-in (value! worker "eval" "block" "eight" "source"
+                      (get-in (value-with-output! worker "eval" "block" "eight" "source"
                                       "test_data['text'] = 'updated'") ["error" "message"])
                       "TypeError")))
               (doseq [source ["open('/etc/hosts').read()" "import socket; socket.socket()"]]
                 (is (str/includes?
-                      (get-in (value! worker "eval" "block" "denied" "source" source)
+                      (get-in (value-with-output! worker "eval" "block" "denied" "source" source)
                               ["error" "message"])
                       "PermissionError")))
+              (reset! (:output worker) [])
+              (let [large (value! worker "eval" "block" "three" "source" "print('x' * 70000)")]
+                (is (= "output_limit" (get-in large ["error" "code"])))
+                (is (= 65536 (reduce + (map #(count (get % "data")) @(:output worker))))))
               (is (= {} (value! worker "stop")))
               (is (.waitFor process 5 TimeUnit/SECONDS) (slurp log))
               (is (zero? (.exitValue process)) (slurp log))

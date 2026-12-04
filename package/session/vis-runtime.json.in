@@ -16,7 +16,7 @@
   "sandbox": {"boot_read": ["."], "allocations": ["scratch"], "network": {"session": "none"}},
   "session": {
     "tool": {"name": "py3", "source_parameter": "code", "description": "tool.txt"},
-    "state": {"ephemeral": "This worker does not save session state."},
+    "state": {"format_id": "vis-python-package", "format_version": 1},
     "prompts": {"core": "core.txt", "capabilities": "capabilities.txt"}
   }
 }

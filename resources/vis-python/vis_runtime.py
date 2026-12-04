@@ -1050,6 +1050,29 @@ class _BlockCapture(io.StringIO):
         return written
 
 
+class _PackageOutput:
+    """Send bounded writes to the package worker without keeping a second copy."""
+
+    def __init__(self):
+        self.block = json.loads(host_call("__vis_package_output__", ""))
+        self.enabled = self.block is not None
+
+    def write(self, text, stream="stdout"):
+        for start in range(0, len(text), 4096):
+            if not self.enabled:
+                break
+            data = text[start : start + 4096]
+            reply = host_call("__vis_package_output__", to_json([self.block, stream, data]))
+            if reply == "false":
+                self.enabled = False
+        return len(text)
+
+    def getvalue(self):
+        return ""
+
+
+# Only the package worker switches on live output.
+_PACKAGE_OUTPUT = False
 _LATE_LIMIT = 65536
 _output = threading.local()
 _late_session = None
@@ -1156,6 +1179,8 @@ class _BlockStream(io.TextIOBase):
         if self._uses_fallback(output):
             if self._fallback is not None:
                 self._fallback.write(text)
+        elif isinstance(stream, _PackageOutput):
+            stream.write(text, "stderr" if self is _STDERR else "stdout")
         elif stream is not None:
             stream.write(text)
         elif text and output.session is not None:
@@ -1214,7 +1239,11 @@ def _capture_block(source, namespace, runner, is_sandbox=True):
     `__vis_keep_stderr__` (the `vis-agent python` terminal) keeps the process
     stderr, so its errors go to the terminal and `fileno()` stays 2.
     """
-    stream = _BlockCapture(namespace.get("__vis_capture_stdout__"))
+    stream = (
+        _PackageOutput()
+        if _PACKAGE_OUTPUT
+        else _BlockCapture(namespace.get("__vis_capture_stdout__"))
+    )
     session = namespace.get("__name__")
     output = _CallOutput(
         session, stream, not is_sandbox or namespace.get("__vis_keep_stderr__")
