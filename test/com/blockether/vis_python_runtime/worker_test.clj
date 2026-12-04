@@ -141,8 +141,9 @@
         (when (nil? line)
           (throw (ex-info "the worker hung up" {:op op :log (slurp (:log worker))})))
         (let [message (json/read-str line)]
-          (cond (= "output" (get message "event"))
-                (do (when-let [output (:output worker)] (swap! output conj message)) (recur))
+          (cond (= "output" (get message "event")) (do (when-let [output (:output worker)]
+                                                         (swap! output conj message))
+                                                       (recur))
                 (= "host" (get message "op"))
                 (let [tool (get @tools (get message "tool"))
                       args (get (json/read-str (get message "payload")) "args")]
@@ -182,7 +183,10 @@
   (let [run (future
               (let [send (fn [op fields]
                            (let [id (swap! sequence inc)]
-                             (send! worker (assoc fields "id" id "op" op))
+                             (send! worker
+                                    (assoc fields
+                                      "id" id
+                                      "op" op))
                              id))
                     read #(when-let [line (.readLine ^BufferedReader (:reader worker))]
                             (json/read-str line))
@@ -191,6 +195,7 @@
                     queued (send "eval" {"block" "queued" "source" "print('Queued source ran.')"})
                     cancelled (send "cancel" {"call" "queued"})
                     unrelated (send "cancel" {"call" "unused"})]
+
                 (is (= "hold" (get call "call")))
                 (is (= {"id" cancelled "value" {}} (read)))
                 (is (= {"id" unrelated "value" {}} (read)))
@@ -204,21 +209,23 @@
                           (is (= queued (get frame "id")))
                           (is (= "cancelled" (get-in frame ["value" "error" "code"])))
                           (is (true? (get-in frame ["value" "settled"])))))))))]
-    (try
-      (is (not= ::timeout (deref run 10000 ::timeout)))
-      (finally (future-cancel run)))))
+    (try (is (not= ::timeout (deref run 10000 ::timeout))) (finally (future-cancel run)))))
 
 (defn- stage-session-interpreter!
   [native library interpreter windows?]
   (doseq [[name file] [[(Native/libraryName) library] ["python" interpreter]]]
     (let [target (.toPath (io/file native name))
           source (.toPath ^File file)]
+
       (if windows?
         (with-open [tree (Files/walk source (make-array java.nio.file.FileVisitOption 0))]
           (doseq [^Path entry (iterator-seq (.iterator tree))]
-            (Files/copy entry (.resolve target (.relativize source entry))
+            (Files/copy entry
+                        (.resolve target (.relativize source entry))
                         (make-array java.nio.file.CopyOption 0))))
-        (Files/createSymbolicLink target source (make-array java.nio.file.attribute.FileAttribute 0))))))
+        (Files/createSymbolicLink target
+                                  source
+                                  (make-array java.nio.file.attribute.FileAttribute 0))))))
 
 (harness/defbuilt-test
   session-package-test
@@ -261,6 +268,7 @@
 
                 worker
                 (assoc worker :output (atom []))]
+
             (try
               (is (= "invalid_eval"
                      (get-in (request! worker "eval" "source" "print(1)") ["error" "code"])))
@@ -272,53 +280,97 @@
                 (is (contains? (set (get hello "capabilities")) "session_context"))
                 (is (contains? (set (get hello "capabilities")) "prompt_sections"))
                 (is (contains? (set (get hello "capabilities")) "chunked_session")))
-              (let [source "print(72)"
-                    bytes (.getBytes source StandardCharsets/UTF_8)
-                    encoded (.encodeToString (Base64/getEncoder) bytes)
-                    seal {"size" (alength bytes)
-                          "digest" (.formatHex (HexFormat/of) (.digest (MessageDigest/getInstance "SHA-256") bytes))}
-                    upload! (fn [offset data] (request! worker "state_chunk" "action" "write" "offset" offset "data" data))]
-                (doseq [[offset data] [[0 encoded] [10 encoded] [9 (apply str (repeat (inc (* 1024 1024)) "A"))]]]
+              (let [source
+                    "print(72)"
+
+                    bytes
+                    (.getBytes source StandardCharsets/UTF_8)
+
+                    encoded
+                    (.encodeToString (Base64/getEncoder) bytes)
+
+                    seal
+                    {"size" (alength bytes)
+                     "digest" (.formatHex (HexFormat/of)
+                                          (.digest (MessageDigest/getInstance "SHA-256") bytes))}
+
+                    upload!
+                    (fn [offset data]
+                      (request! worker "state_chunk" "action" "write" "offset" offset "data" data))]
+
+                (doseq [[offset data] [[0 encoded] [10 encoded]
+                                       [9 (apply str (repeat (inc (* 1024 1024)) "A"))]]]
                   (is (= {} (get (upload! 0 encoded) "value")))
                   (is (= "invalid_state_transfer" (get-in (upload! offset data) ["error" "code"])))
                   (is (= "invalid_eval"
-                         (get-in (request! worker "eval" "block" "broken-chunk" "source_ref" seal) ["error" "code"]))))
+                         (get-in (request! worker "eval" "block" "broken-chunk" "source_ref" seal)
+                                 ["error" "code"]))))
                 (is (= {} (get (upload! 0 encoded) "value")))
-                (is (= "invalid_eval" (get-in (request! worker "eval" "block" "short-chunk"
-                                                     "source_ref" (update seal "size" inc)) ["error" "code"])))
+                (is (= "invalid_eval"
+                       (get-in (request! worker
+                                         "eval"
+                                         "block" "short-chunk"
+                                         "source_ref" (update seal "size" inc))
+                               ["error" "code"])))
                 (is (= {} (get (upload! 0 encoded) "value")))
-                (is (= "72\n" (get (value-with-output! worker "eval" "block" "ref" "source_ref" seal) "stdout")))
+                (is (= "72\n"
+                       (get (value-with-output! worker "eval" "block" "ref" "source_ref" seal)
+                            "stdout")))
                 (reset! (:output worker) []))
-              (is (= "invalid_facts" (get-in (request! worker "prompt_sections" "facts" []) ["error" "code"])))
-              (let [manifest (json/read-str (slurp (io/file root "vis-runtime.json") :encoding "UTF-8"))
-                    prompts (get-in manifest ["session" "prompts"])
-                    fallback (value! worker "prompt_sections" "facts" {})
-                    off (value! worker "prompt_sections" "facts" {"bound_tools" []})
-                    on (value! worker "prompt_sections" "facts"
-                               {"bound_tools" ["session.bash" "session.show_attachment" "session.attach"]})]
+              (is (= "invalid_facts"
+                     (get-in (request! worker "prompt_sections" "facts" []) ["error" "code"])))
+              (let [manifest
+                    (json/read-str (slurp (io/file root "vis-runtime.json") :encoding "UTF-8"))
+
+                    prompts
+                    (get-in manifest ["session" "prompts"])
+
+                    fallback
+                    (value! worker "prompt_sections" "facts" {})
+
+                    off
+                    (value! worker "prompt_sections" "facts" {"bound_tools" []})
+
+                    on
+                    (value! worker
+                            "prompt_sections"
+                            "facts"
+                            {"bound_tools" ["session.bash" "session.show_attachment"
+                                            "session.attach"]})]
+
                 (is (= (get prompts "core") (get fallback "core") (get off "core") (get on "core")))
                 (is (= (str/trimr (get prompts "capabilities")) (get fallback "capabilities")))
                 (is (str/includes? (get off "capabilities") "`bash` is not bound"))
                 (is (str/includes? (get on "capabilities") "`attach`, `show_attachment`"))
                 (is (str/includes? (get on "capabilities") "Use the sandbox `bash` verb.")))
               (is (= "unsupported_op" (get-in (request! worker "exec") ["error" "code"])))
-              (is (= {} (value! worker "bind_data" "slots"
-                                {"session_context" {"session" {"workspace" {"root" (str root)}}
-                                                    "filesystem_roots" [{"name" "project_root_path"
-                                                                         "path" (str root)
-                                                                         "mode" "read-only"}]}})))
+              (is (= {}
+                     (value! worker
+                             "bind_data"
+                             "slots"
+                             {"session_context" {"session" {"workspace" {"root" (str root)}}
+                                                 "filesystem_roots" [{"name" "project_root_path"
+                                                                      "path" (str root)
+                                                                      "mode" "read-only"}]}})))
               (is (= {"stdout" "" "settled" true}
-                     (value! worker "eval" "block" "context"
-                             "source" (str "assert isinstance(project_root_path, Path)\n"
-                                           "assert session.workspace.root == str(project_root_path)\n"
-                                           "try:\n  session.workspace['root'] = 'another path'\n"
-                                           "except TypeError:\n  pass\n"
-                                           "else:\n  raise AssertionError('The session view accepted a write.')")
+                     (value!
+                       worker
+                       "eval"
+                       "block" "context"
+                       "source"
+                       (str "assert isinstance(project_root_path, Path)\n"
+                            "assert session.workspace.root == str(project_root_path)\n"
+                            "try:\n  session.workspace['root'] = 'another path'\n"
+                            "except TypeError:\n  pass\n"
+                            "else:\n  raise AssertionError('The session view accepted a write.')")
+                       "limits" {})))
+              (is (= {"stdout" "" "settled" true}
+                     (value! worker
+                             "eval"
+                             "block" "one"
+                             "source"
+                             "n = list(range(6)); payload = b'x' * 2000000; print(len(n) * 7)"
                              "limits" {})))
-              (is
-                (= {"stdout" "" "settled" true}
-                   (value! worker "eval" "block" "one" "source" "n = list(range(6)); payload = b'x' * 2000000; print(len(n) * 7)"
-                           "limits" {})))
               (is (= "42\n" (apply str (map #(get % "data") @(:output worker)))))
               (let [saved (value! worker "capture")]
                 (is (= {"n" "variable" "payload" "variable"} (get saved "inventory")))
@@ -336,57 +388,84 @@
                 (is (= true (get fault "settled")))
                 (is (= "guest_error" (get-in fault ["error" "code"])))
                 (is (str/includes? (get-in fault ["error" "message"]) "Example fault")))
-              (let [row {"tool" "sample/answer"
-                         "summary" "Return one answer."
-                         "contract" {"parameters" [{"name" "query" "required" true}
-                                                    {"name" "limit" "required" false}]}}
-                    calls (atom [])]
-                (swap! (:tools worker) assoc "sample/answer"
+              (let [row
+                    {"tool" "sample/answer"
+                     "summary" "Return one answer."
+                     "contract" {"parameters" [{"name" "query" "required" true}
+                                               {"name" "limit" "required" false}]}}
+
+                    calls
+                    (atom [])]
+
+                (swap! (:tools worker) assoc
+                  "sample/answer"
                   (fn [frame]
                     (swap! calls conj (dissoc frame "id"))
                     (if (= "bad" (get-in frame ["payload" "query"]))
-                      {"error" {"code" "refused" "message" "Example refusal."
-                                "data" {"why" 7}}}
+                      {"error" {"code" "refused" "message" "Example refusal." "data" {"why" 7}}}
                       {"value" [42 nil]})))
                 (is (= {} (value! worker "bind_tools" "add" [row] "remove" [])))
                 (is (= {} (value! worker "bind_data" "slots" {"checkpoint_slot" {"items" [1]}})))
                 (let [saved (value! worker "capture")]
                   (doseq [name ["checkpoint_slot" "sample_answer"]
                           field ["values" "inventory" "omissions"]]
+
                     (is (not (contains? (get saved field) name)))))
                 (is (= "[42, None]\n"
-                       (get (value-with-output! worker "eval" "block" "three" "source"
-                                    "saved = sample_answer; print(sample_answer('tea', limit=2))")
+                       (get (value-with-output!
+                              worker
+                              "eval"
+                              "block" "three"
+                              "source"
+                              "saved = sample_answer; print(sample_answer('tea', limit=2))")
                             "stdout")))
-                (is (= [{"op" "host_call" "call" "three" "service" "sample/answer"
+                (is (= [{"op" "host_call"
+                         "call" "three"
+                         "service" "sample/answer"
                          "payload" {"query" "tea" "limit" 2}}]
                        @calls))
-                (is (= "refused 7\n"
-                       (get (value-with-output! worker "eval" "block" "four" "source"
-                                    (str "try:\n  sample_answer('bad')\n"
-                                         "except Exception as e:\n  print(e.vis_data['code'], e.vis_data['data']['why'])"))
-                            "stdout")))
+                (is
+                  (=
+                    "refused 7\n"
+                    (get
+                      (value-with-output!
+                        worker
+                        "eval"
+                        "block" "four"
+                        "source"
+                        (str
+                          "try:\n  sample_answer('bad')\n"
+                          "except Exception as e:\n  print(e.vis_data['code'], e.vis_data['data']['why'])"))
+                      "stdout")))
                 (is (= "[42, None] [42, None]\n"
-                       (get (value-with-output! worker "eval" "block" "parallel" "source"
-                                    (str "import _vis_host, threading\n"
-                                         "print(*_vis_host.par([lambda: sample_answer('one'), "
-                                         "lambda: sample_answer('two')]))"))
+                       (get (value-with-output!
+                              worker
+                              "eval"
+                              "block" "parallel"
+                              "source" (str "import _vis_host, threading\n"
+                                            "print(*_vis_host.par([lambda: sample_answer('one'), "
+                                            "lambda: sample_answer('two')]))"))
                             "stdout")))
-                (is (= #{"one" "two"}
-                       (set (map #(get-in % ["payload" "query"]) (drop 2 @calls)))))
+                (is (= #{"one" "two"} (set (map #(get-in % ["payload" "query"]) (drop 2 @calls)))))
                 (is (= "tool_not_bound\n"
-                       (get (value-with-output! worker "eval" "block" "other-thread" "source"
-                                    (str "import threading\n"
-                                         "def outside_block():\n"
-                                         "  try: sample_answer('outside')\n"
-                                         "  except Exception as e: print(e.vis_data['code'])\n"
-                                         "t = threading.Thread(target=outside_block); t.start(); t.join()"))
+                       (get (value-with-output!
+                              worker
+                              "eval"
+                              "block" "other-thread"
+                              "source"
+                              (str
+                                "import threading\n"
+                                "def outside_block():\n" "  try: sample_answer('outside')\n"
+                                "  except Exception as e: print(e.vis_data['code'])\n"
+                                "t = threading.Thread(target=outside_block); t.start(); t.join()"))
                             "stdout")))
                 (queued-cancel! worker)
                 (is (= {} (value! worker "bind_tools" "add" [] "remove" ["sample/answer"])))
                 (is (= "False\n"
-                       (get (value-with-output! worker "eval" "block" "five" "source"
-                                    "print('sample_answer' in globals())")
+                       (get (value-with-output! worker
+                                                "eval"
+                                                "block" "five"
+                                                "source" "print('sample_answer' in globals())")
                             "stdout")))
                 (doseq [source ["saved('tea')"
                                 (str "import _vis_host, json; print(json.loads("
@@ -396,17 +475,23 @@
                                            (get result "stdout"))
                                        "tool_not_bound"))))
                 (is (= 4 (count @calls)))
-                (is (= {} (value! worker "bind_data" "slots" {"test_data" {"text" ["quote \" Ω"]}})))
+                (is (= {}
+                       (value! worker "bind_data" "slots" {"test_data" {"text" ["quote \" Ω"]}})))
                 (is (= "quote \" Ω\n"
-                       (get (value-with-output! worker "eval" "block" "seven" "source"
-                                    "print(test_data['text'][0])")
+                       (get (value-with-output! worker
+                                                "eval"
+                                                "block" "seven"
+                                                "source" "print(test_data['text'][0])")
                             "stdout")))
-                (is (str/includes?
-                      (get-in (value-with-output! worker "eval" "block" "eight" "source"
-                                      "test_data['text'] = 'updated'") ["error" "message"])
-                      "TypeError")))
+                (is (str/includes? (get-in (value-with-output! worker
+                                                               "eval"
+                                                               "block" "eight"
+                                                               "source"
+                                                               "test_data['text'] = 'updated'")
+                                           ["error" "message"])
+                                   "TypeError")))
               (doseq [source [(str "open(" (json/write-str (str log)) ").read()")
-                               "import socket; socket.socket()"]]
+                              "import socket; socket.socket()"]]
                 (is (str/includes?
                       (get-in (value-with-output! worker "eval" "block" "denied" "source" source)
                               ["error" "message"])
@@ -439,36 +524,50 @@
 (defn- exercise-call-interrupt!
   "Drive a targeted interrupt while a host request from the call is pending."
   [worker session op kind code expected & [host-value]]
-  (let [run-id (swap! (:sequence worker) inc)
-        interrupt-id (swap! (:sequence worker) inc)
-        call (str "call-" run-id)
+  (let [run-id
+        (swap! (:sequence worker) inc)
+
+        interrupt-id
+        (swap! (:sequence worker) inc)
+
+        call
+        (str "call-" run-id)
+
         request
-        (future
-          (send! worker {"op" op "id" run-id "session" session
-                         "call" call "code" code})
-          (let [host (read-message! worker)]
-            (when-not (= "host" (get host "op"))
-              (throw (ex-info "expected the call's host request" {:received host})))
-            (send! worker (cond-> {"op" "interrupt" "id" interrupt-id
-                                   "session" session "call" call}
-                            kind (assoc "kind" kind)))
-            (let [interrupted (read-message! worker)]
-              (send! worker (if host-value
-                              {"id" (get host "id") "value" host-value}
-                              {"id" (get host "id") "error" "interrupted by host"}))
-              (let [run (when-not host-value (read-message! worker))
-                    next-id (if host-value run-id (swap! (:sequence worker) inc))]
-                (when-not host-value
-                  (send! worker {"op" "run_block" "id" next-id "session" session
-                                 "call" call "code" "print(ready())"}))
-                (let [next-host (read-message! worker)]
-                  (when-not (= ["host" call] [(get next-host "op") (get next-host "call")])
-                    (throw (ex-info "expected another host request"
-                                    {:received next-host :log (slurp (:log worker))})))
-                  (send! worker {"id" (get next-host "id") "value" "{\"value\":\"ok\"}"})
-                  (let [next-run (read-message! worker)]
-                    [host interrupted (or run next-run) next-id next-run]))))))
-        result (deref request 10000 ::timeout)]
+        (future (send! worker {"op" op "id" run-id "session" session "call" call "code" code})
+                (let [host (read-message! worker)]
+                  (when-not (= "host" (get host "op"))
+                    (throw (ex-info "expected the call's host request" {:received host})))
+                  (send! worker
+                         (cond-> {"op" "interrupt" "id" interrupt-id "session" session "call" call}
+                           kind
+                           (assoc "kind" kind)))
+                  (let [interrupted (read-message! worker)]
+                    (send! worker
+                           (if host-value
+                             {"id" (get host "id") "value" host-value}
+                             {"id" (get host "id") "error" "interrupted by host"}))
+                    (let [run (when-not host-value (read-message! worker))
+                          next-id (if host-value run-id (swap! (:sequence worker) inc))]
+
+                      (when-not host-value
+                        (send! worker
+                               {"op" "run_block"
+                                "id" next-id
+                                "session" session
+                                "call" call
+                                "code" "print(ready())"}))
+                      (let [next-host (read-message! worker)]
+                        (when-not (= ["host" call] [(get next-host "op") (get next-host "call")])
+                          (throw (ex-info "expected another host request"
+                                          {:received next-host :log (slurp (:log worker))})))
+                        (send! worker {"id" (get next-host "id") "value" "{\"value\":\"ok\"}"})
+                        (let [next-run (read-message! worker)]
+                          [host interrupted (or run next-run) next-id next-run]))))))
+
+        result
+        (deref request 10000 ::timeout)]
+
     (when (= ::timeout result)
       (.destroyForcibly ^Process (:process worker))
       (throw (ex-info "call interrupt or next block did not settle"
@@ -477,33 +576,53 @@
       (is (= call (get host "call")))
       (is (= {"id" interrupt-id "value" true} interrupted))
       (is (= run-id (get run "id")))
-       (is (= expected (if (= "run_block" op)
-                         (some-> (get run "value") json/read-str)
-                         (get run "error"))))
+      (is (= expected
+             (if (= "run_block" op)
+               (some-> (get run "value")
+                       json/read-str)
+               (get run "error"))))
       (is (= next-id (get next-run "id")))
       (is (= {"stdout" "ok\n" "error" nil}
-             (some-> (get next-run "value") json/read-str))))))
+             (some-> (get next-run "value")
+                     json/read-str))))))
 
 (defn- exercise-concurrent-output!
   "Check that two calls keep their own output while they overlap."
   [worker session]
-  (let [first-id (swap! (:sequence worker) inc)
-        second-id (swap! (:sequence worker) inc)
-        run-block (fn [id code]
-                    (send! worker {"op" "run_block" "id" id "session" session
-                                   "call" (str "output-" id) "code" code})
-                    (read-message! worker))
-        release (fn [host]
-                  (send! worker {"id" (get host "id") "value" "{\"value\":null}"})
-                  (read-message! worker))
+  (let [first-id
+        (swap! (:sequence worker) inc)
+
+        second-id
+        (swap! (:sequence worker) inc)
+
+        run-block
+        (fn [id code]
+          (send! worker
+                 {"op" "run_block" "id" id "session" session "call" (str "output-" id) "code" code})
+          (read-message! worker))
+
+        release
+        (fn [host]
+          (send! worker {"id" (get host "id") "value" "{\"value\":null}"})
+          (read-message! worker))
+
         request
         (future
-          (let [first-host (run-block first-id
-                                      "import sys\nprint('first out')\nready()\nprint('first err', file=sys.stderr)")
-                second-host (run-block second-id
-                                       "import sys\nprint('second err', file=sys.stderr)\nready()\nprint('second out')")]
+          (let [first-host
+                (run-block
+                  first-id
+                  "import sys\nprint('first out')\nready()\nprint('first err', file=sys.stderr)")
+
+                second-host
+                (run-block
+                  second-id
+                  "import sys\nprint('second err', file=sys.stderr)\nready()\nprint('second out')")]
+
             [(release first-host) (release second-host)]))
-        result (deref request 10000 ::timeout)]
+
+        result
+        (deref request 10000 ::timeout)]
+
     (when (= ::timeout result)
       (.destroyForcibly ^Process (:process worker))
       (throw (ex-info "overlapping calls did not settle" {})))
@@ -511,24 +630,37 @@
       (is (= first-id (get first-run "id")))
       (is (= second-id (get second-run "id")))
       (is (= {"stdout" "first out\nfirst err\n" "error" nil}
-             (some-> (get first-run "value") json/read-str)))
+             (some-> (get first-run "value")
+                     json/read-str)))
       (is (= {"stdout" "second err\nsecond out\n" "error" nil}
-             (some-> (get second-run "value") json/read-str))))))
+             (some-> (get second-run "value")
+                     json/read-str))))))
 
 (defn- exercise-pool-call!
   "The native pool keeps the caller's identity even while callbacks overlap."
   [worker session]
-  (let [id (swap! (:sequence worker) inc)
-        call (str "pool-" id)
+  (let [id
+        (swap! (:sequence worker) inc)
+
+        call
+        (str "pool-" id)
+
         request
-        (future
-          (send! worker {"op" "run" "id" id "session" session "call" call
-                         "code" "from _vis_host import par\npar([lambda: ready(1), lambda: ready(2)])"})
-          (let [asks [(read-message! worker) (read-message! worker)]]
-            (doseq [ask asks]
-              (send! worker {"id" (get ask "id") "value" "{\"value\":42}"}))
-            [asks (read-message! worker)]))
-        result (deref request 10000 ::timeout)]
+        (future (send! worker
+                       {"op" "run"
+                        "id" id
+                        "session" session
+                        "call" call
+                        "code"
+                        "from _vis_host import par\npar([lambda: ready(1), lambda: ready(2)])"})
+                (let [asks [(read-message! worker) (read-message! worker)]]
+                  (doseq [ask asks]
+                    (send! worker {"id" (get ask "id") "value" "{\"value\":42}"}))
+                  [asks (read-message! worker)]))
+
+        result
+        (deref request 10000 ::timeout)]
+
     (when (= ::timeout result)
       (.destroyForcibly ^Process (:process worker))
       (throw (ex-info "native pool callbacks did not settle" {:log (slurp (:log worker))})))
@@ -536,7 +668,9 @@
       (is (= [["host" session call] ["host" session call]]
              (mapv #(mapv % ["op" "session" "call"]) asks)))
       (is (= id (get reply "id")))
-      (is (= [42 42] (some-> (get reply "value") json/read-str))))))
+      (is (= [42 42]
+             (some-> (get reply "value")
+                     json/read-str))))))
 
 (defn- exercise!
   "The whole drive, against whatever `argv` starts."
@@ -609,23 +743,35 @@
              (finally (value! worker "trust" "session" session "code" "0"))))
       (testing "targeted interruption defaults to KeyboardInterrupt and accepts cancel"
         (value! worker "install_sync_tool" "session" session "code" "ready")
-        (exercise-call-interrupt! worker session "run_block" nil
+        (exercise-call-interrupt! worker
+                                  session
+                                  "run_block" nil
                                   "try:\n    ready()\nfinally:\n    print('cleanup')"
                                   {"stdout" "cleanup\n" "error" "KeyboardInterrupt"})
-        (exercise-call-interrupt! worker session "run_block" "cancel"
-                                  (str "from importlib import import_module\n"
-                                       "try:\n    ready()\n"
+        (exercise-call-interrupt! worker
+                                  session
+                                  "run_block"
+                                  "cancel"
+                                  (str "from importlib import import_module\n" "try:\n    ready()\n"
                                        "except import_module('asyncio').CancelledError:\n"
                                        "    print('caught cancellation')")
                                   {"stdout" "caught cancellation\n" "error" nil})
-         (doseq [op ["exec" "eval"]]
-           (exercise-call-interrupt! worker session op nil "ready()"
-                                     "vis-python: KeyboardInterrupt")))
+        (doseq [op ["exec" "eval"]]
+          (exercise-call-interrupt! worker
+                                    session
+                                    op
+                                    nil
+                                    "ready()"
+                                    "vis-python: KeyboardInterrupt")))
       (testing "an interrupt discards an oversized reply before the same block calls again"
-        (exercise-call-interrupt! worker session "run_block" nil
-                                  "try:\n    ready()\nexcept KeyboardInterrupt:\n    pass\nprint(ready())"
-                                  {"stdout" "ok\n" "error" nil}
-                                  (json/write-str {"value" (str/join (repeat 200000 "x"))})))
+        (exercise-call-interrupt!
+          worker
+          session
+          "run_block"
+          nil
+          "try:\n    ready()\nexcept KeyboardInterrupt:\n    pass\nprint(ready())"
+          {"stdout" "ok\n" "error" nil}
+          (json/write-str {"value" (str/join (repeat 200000 "x"))})))
       (testing "native pool callbacks carry their caller's exact id"
         (exercise-pool-call! worker session))
       (testing "overlapping calls cannot write to each other's output"
@@ -648,32 +794,52 @@
           (is (nil? (get answer "error")) (str (get answer "error")))
           (is (= "<hi>" (str/trim (str (get answer "stdout")))))))
       (testing "an async host call sends one request and cancellation sends only a control event"
-        (let [driver (fn [code]
-                       (let [id (swap! (:sequence worker) inc)]
-                         (send! worker {"op" "run_block" "session" session "id" id
-                                        "call" (str id) "code" code})
-                         id))
-              begin (str "from vis_runtime import host_call\nimport json\n"
-                         "req = host_call('__vis_rpc_start__', json.dumps({'tool': 'echo', 'payload': '{\"args\":[\"async\"]}'}))\n")
-              success (driver (str begin
-                                   "reply = ''\nwhile not reply:\n"
-                                   "    await asyncio.sleep(0.01)\n"
-                                   "    reply = host_call('__vis_rpc_take__', req)\n"
-                                   "print(reply)"))
-              host (read-message! worker)]
+        (let
+          [driver
+           (fn [code]
+             (let [id (swap! (:sequence worker) inc)]
+               (send! worker
+                      {"op" "run_block" "session" session "id" id "call" (str id) "code" code})
+               id))
+
+           begin
+           (str
+             "from vis_runtime import host_call\nimport json\n"
+             "req = host_call('__vis_rpc_start__', json.dumps({'tool': 'echo', 'payload': '{\"args\":[\"async\"]}'}))\n")
+
+           success
+           (driver (str begin
+                        "reply = ''\nwhile not reply:\n" "    await asyncio.sleep(0.01)\n"
+                        "    reply = host_call('__vis_rpc_take__', req)\n" "print(reply)"))
+
+           host
+           (read-message! worker)]
+
           (is (= ["host" "echo" (str success)] (mapv host ["op" "tool" "call"])))
           (send! worker {"id" (get host "id") "value" "ready"})
           (let [reply (read-message! worker)]
             (is (= success (get reply "id")))
             (is (= "ready\n" (get (json/read-str (get reply "value")) "stdout"))))
-          (let [cancel (driver (str begin
-                                    "await asyncio.sleep(0.10)\n"
-                                    "assert host_call('__vis_rpc_cancel__', req) == ''"))
-                request (read-message! worker)
-                messages (repeatedly 2 #(read-message! worker))
-                by-event (group-by #(contains? % "event") messages)
-                event (first (get by-event true))
-                reply (first (get by-event false))]
+          (let [cancel
+                (driver (str begin
+                             "await asyncio.sleep(0.10)\n"
+                             "assert host_call('__vis_rpc_cancel__', req) == ''"))
+
+                request
+                (read-message! worker)
+
+                messages
+                (repeatedly 2 #(read-message! worker))
+
+                by-event
+                (group-by #(contains? % "event") messages)
+
+                event
+                (first (get by-event true))
+
+                reply
+                (first (get by-event false))]
+
             (is (= "echo" (get request "tool")))
             (is (= {"event" "host_cancel" "id" (get request "id")} event))
             (is (= cancel (get reply "id")))
@@ -869,7 +1035,9 @@ async def library_call():
                                   "--resolved-sources"]
                                  roots)))]
 
-      (try (value! worker "confine" "session" "cold"
+      (try (value! worker
+                   "confine"
+                   "session" "cold"
                    "code" (json/write-str {"read" (conj roots cold-home)
                                            "write" [(:home worker)]
                                            "refusal" "fixture roots only"}))
