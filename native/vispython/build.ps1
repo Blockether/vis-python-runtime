@@ -63,6 +63,25 @@ try {
     }
 
     $minor = ($pythonPin.CPYTHON_VERSION -split '\.')[0..1] -join ''
+    # The stock _overlapped import opens a TCP socket. LPAC allows pipes, not TCP.
+    # Rebuild only this extension. Keep the interpreter from the pinned archive.
+    $null = Get-Command git.exe -ErrorAction Stop
+    $modules = Join-Path $stage 'Modules'
+    $null = New-Item -ItemType Directory -Path (Join-Path $modules 'clinic') -Force
+    $upstream = "https://raw.githubusercontent.com/python/cpython/v$($pythonPin.CPYTHON_VERSION)/Modules"
+    $overlapped = Join-Path $modules 'overlapped.c'
+    Get-VerifiedFile -Url "$upstream/overlapped.c" -Destination $overlapped -Digest $pythonPin.CPYTHON_SHA256_OVERLAPPED
+    Get-VerifiedFile -Url "$upstream/clinic/overlapped.c.h" -Destination (Join-Path $modules 'clinic/overlapped.c.h') `
+        -Digest $pythonPin.CPYTHON_SHA256_OVERLAPPED_CLINIC
+    $patch = Join-Path $PSScriptRoot 'windows-overlapped.patch'
+    Push-Location $stage
+    try { & git.exe apply --whitespace=error $patch }
+    finally { Pop-Location }
+    $overlappedDll = Join-Path $stage '_overlapped.pyd'
+    & cl.exe /nologo /std:c11 /LD /MD /O2 "/I$pythonHome/include" "/I$pythonHome/include/internal" "/Fo$stage/overlapped.obj" "/Fe$overlappedDll" $overlapped /link "/LIBPATH:$pythonHome/libs" "python$minor.lib" ws2_32.lib
+    Copy-Item -LiteralPath $overlappedDll -Destination (Join-Path $pythonHome 'DLLs/_overlapped.pyd')
+    & $python -I -c 'import asyncio; asyncio.run(asyncio.sleep(0))'
+
     $library = Join-Path $stage 'vispython.dll'
     & cl.exe /nologo /std:c11 /LD /MD /O2 /W4 /D_CRT_SECURE_NO_WARNINGS "/I$pythonHome/include" "/Fo$stage/vispython.obj" "/Fe$library" (Join-Path $PSScriptRoot 'vispython.c') /link "/LIBPATH:$pythonHome/libs" "python$minor.lib"
     if (-not (Test-Path -LiteralPath $library -PathType Leaf)) { throw 'MSVC produced no vispython.dll' }

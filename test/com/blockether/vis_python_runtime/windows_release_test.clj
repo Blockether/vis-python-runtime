@@ -85,6 +85,8 @@
 
 (deftest windows-build-inputs-are-pinned-test
   (doseq [[path name] [[".cpython-version" "CPYTHON_SHA256_WINDOWS_X64"]
+                       [".cpython-version" "CPYTHON_SHA256_OVERLAPPED"]
+                       [".cpython-version" "CPYTHON_SHA256_OVERLAPPED_CLINIC"]
                        [".uv-version" "UV_SHA256_WINDOWS_X64"]
                        [".graalvm-version" "GRAAL_SHA256_windows_x64"]]]
     (is (re-find (re-pattern (str "(?m)^" name "=\"?[0-9a-f]{64}\"?$")) (slurp path)) path)))

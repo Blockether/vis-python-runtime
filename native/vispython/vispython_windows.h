@@ -377,7 +377,8 @@ done:
 
 /* IOCP needs an overlapped read handle, not the CRT descriptor os.pipe returns.
  * This creates only a connected, non-inheritable local pipe, never a caller-chosen
- * path or network endpoint. No Python audit capability is temporarily widened. */
+ * path or network endpoint. LPAC permits only the LOCAL pipe namespace.
+ * No Python audit capability is temporarily widened. */
 static PyObject *vis_py_win_wakeup_pipe(PyObject *self, PyObject *args)
 {
     static unsigned long long serial = 0;
@@ -390,7 +391,7 @@ static PyObject *vis_py_win_wakeup_pipe(PyObject *self, PyObject *args)
     int writer_fd;
     (void)self; (void)args;
     QueryPerformanceCounter(&tick);
-    swprintf(name, sizeof name / sizeof *name, L"\\\\.\\pipe\\vis-python-%lu-%llu-%lld",
+    swprintf(name, sizeof name / sizeof *name, L"\\\\.\\pipe\\LOCAL\\vis-python-%lu-%llu-%lld",
              GetCurrentProcessId(), ++serial, tick.QuadPart);
     reader = CreateNamedPipeW(name, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED |
                              FILE_FLAG_FIRST_PIPE_INSTANCE,
