@@ -91,6 +91,8 @@ The first run downloads and verifies the pinned checker. You do not need a JDK
 or a native build. The check compares all results with `expected.txt`, including
 expected failures. See the [runtime models](resources/tla/runtime) for the code map,
 limits, and results. Use `--only RuntimeHostReplyRetry` to check one model.
+The [host models](resources/tla/host/HostModels.md) are the Vis host models with the
+identity of this runtime. The check downloads the pinned Vis files for them.
 
 ## License
 

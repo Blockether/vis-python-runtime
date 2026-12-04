@@ -23,5 +23,5 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/vis-tla
-          key: vis-tla-${{ hashFiles('resources/tla/everystate.lock') }}
+          key: vis-tla-${{ hashFiles('resources/tla/everystate.lock', 'resources/tla/host/host-models.lock') }}
       - run: scripts/check-tla

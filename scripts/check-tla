@@ -17,13 +17,22 @@ changed behavior. `pass` also requires an exhaustive search.
 The first run installs the everystate wheel from `everystate.lock` (pinned URL
 and SHA-256) into a private virtual environment and runs again there.
 
-Usage: scripts/check-tla [SPECS_DIR] [--only SUBSTRING]
+`host/host-models.lock` pins the host models of the Vis repository: line 1 has the
+repository, the commit and the directory, each other line one file and its SHA-256.
+The modules in `host/` extend these models with the identity of this runtime.
+`VIS_TLA_HOST_MODELS=DIR` reads a local copy of that directory, not the download.
+`--relock COMMIT` writes that commit and the digests of the local copy to the lock.
+
+Usage: scripts/check-tla [SPECS_DIR] [--only SUBSTRING] [--relock COMMIT]
 """
+import atexit
 import hashlib
 import os
 import platform
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -97,6 +106,51 @@ def expectations(specs):
     return table
 
 
+def host_models(specs, relock=None):
+    """Return the directory with the host models that host/host-models.lock pins, or None.
+
+    The lock names a repository, a commit and a directory, then one file and its SHA-256
+    on each line. VIS_TLA_HOST_MODELS names a local copy of that directory to read
+    instead of the download. `relock` writes that commit and the digests of the local copy.
+    """
+    lock = specs / "host" / "host-models.lock"
+    if not lock.exists():
+        return None
+    text = lock.read_text().splitlines()
+    rows = [line.split() for line in text if line.strip() and not line.startswith("#")]
+    if not rows or len(rows[0]) != 3 or any(len(row) != 2 for row in rows[1:]):
+        sys.exit(f"check-tla: {lock}: bad line")
+    (repo, commit, base), files = rows[0], rows[1:]
+    source = os.environ.get("VIS_TLA_HOST_MODELS")
+    if relock:
+        if not source:
+            sys.exit("check-tla: --relock needs VIS_TLA_HOST_MODELS")
+        commit = relock
+        files = [[path, hashlib.sha256((Path(source) / path).read_bytes()).hexdigest()] for path, _ in files]
+        head = [line for line in text if line.startswith("#")]
+        lock.write_text("\n".join(head + [f"{repo} {commit} {base}"] + [" ".join(row) for row in files]) + "\n")
+    if source:
+        target = Path(tempfile.mkdtemp(prefix="vis-tla-host-"))
+        atexit.register(shutil.rmtree, target, True)
+    else:
+        target = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "vis-tla" / "host-models" / commit
+    raw = repo.replace("https://github.com/", "https://raw.githubusercontent.com/")
+    for path, digest in files:
+        file = target / path
+        if file.exists() and hashlib.sha256(file.read_bytes()).hexdigest() == digest:
+            continue
+        if source:
+            data = (Path(source) / path).read_bytes()
+        else:
+            with urllib.request.urlopen(f"{raw}/{commit}/{base}/{path}") as response:
+                data = response.read()
+        if hashlib.sha256(data).hexdigest() != digest:
+            sys.exit(f"check-tla: SHA-256 of host model {path} does not match {lock}")
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(data)
+    return target
+
+
 def model_for(cfg):
     name = cfg.name.split(".", 1)[0]
     return cfg.with_name(name + ".tla")
@@ -109,9 +163,16 @@ def main():
         i = args.index("--only")
         only = args[i + 1]
         del args[i : i + 2]
+    relock = None
+    if "--relock" in args:
+        i = args.index("--relock")
+        relock = args[i + 1]
+        del args[i : i + 2]
     specs = Path(args[0]).resolve() if args else (HERE.parent / "resources" / "tla").resolve()
     bootstrap(specs)
     import everystate as es
+    host = host_models(specs, relock)
+    host_dirs = [str(host), str(host / "mutants"), str(host / "faults")] if host else []
     table = expectations(specs)
     configs = sorted(p.relative_to(specs).as_posix() for p in specs.rglob("*.cfg"))
     errors = [f"{c}: no line in expected.txt" for c in configs if c not in table]
@@ -124,7 +185,7 @@ def main():
             continue
         cfg = specs / rel
         start = time.monotonic()
-        r = es.check(str(model_for(cfg)), config=str(cfg), module_dirs=[str(cfg.parent), str(cfg.parent.parent)], workers=None)
+        r = es.check(str(model_for(cfg)), config=str(cfg), module_dirs=[str(cfg.parent), str(cfg.parent.parent)] + (host_dirs if rel.startswith("host/") else []), workers=None)
         seconds = time.monotonic() - start
         total += seconds
         checked += 1
