@@ -74,11 +74,11 @@
               (let [{:keys [exit]} (b/process {:command-args (into ["git"] args) :dir (str dir)})]
                 (when-not (zero? exit)
                   (throw (ex-info "Could not fetch the SDK contract." {:exit exit})))))]
-      (when-not (.isFile (io/file dir "packages/vis-contract/resources/vis-contract/schema/gateway.json"))
+      (when-not (.isFile
+                  (io/file dir "packages/vis-contract/resources/vis-contract/schema/gateway.json"))
         (.mkdirs dir)
         (git! "init" "--quiet")
-        (git! "sparse-checkout" "set"
-              "packages/vis-contract/resources/vis-contract/schema")
+        (git! "sparse-checkout" "set" "packages/vis-contract/resources/vis-contract/schema")
         (git! "fetch" "--quiet" "--depth=1" repo pin)
         (git! "checkout" "--quiet" "--detach" pin)))
     dir))
@@ -127,22 +127,34 @@
     (spit (io/file target "sdk-files.txt") (str (str/join "\n" (map first files)) "\n"))))
 
 (defn- write-session-package!
-  [target-dir]
+  [target extension?]
   (let [source
         (io/file "package/session")
 
-        target
-        (io/file target-dir "vis-session-package")
-
         descriptor
-        (io/file target "vis-runtime.json")]
+        (io/file target "vis-runtime.json")
+
+        template
+        (slurp (io/file source "vis-runtime.json.in"))]
 
     (io/make-parents descriptor)
     (spit descriptor
-          (str/replace (slurp (io/file source "vis-runtime.json.in")) "@VERSION@" version))
-    (doseq [file ["tool.txt" "core.txt" "capabilities.txt" "vis_extension_peer.py"]]
+          (-> template
+              (str/replace "@VERSION@" version)
+              (str/replace #"(?s)@EXTENSION@(.*?)@END_EXTENSION@" (if extension? "$1" ""))))
+    (doseq [file (cond-> ["tool.txt" "core.txt" "capabilities.txt"]
+                   extension?
+                   (conj "vis_extension_peer.py"))]
       (io/copy (io/file source file) (io/file target file)))
     (write-session-sdk! target)))
+
+(defn- compile-java!
+  [target]
+  (b/javac {:src-dirs ["src/java"]
+            :class-dir (str target)
+            :basis @basis
+            :javac-opts ["--release" "22" "-Xlint:all,-restricted"]})
+  (write-version-resource! target))
 
 (defn javac
   "Compile the Java bridge into `target/classes`.
@@ -154,17 +166,11 @@
    function, so a consumer taking this library as a git dependency runs it with
    `clojure -X:deps prep` and never sees a source tree it cannot use."
   [_]
-  (b/javac {:src-dirs ["src/java"]
-            :class-dir class-dir
-            :basis @basis
-            ;; The FFM calls are restricted by design and the runtime opts in
-            ;; with `--enable-native-access`, so that warning is noise here.
-            :javac-opts ["--release" "22" "-Xlint:all,-restricted"]})
-  (write-version-resource! class-dir)
+  (compile-java! class-dir)
   (let [out (io/file class-dir "vis-sdk/project.toml")]
     (io/make-parents out)
     (io/copy (io/file "sdk/pyproject.toml") out))
-  (write-session-package! class-dir))
+  (write-session-package! (io/file class-dir "vis-session-package") true))
 
 (defn- pom-data
   [description]
@@ -178,10 +184,18 @@
 
 (defn- package-python-sources!
   [target-dir]
-  (let [manifest "vis-python-runtime/SOURCES"
-        listed (str/split-lines (slurp (io/file "resources" manifest)))
-        entries (remove str/blank? listed)
-        target (io/file target-dir manifest)]
+  (let [manifest
+        "vis-python-runtime/SOURCES"
+
+        listed
+        (str/split-lines (slurp (io/file "resources" manifest)))
+
+        entries
+        (remove str/blank? listed)
+
+        target
+        (io/file target-dir manifest)]
+
     (doseq [entry entries]
       (let [out (io/file target-dir entry)]
         (io/make-parents out)
@@ -197,7 +211,16 @@
           (.update digest (byte 0)))
         (spit target
               (str "sha256 " root " " (.formatHex (java.util.HexFormat/of) (.digest digest)) "\n")
-              :append true)))))
+              :append
+              true)))))
+
+(defn stage-package-worker
+  "Stage fresh worker classes, guest sources and session data for build-package."
+  [{:keys [output classes]}]
+  (compile-java! classes)
+  ;; Do not activate the extension role before the extension cutover.
+  (write-session-package! (io/file output) false)
+  (package-python-sources! output))
 
 (defn jar
   [_]
@@ -373,13 +396,12 @@
       ;; SOURCE only, as in the jar: `__pycache__` is bytecode compiled against
       ;; one absolute path on one machine, and a shipped copy of it is either
       ;; ignored or wrong.
-      (let [{:keys [exit]} (b/process {:command-args ["tar" "-czf" (.getAbsolutePath out)
-                                                      "--exclude" "__pycache__" "--exclude" "*.pyc"
-                                                      "--exclude" "libvisjail.*" "--exclude" "visjail.*"
-                                                      "--exclude" "visjail-ui.exe"
-                                                      "--exclude" "bubblewrap-LGPL-2.1-or-later.txt"
-                                                      "--exclude" "libcap-license.txt"
-                                                      "-C" (str dir) "."]})]
+      (let [{:keys [exit]} (b/process {:command-args
+                                       ["tar" "-czf" (.getAbsolutePath out) "--exclude"
+                                        "__pycache__" "--exclude" "*.pyc" "--exclude" "libvisjail.*"
+                                        "--exclude" "visjail.*" "--exclude" "visjail-ui.exe"
+                                        "--exclude" "bubblewrap-LGPL-2.1-or-later.txt" "--exclude"
+                                        "libcap-license.txt" "-C" (str dir) "."]})]
         (when-not (zero? exit) (throw (ex-info "tar failed" {:platform platform :exit exit}))))
       (println "Built:" (str out) (format "(%.1f MB)" (/ (.length out) 1048576.0)))
       (str out))))
