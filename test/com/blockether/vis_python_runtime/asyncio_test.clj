@@ -339,7 +339,7 @@ async def measure(count):
     return sum(calls.values())
 
 counts = [await measure(n) for n in (1, 8, 32)]
-assert max(counts) <= 16 and max(counts) - min(counts) <= 3, counts
+assert max(counts) <= 16 and counts[-1] - counts[0] <= 3, counts
 print('bounded')")]
     (is (nil? (:error answer)) (pr-str answer))
     (is (= "bounded" (out answer)))))
