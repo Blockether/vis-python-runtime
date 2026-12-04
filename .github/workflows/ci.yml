@@ -140,7 +140,8 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          base=$(git merge-base "$BASE_SHA" HEAD)
+          # If the event base is unavailable, check the last commit only.
+          base=$(git merge-base "$BASE_SHA" HEAD 2>/dev/null || git rev-parse --verify HEAD~1 2>/dev/null || git mktree </dev/null)
           git diff --name-only --diff-filter=ACMR -z "$base" -- '*.clj' '*.cljc' '*.cljs' |
             xargs -0 -r clojure -M:zprint '{:search-config? true}' -fsc
       - run: clojure -T:build javac
