@@ -174,16 +174,31 @@
   (let [value (apply value! worker op fields)]
     (assoc value "stdout" (apply str (map #(get % "data") @(:output worker))))))
 
+(defn- stage-session-interpreter!
+  [native library interpreter windows?]
+  (doseq [[name file] [[(Native/libraryName) library] ["python" interpreter]]]
+    (let [target (.toPath (io/file native name))
+          source (.toPath ^File file)]
+      (if windows?
+        (with-open [tree (Files/walk source (make-array java.nio.file.FileVisitOption 0))]
+          (doseq [^Path entry (iterator-seq (.iterator tree))]
+            (Files/copy entry (.resolve target (.relativize source entry))
+                        (make-array java.nio.file.CopyOption 0))))
+        (Files/createSymbolicLink target source (make-array java.nio.file.attribute.FileAttribute 0))))))
+
 (harness/defbuilt-test
   session-package-test
   (let [library
         (io/file (:path (runtime/resolve-library)))
 
         interpreter
-        (io/file (.getParentFile library) "python")]
+        (io/file (.getParentFile library) "python")
 
-    (if (or (str/starts-with? (Native/platform) "windows-") (not (.isDirectory interpreter)))
-      (println "SKIP session-package-test - needs a Unix platform archive")
+        windows?
+        (str/starts-with? (Native/platform) "windows-")]
+
+    (if-not (.isDirectory interpreter)
+      (println "SKIP session-package-test - needs a platform archive")
       (let [root
             (io/file (harness/temp-dir "vis-session-package"))
 
@@ -196,11 +211,8 @@
         (try
           (.mkdir native)
           (.mkdir guest)
-          ;; This socket test does not use a jail. Reuse the local platform archive.
-          (doseq [[name file] [[(Native/libraryName) library] ["python" interpreter]]]
-            (Files/createSymbolicLink (.toPath (io/file native name))
-                                      (.toPath file)
-                                      (make-array java.nio.file.attribute.FileAttribute 0)))
+          ;; Only Windows needs a physical copy: creating links can require a grant.
+          (stage-session-interpreter! native library interpreter windows?)
           (doseq [path (str/split-lines (slurp (io/resource "vis-python-runtime/SOURCES")))]
             (with-open [in (io/input-stream (io/resource path))]
               (io/copy in (io/file root path))))
@@ -325,7 +337,8 @@
                       (get-in (value-with-output! worker "eval" "block" "eight" "source"
                                       "test_data['text'] = 'updated'") ["error" "message"])
                       "TypeError")))
-              (doseq [source ["open('/etc/hosts').read()" "import socket; socket.socket()"]]
+              (doseq [source [(str "open(" (json/write-str (str log)) ").read()")
+                               "import socket; socket.socket()"]]
                 (is (str/includes?
                       (get-in (value-with-output! worker "eval" "block" "denied" "source" source)
                               ["error" "message"])
@@ -335,11 +348,13 @@
                 (is (= "output_limit" (get-in large ["error" "code"])))
                 (is (= 65536 (reduce + (map #(count (get % "data")) @(:output worker))))))
               (is (= {} (value! worker "stop")))
-              (is (.waitFor process 5 TimeUnit/SECONDS) (slurp log))
-              (is (zero? (.exitValue process)) (slurp log))
+              (.close channel)
+              (when (is (.waitFor process 5 TimeUnit/SECONDS) (slurp log))
+                (is (zero? (.exitValue process)) (slurp log)))
               (finally (.destroyForcibly process)
                        (.close channel)
                        (.waitFor process 5 TimeUnit/SECONDS)
+                       (Files/deleteIfExists (Path/of (:socket-path worker) (make-array String 0)))
                        (.delete log))))
           (finally
             ;; Files.walk does not follow the links to the local archive.
