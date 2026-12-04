@@ -360,7 +360,7 @@ class Extension:
                 )
             self.ready = True
             return {"protocol_version": 1, "capabilities": []}
-        if operation == "stop":
+        if operation in {"cancel", "stop"}:
             return None
         if self.ready and operation == "bind" and not self.bind_started:
             self.bind_started = True
@@ -423,37 +423,59 @@ def read_frame(stream):
 
 
 def serve(address):
+    sys.path.insert(0, str(Path(__file__).resolve().with_name("sdk")))
+    try:
+        from blockether.vis._backend._runtime_extension_calls import Cancelled, service_reply
+    finally:
+        sys.path.pop(0)
+
     extension = Extension()
+    active = []
     with socket.socket(socket.AF_UNIX) as control:
         control.connect(address)
         with control.makefile("rb") as stream:
             ids = count(1)
 
+            def read():
+                return read_frame(stream)
+
+            def send(frame):
+                control.sendall(encode(frame))
+
             def host_call(call, service, payload):
                 frame_id = next(ids)
-                control.sendall(encode({
+                send({
                     "id": frame_id,
                     "op": "host_call",
                     "call": call,
                     "service": service,
                     "payload": payload,
-                }))
-                reply = read_frame(stream)
-                if not reply or reply.get("id") != frame_id or "op" in reply:
-                    raise Fault("protocol-mismatch", "Expected a reply to the host service call.")
-                if error := reply.get("error"):
-                    raise Fault(error["code"], error["message"])
-                return reply["value"]
+                })
+                return service_reply(frame_id, read, send, dispatch, active, Fault)
 
-            while (request := read_frame(stream)) is not None:
+            def dispatch(request):
                 frame_id = request["id"]
+                calling = request["op"] == "call"
+                call = request.get("call")
+                if calling:
+                    active.append(call)
                 try:
-                    reply = encode(
-                        {"id": frame_id, "value": extension.dispatch(request, host_call)}
-                    )
+                    send({"id": frame_id, "value": extension.dispatch(request, host_call)})
+                except Cancelled as error:
+                    if error.call != call:
+                        raise
+                    send({
+                        "id": frame_id,
+                        "error": {"code": "cancelled", "message": "The host cancelled this call."},
+                    })
                 except Exception as error:
-                    reply = encode({"id": frame_id, "error": error_reply(error)})
-                control.sendall(reply)
+                    send({"id": frame_id, "error": error_reply(error)})
+                finally:
+                    if calling:
+                        active.pop()
+
+            while (request := read()) is not None:
+                dispatch(request)
                 if request["op"] == "stop":
                     return
 

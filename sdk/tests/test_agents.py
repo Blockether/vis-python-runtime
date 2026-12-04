@@ -122,17 +122,20 @@ def test_council_changed_observes_a_later_request():
 
     request = {"cursor": "next", "requests": [{"session_id": "child", "entry_id": 7}]}
     row = {**task_status("t1", "done", {})["task"], "kind": "tool"}
+    reads = 0
 
     def respond(method, path, body):
+        nonlocal reads
         if result := council_compatible(method, path, body):
             return result
         route = urlsplit(path).path
         if route.endswith("/council/changed"):
             assert json.loads(body) == {}
             return 200, {"id": "t1", "name": "council.changed()", "kind": "tool"}
-        if route.endswith("/events-since"):
-            return _task_page([row])
         if route.endswith("/tasks/t1"):
+            reads += 1
+            if reads == 1:
+                return 200, {"task": {**row, "state": "running"}}
             return 200, {"task": row, "value": request}
         if method == "POST" and route.endswith("/tasks/t1/acknowledge"):
             return 200, {"acknowledged": True}

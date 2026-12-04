@@ -9,8 +9,9 @@ from contextlib import contextmanager
 from threading import get_ident
 from typing import Any
 
-from blockether.vis import _attachments, _binding, errors
+from blockether.vis import _attachments, _binding, _records, errors
 from blockether.vis._backend import Args
+from blockether.vis._backend._extension_waits import ainput, input_answer
 from blockether.vis._backend._host_routes import HostRoutes
 from blockether.vis._backend._transport import Response
 from blockether.vis._binding import Binding
@@ -30,41 +31,42 @@ class ServiceBackend(HostRoutes):
     """Use one host call at a time, on the thread that owns the connection."""
 
     def __init__(self) -> None:
-        self._service: Callable[[str, Any], Any] | None = None
-        self._thread = get_ident()
-        self._context: Mapping[str, Any] | None = None
+        self._active: (
+            tuple[Callable[[str, Any], Any], Mapping[str, Any], int] | None
+        ) = None
 
     @contextmanager
     def activate(
         self, owner: str, request: Mapping[str, Any], exchange: Callable[..., Any]
     ) -> Iterator[None]:
         context = {**request.get("context", {}), "id": request.get("call")}
-        call = context["id"]
-        self._context = context
-        self._service = lambda service, payload: exchange(call, service, payload)
+        parent = self._active
+        self._active = (
+            lambda service, payload: exchange(context["id"], service, payload),
+            context,
+            get_ident(),
+        )
         try:
             with _binding.bind(
                 Binding(self, "host", owner, context.get("session_id"), call=context)
             ):
                 yield
         finally:
-            self._service = None
-            self._context = None
+            self._active = parent
 
     def _invoke(self, service: str, payload: Any = None) -> Any:
-        # Async SDK calls use this same thread. Neither a copied context on a new
-        # thread nor a retained SDK object can keep the connection after return.
-        binding = _binding.current.get()
+        # A nested call can own the connection only while its parent is paused.
+        active, binding = self._active, _binding.current.get()
         if (
-            self._service is None
-            or get_ident() != self._thread
+            active is None
+            or get_ident() != active[2]
             or binding is None
-            or binding.call is not self._context
+            or binding.call is not active[1]
         ):
             raise errors.NoCall(
                 "A host service needs an active extension call on its owning thread."
             )
-        return self._service(service, to_wire(payload))
+        return active[0](service, to_wire(payload))
 
     def log(self, level: str, message: str, owner: str | None) -> None:
         self._invoke("log", [level, message])
@@ -121,6 +123,15 @@ class ServiceBackend(HostRoutes):
         }
 
     def _dispatch_service(self, op: str, args: Args, binding: Binding) -> Any:
+        if op == "tools.call":
+            return self._invoke(
+                "tool-call",
+                [
+                    args["name"],
+                    _records.tool_data(args["args"]),
+                    _records.tool_data(args["kwargs"]),
+                ],
+            )
         if op == "Setting.get":
             setting = args["self"]
             if setting["extension"] != binding.owner:
@@ -184,15 +195,25 @@ class ServiceBackend(HostRoutes):
 
     def call(self, op: str, args: Args, binding: Binding) -> Any:
         self._admit(op)
+        if op == "hitl.ask":
+            return input_answer(self._invoke, self._input_request(args, binding))
         result = self._dispatch_service(op, args, binding)
         return super().call(op, args, binding) if result is _UNHANDLED else result
 
     async def acall(self, op: str, args: Args, binding: Binding) -> Any:
         self._admit(op)
+        if op == "hitl.ask":
+            return await ainput(self._invoke, self._input_request(args, binding))
         result = self._dispatch_service(op, args, binding)
         return (
             await super().acall(op, args, binding) if result is _UNHANDLED else result
         )
+
+    def _input_request(self, args: Args, binding: Binding) -> Any:
+        route = self._dispatch.require("hitl.ask", args, binding)
+        if route.path_params["sid"] != binding.session_id:
+            raise errors.PermissionDenied("Ask for input in the calling session.")
+        return route.body
 
     def stream(self, op: str, args: Args, binding: Binding) -> Iterator[Any]:
         raise errors.NotSupported(

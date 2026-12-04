@@ -613,13 +613,27 @@ class _Observer:
                 if generation != self.generation:
                     # A newly admitted task could have ended before this reader saw its receipt.
                     generation, cursor, barrier = self.generation, -1, 0
-                pending = tuple(self.pending)
+                watches = tuple(
+                    task_id
+                    for task_id, handles in self.pending.items()
+                    if isinstance(handles[0], CouncilWatch)
+                )
+                pending = tuple(
+                    task_id for task_id in self.pending if task_id not in watches
+                )
+                read_events = bool(pending or self.shells)
                 missing = tuple(
                     receipt
                     for receipts in self.shells.values()
                     for receipt in receipts
                     if receipt.missing and not receipt.future.done()
                 )
+            # Council watches are not listed and do not publish lifecycle events.
+            for task_id in watches:
+                yield from self.read(task_id)
+            if not read_events:
+                yield 0.05
+                continue
             reply = yield from self._retries(
                 _TaskRequest(
                     "GET",
