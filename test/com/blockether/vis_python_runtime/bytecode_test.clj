@@ -33,15 +33,34 @@
 (harness/defbuilt-test
   shipped-tree-carries-no-bytecode-test
   (testing "the vendored interpreter ships no bytecode"
-    (when-let [home (runtime/resolve-python-home)]
-      (let [cached (->> (file-seq (io/file home))
-                        (filter #(or (= "__pycache__" (.getName ^java.io.File %))
-                                     (str/ends-with? (.getName ^java.io.File %) ".pyc")))
-                        (map str)
-                        (take 3))]
-        (is (empty? cached)
-            (str "the artifact carries bytecode it should compile on the host instead: "
-                 cached))))))
+    (let [{:keys [source path]}
+          (runtime/resolve-library)
+
+          home
+          (runtime/resolve-python-home)
+
+          built
+          (.getCanonicalPath (io/file (.getParentFile (io/file path)) "python"))]
+
+      ;; Only the tree that this checkout built is the artifact. A named library or
+      ;; VIS_PYTHON_HOME can select an installation where a direct interpreter run
+      ;; wrote bytecode.
+      (if (or (not= :resource source) (and home (not= built (.getCanonicalPath (io/file home)))))
+        (println "SKIP shipped-tree-carries-no-bytecode-test -"
+                 (or home path)
+                 "is not the tree that this checkout built; unset"
+                 runtime/native-path-env
+                 "and VIS_PYTHON_HOME")
+        (when home
+          (let [cached (into []
+                             (comp (filter #(or (= "__pycache__" (.getName ^java.io.File %))
+                                                (str/ends-with? (.getName ^java.io.File %) ".pyc")))
+                                   (map str)
+                                   (take 3))
+                             (file-seq (io/file home)))]
+            (is (empty? cached)
+                (str "the artifact carries bytecode it should compile on the host instead: "
+                     (str/join ", " cached)))))))))
 
 (harness/defbuilt-test
   prefix-is-in-force-test
