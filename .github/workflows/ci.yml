@@ -142,8 +142,7 @@ jobs:
         run: |
           base=$(git merge-base "$BASE_SHA" HEAD)
           git diff --name-only --diff-filter=ACMR -z "$base" -- '*.clj' '*.cljc' '*.cljs' |
-            xargs -0 -r clojure -Sdeps '{:aliases {:zprint {:extra-deps {zprint/zprint {:mvn/version "1.3.0"}} :main-opts ["-m" "zprint.main"]}}}' \
-              -M:zprint '{:search-config? true}' -fsc
+            xargs -0 -r clojure -M:zprint '{:search-config? true}' -fsc
       - run: clojure -T:build javac
       - run: clojure -X:docs
       - run: clojure -M:docs:test -d doc -n runtime-docs-test

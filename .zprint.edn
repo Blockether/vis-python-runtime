@@ -33,7 +33,8 @@
  ;;
  ;; fn: for single-arity forms, put the signature vector on its own line before the body.
  ;;
- ;; Use {:search-config? true} with zprint.main, as in the CI format check.
+ ;; Check a file with: clojure -M:zprint '{:search-config? true}' -fsc PATH
+ ;; To format that file, replace -fsc with -w.
  :fn-map
  {"map" :hang
   "mapv" :hang
