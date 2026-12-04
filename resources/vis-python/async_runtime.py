@@ -1765,6 +1765,9 @@ def __vis_task_value__(raw):
 
 
 def __vis_task_rpc__(op, *args, **fields):
+    if callable(registry := globals().get("__vis_task_registry__")):
+        if (result := registry(op, args)) is not NotImplemented:
+            return result
     from vis_runtime import host_call
 
     return __vis_task_value__(host_call(op, __vis_task_payload__(args, fields)))
@@ -1801,7 +1804,7 @@ class _HostWaits:
 
     def leave(self, task, token):
         self._active.pop(token, None)
-        self._leaves.append((task._id, {"token": token, "leave": True}))
+        self._leaves.append((task, {"token": token, "leave": True}))
         self._schedule()
 
     def _poll(self):
@@ -1809,7 +1812,8 @@ class _HostWaits:
         active = [(token, task, waiter, options) for token, (task, waiter, options)
                   in self._active.items() if not waiter.done()]
         leaves, self._leaves = self._leaves, []
-        requests = [(task._id, options) for _, task, _, options in active] + leaves
+        requests = [(task._id, options) for _, task, _, options in active]
+        requests.extend((task._id, options) for task, options in leaves)
         if not requests:
             return
         try:

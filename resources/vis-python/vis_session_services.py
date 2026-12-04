@@ -50,6 +50,8 @@ def _attachment_value(value):
 
 def wrap(namespace, row, invoke):
     """Use a local shim for an admitted service; leave ordinary bindings alone."""
+    if (task_binding := __import__("vis_session_council").wrap(namespace, row, invoke)) is not None:
+        return task_binding
     coordination = __import__("vis_session_coordination").wrap(row, invoke)
     if coordination is not None:
         return coordination
