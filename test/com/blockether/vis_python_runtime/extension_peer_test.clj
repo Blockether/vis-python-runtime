@@ -56,7 +56,12 @@
                       (is (= "Hello, Ada." (get (send! 3 call) "value")))
                       (is (= "unknown-target"
                              (get-in (send! 4 (assoc call "target" "hidden")) ["error" "code"])))
-                      (is (= {"id" 5 "value" nil} (send! 5 {"op" "stop"}))))))]
+                      (is (= "Hello, Ada!"
+                             (get (send! 5 (assoc call "arguments" {"name" "Ada"})) "value")))
+                      (is (= "extension-error"
+                             (get-in (send! 6 (assoc call "arguments" {"name" "Ada" "extra" 1}))
+                                     ["error" "code"])))
+                      (is (= {"id" 7 "value" nil} (send! 7 {"op" "stop"}))))))]
 
         (try (is (not= ::timeout (deref job 10000 ::timeout)))
              (is (.waitFor child 5 TimeUnit/SECONDS))

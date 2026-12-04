@@ -1,5 +1,6 @@
 """Check that package metadata and Python bindings have separate owners."""
 
+import asyncio
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -213,6 +214,51 @@ def test_parameter_requiredness_sets_the_calling_rule():
     )
     _, callbacks = ext._declaration()
     assert callbacks["tool:echo"]("Ada", "Hi ") == "Hi Ada!"
+
+
+def test_object_ingress_binds_group_calls_by_canonical_name():
+    row = tool(
+        "greet",
+        parameters=[
+            {"name": "parts", "type": "array", "required": False, "default": []},
+            {"name": "name", "type": "string", "required": True, "aliases": ["who"]},
+            {
+                "name": "label",
+                "type": ["string", "null"],
+                "required": False,
+                "default": "Hi",
+            },
+        ],
+    )
+    package = PackageBindings(
+        descriptor(groups=[{"namespace": "helpers", "methods": [row]}])
+    )
+    token = current.set(package)
+    try:
+        ext = Extension()
+    finally:
+        current.reset(token)
+
+    class Helpers:
+        @ext.method
+        async def greet(self, name, *, parts=(), label="Hi"):
+            await asyncio.sleep(0)
+            return name, parts, label
+
+    ext.expose(Helpers(), name="helpers")
+    _, callbacks = ext._declaration()
+    assert asyncio.run(package.invoke_tool("helpers.greet", {"name": "Ada"})) == (
+        "Ada",
+        (),
+        "Hi",
+    )
+    assert asyncio.run(
+        package.invoke_tool("helpers.greet", {"label": None, "name": "Ada"})
+    ) == ("Ada", (), None)
+    assert asyncio.run(callbacks["tool:helpers.greet"](who="Ada")) == ("Ada", (), "Hi")
+    for args in ({}, {"who": "Ada"}, {"name": "Ada", "extra": True}):
+        with pytest.raises(TypeError):
+            package.invoke_tool("helpers.greet", args)
 
 
 def test_legacy_declaration_projects_keyword_only_parameters():

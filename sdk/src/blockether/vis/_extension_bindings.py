@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
-from functools import wraps
+from functools import cached_property, wraps
 from hashlib import sha256
 from inspect import (
     Parameter,
@@ -16,10 +16,12 @@ from inspect import (
     unwrap,
 )
 from keyword import iskeyword
+from pathlib import PurePosixPath
 from typing import Any
 
 from ._activity_runtime import activity_call
 from ._symbols import (
+    _call_arguments,
     _contract_type_source,
     _ContractType,
     _default_source,
@@ -343,13 +345,39 @@ def _member(obj: Any, path: str) -> tuple[Any, Any]:
     return value, getattr(value, "__func__", value)
 
 
+def tool_arguments(
+    target: str, rows: list[JSON], arguments: JSON
+) -> tuple[list[Any], JSON]:
+    """Split canonical wire arguments into required positions and optional keywords."""
+    if not isinstance(arguments, dict):
+        raise TypeError(f"Tool {target!r}: give an object of arguments")
+    unknown = arguments.keys() - {row["name"] for row in rows}
+    if unknown:
+        raise TypeError(f"Tool {target!r}: unknown parameter {min(unknown)!r}")
+    args, kwargs = [], {}
+    for row in rows:
+        key = row["name"]
+        if row.get("required"):
+            if key not in arguments:
+                raise TypeError(f"Tool {target!r}: missing required parameter {key!r}")
+            args.append(arguments[key])
+        elif key in arguments:
+            kwargs[key] = arguments[key]
+    return args, kwargs
+
+
 class PackageBindings:
     """One frozen descriptor and the callbacks supplied by one entry module."""
 
     def __init__(self, declaration: JSON) -> None:
+        implementation = declaration.get("implementations", {}).get("python", "")
+        entry = PurePosixPath(implementation)
         if (
             declaration.get("contract_version") != 2
-            or declaration.get("implementations", {}).get("python") != "extension.py"
+            or entry.is_absolute()
+            or ".." in entry.parts
+            or "#" in implementation
+            or entry.suffix != ".py"
         ):
             raise ValueError(
                 "A Python binding needs a version 2 descriptor with a Python entry"
@@ -364,7 +392,11 @@ class PackageBindings:
         self.keyword_maps: dict[str, _Keywords] = {}
         self.app_hooks: dict[str, Callable[..., Any]] = {}
         self.exposed: dict[str, object] = {}
-        self.normalized = self._normalize(to_wire(self.declaration))
+
+    @cached_property
+    def normalized(self) -> JSON:
+        """Project the descriptor on first use by an SDK extension."""
+        return self._normalize(to_wire(self.declaration))
 
     def add_grant(self, grant: JSON) -> None:
         if self._finished:
@@ -464,6 +496,7 @@ class PackageBindings:
         slot: str = "handler",
         activity: Activity | None = None,
     ) -> None:
+        _ = self.normalized
         label = name if name is not None else getattr(fn, "__name__", "<callback>")
         if name is not None and (kind, name, slot) in self.slots:
             sites = [(kind, name, slot)]
@@ -518,7 +551,7 @@ class PackageBindings:
         if self._finished:
             return
         used = set()
-        for group in self.declaration.get("groups", ()):
+        for group in self.normalized.get("groups", ()):
             name = group["namespace"]
             if name not in self.exposed:
                 continue
@@ -547,6 +580,23 @@ class PackageBindings:
         if missing:
             raise ValueError("Missing Python binding for " + ", ".join(missing))
         self._finished = True
+
+    def tool_targets(self) -> list[str]:
+        """List the declared IDs of the bound tools."""
+        return [
+            self.targets[_id(site)]
+            for site in self.tools
+            if _id(site) in self.callbacks
+        ]
+
+    def invoke_tool(self, target: str, arguments: JSON) -> Any:
+        """Call a tool with one object of canonical names, without filling defaults."""
+        site = ("tool", target, "handler")
+        rows = self.tools[site]["parameters"]
+        args, kwargs = tool_arguments(target, rows, arguments)
+        fn = self.callbacks[_id(site)]
+        positional, named = _call_arguments(fn, args, kwargs)
+        return fn(*positional, **named)
 
     def tool_specs(self) -> tuple[JSON, ...]:
         def symbol(row: JSON) -> JSON:
