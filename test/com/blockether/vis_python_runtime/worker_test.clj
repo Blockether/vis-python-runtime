@@ -256,6 +256,11 @@
                                 "data" {"why" 7}}}
                       {"value" [42 nil]})))
                 (is (= {} (value! worker "bind_tools" "add" [row] "remove" [])))
+                (is (= {} (value! worker "bind_data" "slots" {"checkpoint_slot" {"items" [1]}})))
+                (let [saved (value! worker "capture")]
+                  (doseq [name ["checkpoint_slot" "sample_answer"]
+                          field ["values" "inventory" "omissions"]]
+                    (is (not (contains? (get saved field) name)))))
                 (is (= "[42, None]\n"
                        (get (value-with-output! worker "eval" "block" "three" "source"
                                     "saved = sample_answer; print(sample_answer('tea', limit=2))")

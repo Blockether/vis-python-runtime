@@ -335,7 +335,9 @@ def _package_entries(entries):
 
 def capture_package(namespace):
     """Return helper source, tagged blobs, inventory and omissions."""
-    text, entries = namespace["__vis_snapshot__"](_PACKAGE_SOURCE_BYTES)
+    from vis_session import binding_names
+
+    text, entries = namespace["__vis_snapshot__"](_PACKAGE_SOURCE_BYTES, binding_names())
     pickles, _unsaved_names, source = namespace["__vis_split_snapshot__"](text)
     values = {}
     inventory = {}

@@ -5994,7 +5994,7 @@ def __vis_note_dotted_imports__(tree):
 __vis_snapshot_max_bytes__ = 8 * 1024 * 1024
 
 
-def __vis_snapshot__(max_bytes=__vis_snapshot_max_bytes__):
+def __vis_snapshot__(max_bytes=__vis_snapshot_max_bytes__, exclude=()):
     # Source text that RE-CREATES this session's helpers, imports and variables
     # in a FRESH process, and for every session name it considered `(kind,
     # status)`: kind is import/function/class/variable, status is "saved" or why
@@ -6019,7 +6019,7 @@ def __vis_snapshot__(max_bytes=__vis_snapshot_max_bytes__):
     import weakref
 
     g = globals()
-    prot = set(g.get("__vis_protected_names__") or [])
+    prot = set(g.get("__vis_protected_names__") or []).union(exclude)
     boot = set(g.get("__vis_boot_names__") or [])
     module_type = type(inspect)
     function_type = type(__vis_snapshot__)

@@ -12,6 +12,11 @@ _tools = {}
 _slots = set()
 
 
+def binding_names():
+    """The globals that the host binds again when it starts a package worker."""
+    return _slots | {call.__name__ for call in _tools.values()}
+
+
 def _local_name(tool_id):
     name = re.sub(r"[^a-zA-Z0-9_]", "_", tool_id)
     if not name or not name.isidentifier() or keyword.iskeyword(name) or name.startswith("__"):
