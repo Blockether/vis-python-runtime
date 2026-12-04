@@ -61,24 +61,23 @@
     (io/make-parents vfile)
     (spit vfile version)))
 
-(defn- sdk-source!
-  "Fetch the pinned SDK tree. Keep it separate from the package and build output."
+(defn- contract-source!
+  "Fetch the pinned Vis contract. Keep its checkout separate from the package."
   []
   (let [[repo pin]
-        (str/split (str/trim (slurp "package/session/sdk.lock")) #"\s+")
+        (str/split (str/trim (slurp "sdk/vis.lock")) #"\s+")
 
         dir
-        (io/file "target" (str "session-sdk-" pin))]
+        (io/file "target" (str "sdk-contract-" pin))]
 
     (letfn [(git! [& args]
               (let [{:keys [exit]} (b/process {:command-args (into ["git"] args) :dir (str dir)})]
                 (when-not (zero? exit)
-                  (throw (ex-info "Could not fetch the session SDK." {:exit exit})))))]
-      (when-not (.isDirectory (io/file dir "packages/vis-agent/src/blockether/vis"))
+                  (throw (ex-info "Could not fetch the SDK contract." {:exit exit})))))]
+      (when-not (.isFile (io/file dir "packages/vis-contract/resources/vis-contract/schema/gateway.json"))
         (.mkdirs dir)
         (git! "init" "--quiet")
         (git! "sparse-checkout" "set"
-              "packages/vis-agent/src/blockether/vis"
               "packages/vis-contract/resources/vis-contract/schema")
         (git! "fetch" "--quiet" "--depth=1" repo pin)
         (git! "checkout" "--quiet" "--detach" pin)))
@@ -87,10 +86,10 @@
 (defn- write-session-sdk!
   [target]
   (let [source
-        (sdk-source!)
+        (contract-source!)
 
         sdk
-        (io/file source "packages/vis-agent/src/blockether/vis")
+        (io/file "sdk/src/blockether/vis")
 
         schemas
         (io/file source "packages/vis-contract/resources/vis-contract/schema")
@@ -162,6 +161,9 @@
             ;; with `--enable-native-access`, so that warning is noise here.
             :javac-opts ["--release" "22" "-Xlint:all,-restricted"]})
   (write-version-resource! class-dir)
+  (let [out (io/file class-dir "vis-sdk/project.toml")]
+    (io/make-parents out)
+    (io/copy (io/file "sdk/pyproject.toml") out))
   (write-session-package! class-dir))
 
 (defn- pom-data
@@ -226,6 +228,9 @@
   (b/copy-dir {:src-dirs ["resources/vis-python-runtime"]
                :target-dir (str jar-class-dir "/vis-python-runtime")})
   (package-python-sources! jar-class-dir)
+  (b/copy-dir {:src-dirs ["resources/vis-host-python"]
+               :target-dir (str jar-class-dir "/vis-host-python")})
+  (b/copy-dir {:src-dirs ["sdk/src"] :target-dir jar-class-dir})
   (write-version-resource! jar-class-dir)
   (b/jar {:class-dir jar-class-dir :jar-file jar-file})
   (println "Built:" jar-file "version:" version))

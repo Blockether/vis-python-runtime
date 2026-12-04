@@ -1,6 +1,6 @@
 # vis-python-runtime guidance
 
-This repo owns embedded CPython and confinement; Vis owns host tools and UI.
+This repo owns embedded CPython, confinement, the SDK and the host shims. Vis owns host tools and UI.
 
 ## Invariants
 
@@ -29,7 +29,8 @@ This repo owns embedded CPython and confinement; Vis owns host tools and UI.
 - Test in a consumer -> do not restart its gateway.
 - Commit -> use configured human identity, `type(scope): summary` (<72 chars), `Vis-Session: <bare-uuid>`. Keep hooks on; no profanity, private deployment details or secrets in tracked text or commits.
 - Trusted extension Python -> use a separate process, not an unconfined sandbox session.
-- Change the host-call contract -> verify in Vis. Host shims stay in Vis: `resources/vis-host-python/extension_bootstrap.py`.
+- Host shims use `resources/vis-host-python/`. Change the host-call contract -> verify in Vis.
+- The SDK project is `sdk/`. Its lock names the Vis commit that supplies the contract and test inputs.
 - FFM alias -> set `--enable-native-access=ALL-UNNAMED`.
 - New downcall -> register in `resources/META-INF/native-image/com.blockether/vis-python-runtime/`, not consumer flags (`native_reachability_test.clj`).
 - Edit Clojure -> keep form comments and a blank line between top-level forms.
