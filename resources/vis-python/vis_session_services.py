@@ -1,0 +1,163 @@
+"""Local session shims. The host checks paths, stores artifacts and owns page cursors."""
+
+import base64
+import builtins
+import io
+from os import fspath
+
+import vis_session_discovery
+
+
+def _wire(value):
+    if isinstance(value, (tuple, list)):
+        return [_wire(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _wire(item) for key, item in value.items()}
+    if hasattr(type(value), "__fspath__"):
+        return fspath(value)
+    return value
+
+
+def _edit_value(value):
+    if type(value) in (tuple, list):
+        return [_edit_value(item) for item in value]
+    if type(value) in (str, int, bool) or value is None:
+        return value
+    return False
+
+
+def _attachment_row(row):
+    return {key.replace("-", "_"): value for key, value in row.items()}
+
+
+def _attachment_value(value):
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {"base64": base64.b64encode(value).decode("ascii")}
+    if hasattr(value, "savefig"):
+        out = io.BytesIO()
+        value.savefig(out, format="png")
+        return {"base64": base64.b64encode(out.getvalue()).decode("ascii"), "filename": "figure.png"}
+    if all(hasattr(value, name) for name in ("save", "mode", "size")):
+        out = io.BytesIO()
+        value.save(out, format="PNG")
+        return {"base64": base64.b64encode(out.getvalue()).decode("ascii"), "filename": "image.png"}
+    path = fspath(value)
+    if not isinstance(path, str):
+        raise TypeError("attach: give a file path or bytes.")
+    return path
+
+
+def wrap(namespace, row, invoke):
+    """Use a local shim for an admitted service; leave ordinary bindings alone."""
+    service = row["tool"].removeprefix("session.")
+    if row["tool"] == service:
+        return invoke
+
+    def reply(*args, **kwargs):
+        value = invoke(*_wire(args), **_wire(kwargs))
+        fault = value.get("__vis_file_error__") if isinstance(value, dict) else None
+        if fault:
+            raise getattr(builtins, fault["kind"], ValueError)(fault["message"])
+        return value
+
+    def page(*args, **kwargs):
+        return namespace["__vis_as_result__"](reply(*args, **kwargs))
+
+    def ls(paths=None, *args, **kwargs):
+        if len(args) > 2:
+            raise TypeError("ls takes at most three positional arguments.")
+        for key, val in zip(("depth", "is_hidden"), args):
+            if key in kwargs:
+                raise TypeError(f"ls got multiple values for {key}.")
+            kwargs[key] = val
+        result = reply(paths=paths, options=kwargs)
+        return result if isinstance(result, list) else namespace["__vis_as_result__"](result)
+
+    def show(path, start=1, end=None, *, limit=250):
+        return page(fspath(path), start=_edit_value(start), end=_edit_value(end), limit=_edit_value(limit))
+
+    def edit(path, old, new=None):
+        result = reply(fspath(path), _edit_value(old), new=_edit_value(new))
+        return namespace["__VisResultStr__"](result["value"])
+
+    def grep(*args, **kwargs):
+        if len(args) > 1 or (args and not isinstance(args[0], dict)):
+            raise TypeError("grep takes named options or one options dict.")
+        return page(**{**(args[0] if args else {}), **kwargs})
+
+    def attach(source=None, filename=None, kind=None, media_type=None, label=None, audience="both", **aliases):
+        options = dict(filename=filename, kind=kind, media_type=media_type, label=label, audience=audience)
+        for alias in ("path", "file", "src"):
+            if alias in aliases:
+                if source is not None:
+                    raise TypeError("attach: source named twice - pass one.")
+                source = aliases.pop(alias)
+        if source is None:
+            raise TypeError("attach: give a file path or bytes.")
+        if "audience" in aliases:
+            raise TypeError("attach: audience named twice - pass one.")
+        encoded = _attachment_value(source)
+        if isinstance(encoded, dict) and len(encoded["base64"]) > 1_048_576:
+            raise ValueError("attach: the package wire limit was exceeded. Attach a workspace file by path.")
+        result = reply(encoded, options={**options, **aliases})
+        if result["__vis_print__"] is not None:
+            print(result["__vis_print__"])
+        return result["value"]
+
+    def list_attachments(name=None):
+        return [_attachment_row(row) for row in reply(filename=name)]
+
+    def attachment(target, version=None):
+        if isinstance(target, dict):
+            target = {key: target[key] for key in ("id", "filename") if key in target}
+        return reply(target, version=version)
+
+    def get_attachment(target, version=None):
+        return _attachment_row(attachment(target, version))
+
+    def read_attachment(target, version=None):
+        return base64.b64decode(attachment(target, version), validate=True)
+
+    def show_attachment(target, version=None):
+        return dict(zip(("id", "filename", "media_type", "size"), attachment(target, version), strict=True))
+
+    def doc(facts, target, live=None):
+        return reply(facts, target, live=live)
+
+    if service == "doc":
+        return vis_session_discovery.bindings(namespace, doc, None)["doc"]
+    if service == "apropos":
+        return vis_session_discovery.bindings(namespace, None, reply)["apropos"]
+
+    wrappers = {
+        "ls": ls, "show": show, "edit": edit, "grep": grep, "page": reply,
+        "attach": attach, "list_attachments": list_attachments, "get_attachment": get_attachment,
+        "read_attachment": read_attachment, "show_attachment": show_attachment,
+    }
+    wrapper = wrappers.get(service)
+    if wrapper is None:
+        return invoke
+    wrapper.__name__ = "__vis_page_call__" if service == "page" else service
+    wrapper.__doc__ = row["summary"]
+    return wrapper
+
+
+def bind_tools(namespace, changes, tools, slots, make_tool):
+    """Publish the local forms of the admitted tools as one update."""
+    add, remove = changes
+    staged = {tool_id: call for tool_id, call in tools.items() if tool_id not in remove}
+    for row in add:
+        invoke = make_tool(row)
+        public = wrap(namespace, row, invoke)
+        invoke.__name__ = public.__name__
+        invoke._vis_public = public
+        staged[row["tool"]] = invoke
+    names = {call.__name__: call._vis_public for call in staged.values()}
+    if len(names) != len(staged) or slots.intersection(names):
+        raise ValueError("The tools need distinct local names.")
+    for call in tools.values():
+        if call.__name__ not in names and namespace.get(call.__name__) is call._vis_public:
+            del namespace[call.__name__]
+    namespace.update(names)
+    tools.clear()
+    tools.update(staged)

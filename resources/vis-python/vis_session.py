@@ -60,18 +60,7 @@ def _wrapper(row):
 
 
 def bind_tools(namespace, text):
-    add, remove = json.loads(text)
-    staged = {tool_id: call for tool_id, call in _tools.items() if tool_id not in remove}
-    staged.update((row["tool"], _wrapper(row)) for row in add)
-    names = {call.__name__: call for call in staged.values()}
-    if len(names) != len(staged) or _slots.intersection(names):
-        raise ValueError("The tools need distinct local names.")
-    for call in _tools.values():
-        if call.__name__ not in names and namespace.get(call.__name__) is call:
-            del namespace[call.__name__]
-    namespace.update(names)
-    _tools.clear()
-    _tools.update(staged)
+    __import__("vis_session_services").bind_tools(namespace, json.loads(text), _tools, _slots, _wrapper)
     _protect_bindings(namespace)
 
 
