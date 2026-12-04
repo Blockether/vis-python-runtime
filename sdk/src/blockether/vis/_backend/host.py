@@ -9,7 +9,6 @@ import json
 import math
 import mimetypes
 import os
-import re
 import time
 from collections.abc import (
     AsyncGenerator,
@@ -23,28 +22,17 @@ from contextlib import aclosing
 from os import PathLike
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, TypeVar
-from urllib.parse import quote, urlencode
 
 from blockether.vis import _attachments, _binding, _records, errors, hooks, secrets
 from blockether.vis._backend import Args
-from blockether.vis._backend._routes import RouteBackend
-from blockether.vis._backend._transport import Response, SessionOptions, _decode_route
+from blockether.vis._backend._host_routes import HostRoutes
+from blockether.vis._backend._transport import Response, SessionOptions
 from blockether.vis._binding import Binding
-from blockether.vis._contracts import schema
-from blockether.vis._ops import table
 from blockether.vis._symbols import _app_hook_ref
 from blockether.vis._wire import JSONValue, to_wire
 
 if TYPE_CHECKING:
     from blockether.vis._entities.view import _EventRelay
-
-_OPERATIONS = {
-    (method.upper(), entry["path"]): spec
-    for entry in schema("gateway")["x-vis-routes"]
-    if entry["audience"] == "sdk"
-    for method, spec in entry["operations"].items()
-}
-
 
 _VIEW_WATCH_DOORS = {
     "View._watch": "watch",
@@ -154,7 +142,7 @@ class _AttachmentLimit:
         return self.value
 
 
-class HostBackend(RouteBackend):
+class HostBackend(HostRoutes):
     """Use the engine's extension door, not a separate gateway connection."""
 
     def __init__(self, door: Any) -> None:
@@ -181,76 +169,6 @@ class HostBackend(RouteBackend):
         saved = setting["read"](root)
         return setting["default"] if saved is None else saved
 
-    @staticmethod
-    def _admit(op: str) -> None:
-        if op in table()["host_denied"]:
-            raise errors.PermissionDenied(f"An extension cannot call {op}")
-
-    def _frame(
-        self,
-        method: str,
-        path: str,
-        path_params: Mapping[str, Any],
-        query: Mapping[str, Any],
-        body: Any,
-    ) -> str:
-        def segment(part: str) -> str:
-            if not part.startswith(":"):
-                return part
-            value = str(path_params[part[1:]])
-            if not value or value in {".", ".."}:
-                raise ValueError("path identifiers must be nonempty, non-dot segments")
-            return quote(value, safe="")
-
-        frame = {
-            "method": method,
-            "route": "/".join(map(segment, path.split("/"))),
-            "query": urlencode(query) if query else None,
-        }
-        if _OPERATIONS[(method, path)]["request"] == "binary":
-            frame["content"] = base64.b64encode(bytes(body)).decode("ascii")
-        elif body is not None:
-            wire_body = to_wire(body)
-            if method == "POST" and path == "/v1/events":
-                frame["body_json"] = json.dumps(wire_body, allow_nan=False)
-            else:
-                frame["body"] = wire_body
-        return json.dumps(frame, allow_nan=False)
-
-    @staticmethod
-    def _response(text: str) -> Response:
-        try:
-            envelope = json.loads(text)
-            status = envelope["status"]
-            headers = envelope.get("headers") or {}
-            content = base64.b64decode(envelope["content"], validate=True)
-            if type(status) is not int or not isinstance(headers, dict):
-                raise ValueError("bad host reply fields")
-        except (ValueError, TypeError, KeyError):
-            raise errors.ProtocolError("malformed host reply") from None
-        if not 200 <= status < 300:
-            code = "http_error"
-            try:
-                reply = json.loads(content[:65536])
-                candidate = (reply.get("error") or {}).get("type") or reply.get(
-                    "reason"
-                )
-                if isinstance(candidate, str) and re.fullmatch(
-                    r"[a-z][a-z0-9_-]{0,63}", candidate
-                ):
-                    code = candidate
-            except (AttributeError, ValueError):
-                pass
-            error = errors.GatewayError(status, code)
-            if status == 403:
-                raise errors.PermissionDenied(str(error)) from None
-            raise error from None
-        return Response(status, content, headers)
-
-    @staticmethod
-    def _decode(method: str, path: str, response: Response) -> Any:
-        return _decode_route(path, response, _OPERATIONS[(method, path)])
-
     def request(
         self,
         method: str,
@@ -265,21 +183,15 @@ class HostBackend(RouteBackend):
         frame = self._frame(
             method, route, path, query, body if content is None else content
         )
-        return self._response(self.door.request(frame))
+        raw = self.door.request(json.dumps(frame, allow_nan=False))
+        return self._door_response(raw)
 
-    def _request(
-        self,
-        method: str,
-        path: str,
-        path_params: Mapping[str, Any],
-        query: Mapping[str, Any],
-        body: Any,
-        timeout: float | None,
-    ) -> Any:
-        reply = self.request(
-            method, path, path=path_params, query=query, body=body, timeout=timeout
-        )
-        return self._decode(method, path, reply)
+    def _door_response(self, text: str) -> Response:
+        try:
+            raw = json.loads(text)
+        except (ValueError, TypeError):
+            raise errors.ProtocolError("malformed host reply") from None
+        return self._response(raw)
 
     async def _door(self, member: str, *args: Any) -> Any:
         if not hasattr(self.door, "async_start"):
@@ -308,21 +220,8 @@ class HostBackend(RouteBackend):
         frame = self._frame(
             method, route, path, query, body if content is None else content
         )
-        return self._response(await self._door("request", frame))
-
-    async def _arequest(
-        self,
-        method: str,
-        path: str,
-        path_params: Mapping[str, Any],
-        query: Mapping[str, Any],
-        body: Any,
-        timeout: float | None,
-    ) -> Any:
-        reply = await self.arequest(
-            method, path, path=path_params, query=query, body=body, timeout=timeout
-        )
-        return self._decode(method, path, reply)
+        raw = await self._door("request", json.dumps(frame, allow_nan=False))
+        return self._door_response(raw)
 
     def call(self, op: str, args: Args, binding: Binding) -> Any:
         self._admit(op)

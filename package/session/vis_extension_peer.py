@@ -254,6 +254,8 @@ class Extension:
     def __init__(self):
         self.ready = False
         self.bind_started = False
+        self.backend = None
+        self.owner = None
         self.tools = None
         self.callbacks = {}
         self.package = None
@@ -261,6 +263,7 @@ class Extension:
     def bind(self, request):
         path = entry_file(request["package_dir"], request["implementation"])
         declaration = request["declaration"]
+        self.owner = declaration.get("name")
         problems = check_source(path, declaration)
         if problems:
             raise Fault("missing-tool", problems[0])
@@ -268,9 +271,14 @@ class Extension:
         paths = source_paths(root)
         activate_dependencies(request)
         sys.path.insert(0, str(Path(__file__).resolve().with_name("sdk")))
+        from blockether.vis._backend._extension_services import ServiceBackend
         from blockether.vis._declare import discover
         from blockether.vis._extension_bindings import PackageBindings, current
+        from blockether.vis._logging import install as install_logging
         from blockether.vis.errors import ExtensionNotFound
+
+        self.backend = ServiceBackend()
+        install_logging()
 
         # Keep the bundled SDK ahead of admitted package import roots.
         sys.path[1:1] = [str(path.parent), *(str(root / name) for name in paths)]
@@ -358,7 +366,8 @@ class Extension:
             self.bind_started = True
             return self.bind(request)
         if self.tools is not None and operation == "call":
-            return self.call(request, host_call)
+            with self.backend.activate(self.owner, request, host_call):
+                return self.call(request, host_call)
         raise Fault(
             "unsupported", "This operation is not available in this worker state."
         )
