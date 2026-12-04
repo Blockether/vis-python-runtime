@@ -10,7 +10,7 @@ Open == s.link = "open"
 
 Init ==
     s = [block |-> 0, phase |-> "idle", link |-> "open",
-         pendingCancel |-> 0, queuedCancel |-> FALSE, cancelled |-> FALSE,
+         pendingCancels |-> {}, queuedCancel |-> FALSE, cancelled |-> FALSE,
          badStart |-> FALSE, badTarget |-> FALSE, result |-> "none",
          future |-> "none", replyId |-> 0, caller |-> 0,
          shellWaitValid |-> TRUE, laneOp |-> "none", earlyLaneOp |-> FALSE,
@@ -24,9 +24,9 @@ QueueEval ==
 
 BeginWith(honorCancel) ==
     /\ Open /\ s.phase = "queued"
-    /\ LET skip == honorCancel /\ s.pendingCancel = s.block
+    /\ LET skip == honorCancel /\ s.block \in s.pendingCancels
        IN s' = [s EXCEPT !.phase = IF skip THEN "return" ELSE "run",
-                         !.pendingCancel = 0, !.badStart = @ \/ (~skip /\ s.queuedCancel),
+                         !.pendingCancels = @ \ {s.block}, !.badStart = @ \/ (~skip /\ s.queuedCancel),
                          !.result = IF skip THEN "cancelled" ELSE "none"]
 
 Begin == BeginWith(TRUE)
@@ -35,8 +35,9 @@ CancelWith(id, matchTarget) ==
     /\ Open
     /\ IF Running /\ matchTarget
        THEN s' = [s EXCEPT !.cancelled = TRUE, !.badTarget = @ \/ id # s.block]
-       ELSE s' = [s EXCEPT !.pendingCancel = id,
-                           !.queuedCancel = @ \/ (s.phase = "queued" /\ id = s.block)]
+       ELSE IF s.phase = "queued" /\ id = s.block
+            THEN s' = [s EXCEPT !.pendingCancels = @ \cup {id}, !.queuedCancel = TRUE]
+            ELSE UNCHANGED s
 
 Cancel ==
     /\ EvalLive

@@ -174,6 +174,38 @@
   (let [value (apply value! worker op fields)]
     (assoc value "stdout" (apply str (map #(get % "data") @(:output worker))))))
 
+(defn- queued-cancel!
+  "Hold the active eval at a host call while the reader handles queued cancels."
+  [{:keys [sequence] :as worker}]
+  (let [run (future
+              (let [send (fn [op fields]
+                           (let [id (swap! sequence inc)]
+                             (send! worker (assoc fields "id" id "op" op))
+                             id))
+                    read #(when-let [line (.readLine ^BufferedReader (:reader worker))]
+                            (json/read-str line))
+                    active (send "eval" {"block" "hold" "source" "sample_answer('hold')"})
+                    call (read)
+                    queued (send "eval" {"block" "queued" "source" "print('Queued source ran.')"})
+                    cancelled (send "cancel" {"call" "queued"})
+                    unrelated (send "cancel" {"call" "unused"})]
+                (is (= "hold" (get call "call")))
+                (is (= {"id" cancelled "value" {}} (read)))
+                (is (= {"id" unrelated "value" {}} (read)))
+                (send! worker {"id" (get call "id") "value" nil})
+                (is (= active (get (read) "id")))
+                (loop [output []]
+                  (let [frame (read)]
+                    (if (= "output" (get frame "event"))
+                      (recur (conj output frame))
+                      (do (is (empty? output))
+                          (is (= queued (get frame "id")))
+                          (is (= "cancelled" (get-in frame ["value" "error" "code"])))
+                          (is (true? (get-in frame ["value" "settled"])))))))))]
+    (try
+      (is (not= ::timeout (deref run 10000 ::timeout)))
+      (finally (future-cancel run)))))
+
 (defn- stage-session-interpreter!
   [native library interpreter windows?]
   (doseq [[name file] [[(Native/libraryName) library] ["python" interpreter]]]
@@ -327,6 +359,7 @@
                                          "  except Exception as e: print(e.vis_data['code'])\n"
                                          "t = threading.Thread(target=outside_block); t.start(); t.join()"))
                             "stdout")))
+                (queued-cancel! worker)
                 (is (= {} (value! worker "bind_tools" "add" [] "remove" ["sample/answer"])))
                 (is (= "False\n"
                        (get (value-with-output! worker "eval" "block" "five" "source"

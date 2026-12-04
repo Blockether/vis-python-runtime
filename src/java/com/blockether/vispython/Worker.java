@@ -154,7 +154,7 @@ public final class Worker {
     try (SocketChannel channel = SocketChannel.open(UnixDomainSocketAddress.of(socket))) {
       Peer peer = new Peer(channel);
       var session = new RuntimeSession(root.toAbsolutePath(), scratch.toAbsolutePath(), peer);
-      peer.pumpSession(session::answer);
+      peer.pumpSession(session);
     }
   }
 
@@ -205,10 +205,26 @@ public final class Worker {
       return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of("check_source", "session_context", "session_services", "prompt_sections")));
     }
 
-    private Map<String, Object> eval(Map<String, Object> message) {
-      if (!ready || !(message.get("source") instanceof String source)
+    void enqueueEval(ExecutorService lane, Map<String, Object> message) {
+      if (!(message.get("source") instanceof String source)
           || !(message.get("block") instanceof String blockId) || blockId.isBlank()) {
-        return Map.of("error", fault("invalid_eval", "Send hello before eval and supply block and source."));
+        lane.execute(() -> peer.answerSession(ignored -> invalidEval(), message));
+      } else if (!evaluation.enqueue(blockId)) {
+        peer.answerSession(ignored -> RuntimeSessionTools.failure(
+            "duplicate_block", "An eval with this block ID is already queued or active."), message);
+      } else {
+        lane.execute(() -> peer.answerSession(ignored -> eval(blockId, source), message));
+      }
+    }
+
+    private static Map<String, Object> invalidEval() {
+      return Map.of("error", fault("invalid_eval", "Send hello before eval and supply block and source."));
+    }
+
+    private Map<String, Object> eval(String blockId, String source) {
+      if (!ready) {
+        evaluation.discard(blockId);
+        return invalidEval();
       }
       return tools.withBlock(blockId, () -> evaluation.eval(SESSION, blockId, source, peer::send));
     }
@@ -216,7 +232,6 @@ public final class Worker {
     Map<String, Object> answer(Map<String, Object> message) {
       return switch (text(message.get("op"))) {
         case "hello" -> hello(message);
-        case "eval" -> eval(message);
         case "check_source" -> ready ? RuntimeSessionSource.check(SESSION, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "prompt_sections" -> ready ? RuntimeSessionPrompt.sections(root, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "cancel" -> evaluation.cancel(message);
@@ -422,7 +437,7 @@ public final class Worker {
     }
 
     /** The reader settles reverse calls while the session lane runs guest code. */
-    void pumpSession(Function<Map<String, Object>, Map<String, Object>> handle) throws IOException {
+    void pumpSession(RuntimeSession session) throws IOException {
       ExecutorService lane = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "vis-runtime-session");
         thread.setDaemon(true);
@@ -437,8 +452,9 @@ public final class Worker {
           Map<String, Object> message = Json.object(line);
           switch (text(message.get("op"))) {
             case "" -> completeReply(message);
-            case "cancel" -> answerSession(handle, message);
-            default -> lane.execute(() -> answerSession(handle, message));
+            case "cancel" -> answerSession(session::answer, message);
+            case "eval" -> session.enqueueEval(lane, message);
+            default -> lane.execute(() -> answerSession(session::answer, message));
           }
         }
       } finally {

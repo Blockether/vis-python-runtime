@@ -11,9 +11,9 @@ Python paths are under `resources/vis-python/`.
 
 | Action | Code | Rule |
 |---|---|---|
-| `QueueEval`, `QueueLaneOp` | `Worker.java`, `Peer.pumpSession`, `RuntimeSession.answer`, and `RuntimeSession.eval` | After hello, a valid eval goes to the single-thread executor. Capture and stop use the same executor. Cancel and host replies do not wait in this queue. |
-| `Begin` | `RuntimeSessionEval.java`, `eval`; `RuntimeSessionTools.java`, `withBlock` | Take and clear `pendingCancel` under the lifecycle lock. If its ID matches, return `cancelled` without running the source. Otherwise publish the active block and run its source. |
-| `Cancel` | `Worker.java`, `Peer.pumpSession`; `RuntimeSessionEval.java`, `cancel` | The reader accepts a string call ID. Under the lifecycle lock, it marks and tries to interrupt the block only if the active ID matches. If it finds no match on the first attempt, it stores the ID in `pendingCancel`. |
+| `QueueEval`, `QueueLaneOp` | `Worker.java`, `Peer.pumpSession`, `RuntimeSession.enqueueEval`, and `RuntimeSessionEval.enqueue` | The reader records each admitted block ID before it sends the eval to the single-thread executor. Capture and stop use the same executor. Cancel and host replies do not wait in this queue. |
+| `Begin` | `RuntimeSessionEval.java`, `eval`; `RuntimeSessionTools.java`, `withBlock` | Remove this block ID from the queue under the lifecycle lock. If it is marked, return `cancelled` without running the source. Otherwise publish the active block and run its source. |
+| `Cancel` | `Worker.java`, `Peer.pumpSession`; `RuntimeSessionEval.java`, `cancel` | The reader accepts a string call ID. Under the lifecycle lock, it marks and tries to interrupt the block only if the active ID matches. If the ID is queued instead, it marks that entry. An unknown ID has no effect. |
 | `Request` | `vis_session_shell.py`, `_seconds`, `_bindings`, and `wrap`; `vis_session_services.py`, `wrap`; `vis_session.py`, `_wrapper`; `RuntimeSessionTools.java`, `call`; `Worker.java`, `Peer.requestFrame` | The shell shim checks the wait time before it passes the arguments to the session wrapper. The wrapper sends a bound tool call. Java checks that the call has the active block ID, adds a new request ID, and waits for a reply. |
 | `Receive` | `Worker.java`, `Peer.pumpSession` and `Peer.completeReply` | A frame with no operation can complete a pending future only if its number finds that future in the map. A reply with an unknown ID does not change it. |
 | `Resume` | `Worker.java`, `Peer.requestFrame`; `RuntimeSessionTools.java`, `call`; `vis_session.py`, `_wrapper`; `vis_session_services.py`, `wrap` | The future yields the reply and the pending entry is removed. The Python wrapper returns a value or raises the tool error. The model permits either to continue into block cleanup; the block can also catch the error. |
@@ -26,10 +26,11 @@ Python paths are under `resources/vis-python/`.
 ## Assumptions and bounds
 
 - Start after a valid hello with one bound service and valid eval frames. Use
-  two evals with distinct block IDs. In the normal config the host submits one
-  eval at a time and sends only a cancel for that eval before the lane starts
-  it. The model also permits an unrelated cancel while eval runs or returns.
-  The value `3` is an unrelated cancel ID.
+  two evals with distinct block IDs. For each eval the model permits a cancel
+  before it starts, while it runs, and after it returns. The value `3` is an
+  unrelated cancel ID, which can also arrive in each of these states. The model
+  does not track a separate eval while the current eval is active; a busy lane
+  holds the queued eval in the `queued` state for the cancel interleaving.
 - At most one reverse request per block. The model uses the originating block
   number in place of each fresh request ID. It uses caller `0` for an unscoped
   call. Other admission checks in `RuntimeSessionTools.call` are assumed to
@@ -67,20 +68,16 @@ Python paths are under `resources/vis-python/`.
 | `LaneOpsFollowEvalReply` | Capture and orderly stop do not overtake an eval already in the lane. | `skipSerialLane`: run a queued lane operation without waiting for the eval. |
 | `CloseFailsPending` | After the reader's cleanup, a host future is not still waiting for a reply. | None. |
 
-## Fault with an extra cancel
+## Regression with an extra cancel
 
-`faults/SessionBlock_overwrittenCancel.cfg` allows an unrelated cancel before
-an already queued eval starts. `RuntimeSessionEval.cancel` has one
-`pendingCancel` slot. A second cancel for an unrelated ID replaces the first
-one. Both cancels return empty success, but the eval sees only the unrelated ID
-and starts. The fault uses the same worker actions as the normal config.
+The normal config permits an unrelated cancel before a queued eval starts.
+`faults/SessionBlock_overwrittenCancel.cfg` restores the old fault: a cancel
+for an unrelated ID replaces the mark for the queued ID. This trace must fail
+`QueuedCancelPreventsStart`.
 
-To reproduce with a direct package worker, bind a test host service. Start
-block A and withhold the reply to its host call so that the session lane stays
-busy. Send an eval for block B with source `print("B ran")`. Send `cancel` for B,
-then send `cancel` for an unused ID, and wait for both acknowledgments. Reply
-to the host call for A. B prints `B ran` and returns success instead of
-`cancelled`. The normal Vis adapter sends a cancel for its current eval and
-retires the worker; it does not use this sequence.
+The worker test holds block A at a host call, sends eval B, cancels B and then
+cancels an unused ID. Both cancel requests return empty success. After A
+resumes, B returns `cancelled` without output. Vis sends only one eval at a
+time and retires the worker after it cancels that eval.
 
 Run `scripts/check-tla --only SessionBlock` from the runtime root.

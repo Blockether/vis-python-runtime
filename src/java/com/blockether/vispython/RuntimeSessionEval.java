@@ -1,6 +1,7 @@
 package com.blockether.vispython;
 
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,7 +14,19 @@ final class RuntimeSessionEval {
   private static final int OUTPUT_FRAMES = 1024;
   private final Object lifecycle = new Object();
   private volatile Block active;
-  private String pendingCancel;
+  private final Map<String, Boolean> queued = new HashMap<>();
+
+  boolean enqueue(String id) {
+    synchronized (lifecycle) {
+      return (active == null || !active.id.equals(id)) && queued.putIfAbsent(id, false) == null;
+    }
+  }
+
+  void discard(String id) {
+    synchronized (lifecycle) {
+      queued.remove(id);
+    }
+  }
 
   private static final class Block {
     final String id;
@@ -53,9 +66,7 @@ final class RuntimeSessionEval {
       Consumer<Map<String, Object>> send) {
     Block block = new Block(id, send);
     synchronized (lifecycle) {
-      boolean wasCancelled = id.equals(pendingCancel);
-      pendingCancel = null;
-      if (wasCancelled) return cancelled();
+      if (Boolean.TRUE.equals(queued.remove(id))) return cancelled();
       active = block;
     }
     String error;
@@ -94,7 +105,7 @@ final class RuntimeSessionEval {
       synchronized (lifecycle) {
         Block block = active;
         if (block == null || !block.id.equals(id)) {
-          if (attempt == 0) pendingCancel = id;
+          if (attempt == 0) queued.replace(id, true);
           break;
         }
         block.cancelled = true;
