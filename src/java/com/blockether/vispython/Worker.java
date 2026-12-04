@@ -200,7 +200,7 @@ public final class Worker {
               ? evaluation.output(block, payload) : tools.call(session, block, tool, payload));
       Interpreter.exec(SESSION, "__import__('vis_runtime')._PACKAGE_OUTPUT = True");
       ready = true;
-      return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of("check_source", "session_context")));
+      return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of("check_source", "session_context", "session_services")));
     }
 
     private Map<String, Object> eval(Map<String, Object> message) {
