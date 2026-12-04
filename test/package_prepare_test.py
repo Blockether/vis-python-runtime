@@ -1,0 +1,160 @@
+"""Exercise the staged peer with the bundled interpreter and uv."""
+
+import hashlib
+import json
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from contextlib import contextmanager
+from pathlib import Path
+
+ARGV = [sys.executable, "-I", "-B", sys.argv.pop(1)]
+ENTRY = {"implementation": "entry.py", "declaration": {"tools": [{"id": "version"}]}}
+
+
+def tool(operation, **request):
+    reply = subprocess.run([*ARGV, operation], capture_output=True, check=True, timeout=30,
+                           text=True, input=json.dumps({**ENTRY, **request}))
+    return json.loads(reply.stdout)
+
+
+def fixture(root, version, extra=None):
+    wheel = root / "wheelhouse" / f"vis_wheel_fixture-{version}-py3-none-any.whl"
+    wheel.parent.mkdir(parents=True, exist_ok=True)
+    meta = f"vis_wheel_fixture-{version}.dist-info"
+    files = {
+        "vis_wheel_fixture.py": f"VERSION = {version!r}\n",
+        f"{meta}/WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        f"{meta}/METADATA": f"Metadata-Version: 2.1\nName: vis-wheel-fixture\nVersion: {version}\n",
+        f"{meta}/entry_points.txt": "[console_scripts]\nnot-shipped = vis_wheel_fixture:main\n",
+    }
+    files.update(extra or {})
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for path, data in files.items():
+            archive.writestr(path, data)
+        archive.writestr(f"{meta}/RECORD", "".join(f"{name},,\n" for name in [*files, f"{meta}/RECORD"]))
+    (root / "requirements.lock").write_text(
+        f"# Local fixture\nvis-wheel-fixture=={version} \\\n"
+        f"    --hash=sha256:{hashlib.sha256(wheel.read_bytes()).hexdigest()}\n")
+    (root / "entry.py").write_text(
+        "import vis_wheel_fixture\ndef version(): return vis_wheel_fixture.VERSION\n")
+    return wheel
+
+
+def prepare(root, stage):
+    out = stage / "out"
+    cache = stage / "cache"
+    out.mkdir(parents=True)
+    cache.mkdir()
+    return tool("prepare", snapshot=str(root), out_dir=str(out), cache_dir=str(cache))
+
+
+def contents(root):
+    return {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
+@contextmanager
+def worker(root, prepared, address):
+    with socket.socket(socket.AF_UNIX) as server:
+        server.settimeout(10)
+        server.bind(str(address))
+        server.listen(1)
+        with subprocess.Popen([*ARGV, "worker", str(address)]) as process:
+            try:
+                connection, _ = server.accept()
+                with connection, connection.makefile("rb") as stream:
+                    connection.settimeout(10)
+
+                    def send(operation, **request):
+                        connection.sendall(json.dumps({"id": 1, "op": operation, **request}).encode() + b"\n")
+                        return json.loads(stream.readline())
+
+                    assert send("hello", role="extension", protocol_version=1) == {
+                        "id": 1, "value": {"protocol_version": 1, "capabilities": []}}
+                    assert send("bind", package_dir=str(root), prepared=prepared, **ENTRY) == {
+                        "id": 1, "value": {"bound": ["version"]}}
+                    yield lambda: send("call", kind="tool", target="version", arguments={})["value"]
+                    assert send("stop") == {"id": 1, "value": None}
+                assert process.wait(timeout=10) == 0
+            finally:
+                if process.poll() is None:
+                    process.kill()
+
+
+class PrepareTest(unittest.TestCase):
+    def test_locked_artifact_is_repeatable_and_does_not_change_source(self):
+        with tempfile.TemporaryDirectory() as work:
+            base = Path(work)
+            root = base / "source"
+            wheel = fixture(root, "1.0.0")
+            before = contents(root)
+            self.assertEqual(tool("inspect", root=str(root)), {"ok": True, "problems": []})
+            self.assertEqual(tool("files", root=str(root)), {
+                "ok": True, "paths": ["entry.py", "requirements.lock", f"wheelhouse/{wheel.name}"]})
+            expected = {"ok": True, "prepared": {"site": "deps"}, "artifacts": ["deps"]}
+            self.assertEqual(prepare(root, base / "a"), expected)
+            self.assertEqual(prepare(root, base / "b"), expected)
+            self.assertEqual(contents(root), before)
+            install = contents(base / "a/out/deps")
+            self.assertEqual(install, contents(base / "b/out/deps"))
+            self.assertIn(Path("vis_wheel_fixture.py"), install)
+            for path, data in install.items():
+                self.assertNotIn(path.parts[0], {"bin", "Scripts"})
+                self.assertNotIn(str(base).encode(), data)
+
+    def test_refuses_unlocked_and_unsafe_inputs(self):
+        with tempfile.TemporaryDirectory() as work:
+            base = Path(work)
+            root = base / "source"
+            wheel = fixture(root, "1.0.0")
+            lock = root / "requirements.lock"
+            valid = lock.read_text()
+            for line in ("vis-wheel-fixture>=1", "-r /tmp/other.lock", "--find-links https://example.org/",
+                         "vis-wheel-fixture @ file:///tmp/fake.whl"):
+                with self.subTest(line=line):
+                    lock.write_text(valid + line + "\n")
+                    self.assertTrue(tool("inspect", root=str(root))["problems"])
+                    self.assertEqual(tool("files", root=str(root))["error"]["code"], "invalid-lock")
+            lock.write_text(valid)
+            wheel.write_bytes(wheel.read_bytes() + b"tampered")
+            self.assertEqual(prepare(root, base / "bad-hash")["error"]["code"], "wheel-install")
+            wheel.unlink()
+            fixture(root, "2.0.0")
+            lock.write_text(valid)
+            self.assertEqual(prepare(root, base / "missing-version")["error"]["code"], "wheel-install")
+            fixture(root, "2.0.0", {"external.pth": "/tmp/outside\n"})
+            self.assertEqual(prepare(root, base / "pth")["error"]["code"], "invalid-wheel")
+            (root / "wheelhouse/source.tar.gz").touch()
+            self.assertEqual(tool("files", root=str(root))["error"]["code"], "invalid-lock")
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no extension worker command.")
+    def test_relocated_snapshots_restart_and_workers_do_not_share_imports(self):
+        # Short Unix socket paths also work under macOS.
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="vis-wheel-") as work:
+            base = Path(work)
+            prepared = []
+            for version in ("1.0.0", "2.0.0"):
+                root = base / f"source-{version}"
+                stage = base / f"stage-{version}"
+                fixture(root, version)
+                result = prepare(root, stage)
+                self.assertTrue(result["ok"], result)
+                for artifact in result["artifacts"]:
+                    shutil.copytree(stage / "out" / artifact, root / artifact)
+                shutil.rmtree(stage)
+                shutil.rmtree(root / "wheelhouse")
+                relocated = root.rename(base / version)
+                prepared.append((relocated, result["prepared"]))
+            with worker(*prepared[0], base / "a.sock") as v1:
+                with worker(*prepared[1], base / "b.sock") as v2:
+                    self.assertEqual((v1(), v2(), v1()), ("1.0.0", "2.0.0", "1.0.0"))
+            with worker(*prepared[0], base / "restart.sock") as v1:
+                self.assertEqual(v1(), "1.0.0")
+
+
+if __name__ == "__main__":
+    unittest.main()
