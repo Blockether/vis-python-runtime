@@ -1,5 +1,7 @@
 """Canonical JSON Schemas validate payloads, not parallel vocabulary catalogs."""
 
+from __future__ import annotations
+
 import ast
 import asyncio
 import inspect

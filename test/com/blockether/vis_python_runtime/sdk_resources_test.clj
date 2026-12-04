@@ -4,8 +4,7 @@
 
 (deftest sdk-resources
   (is (= (slurp "sdk/pyproject.toml") (slurp (io/resource "vis-sdk/project.toml"))))
-  (is (= (slurp "resources/vis-host-python/ls.py")
-         (slurp (io/resource "vis-host-python/ls.py"))))
+  (is (= (slurp "resources/vis-host-python/ls.py") (slurp (io/resource "vis-host-python/ls.py"))))
   (let [path "blockether/vis/__init__.py"]
     (is (= (slurp (io/resource path))
            (slurp (io/resource (str "vis-session-package/sdk/" path)))))))

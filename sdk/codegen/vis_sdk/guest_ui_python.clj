@@ -6,7 +6,8 @@
 
 (def ^:dynamic *vis-source* nil)
 
-(defn- schema-document [name]
+(defn- schema-document
+  [name]
   (with-open [reader (io/reader (io/file *vis-source*
                                          "packages/vis-contract/resources/vis-contract/schema"
                                          (str name ".json")))]
@@ -16,17 +17,20 @@
 
 (defn- components [] (get-in (definitions) ["component" "oneOf"]))
 
-(defn builders []
+(defn builders
+  []
   (->> (concat (components) (vals (definitions)))
        (mapcat #(get % "x-vis-builder"))
        (sort-by #(get % "name"))
        vec))
 
-(defn builder-notes []
+(defn builder-notes
+  []
   (with-open [reader (io/reader (io/file *vis-source* "resources/vis-guest/python.json"))]
     (get (json/read-json reader) "builder_notes")))
 
-(defn- documented-builders []
+(defn- documented-builders
+  []
   (let [notes (builder-notes)]
     (mapv (fn [row]
             (if-let [note (get notes (get row "name"))]
@@ -547,32 +551,24 @@
 
 (defn- assembly-expr
   [row value]
-  (cond (and (string? value) (str/starts-with? value "$"))
-        (subs value 1)
-
-        (and (map? value) (contains? value "fixed"))
-        (python-value (get-in row ["fixed" (get value "fixed")]))
-
+  (cond (and (string? value) (str/starts-with? value "$")) (subs value 1)
+        (and (map? value) (contains? value "fixed")) (python-value
+                                                       (get-in row ["fixed" (get value "fixed")]))
         (and (map? value) (contains? value "string"))
         (str "str(" (assembly-expr row (get value "string")) ")")
-
         (and (map? value) (contains? value "list"))
         (str "list(" (assembly-expr row (get value "list")) ")")
-
         (and (map? value) (contains? value "map"))
         (str "{"
-             (str/join ", " (map (fn [[key operand]]
-                                  (let [source (assembly-expr row operand)]
-                                    (if (= key "**")
-                                      (str "**" source)
-                                      (str (python-value key) ": " source))))
-                                (get value "map")))
+             (str/join
+               ", "
+               (map (fn [[key operand]]
+                      (let [source (assembly-expr row operand)]
+                        (if (= key "**") (str "**" source) (str (python-value key) ": " source))))
+                    (get value "map")))
              "}")
-
-        (map? value)
-        (throw (ex-info "Unknown builder assembly operand."
-                        {:name (get row "name") :operand value}))
-
+        (map? value) (throw (ex-info "Unknown builder assembly operand."
+                                     {:name (get row "name") :operand value}))
         :else (python-value value)))
 
 (defn- assembly-lines
@@ -584,12 +580,19 @@
         (map expr args)
 
         prefix
-        (cond last? "    return " (seq binding) (str "    " binding " = ") :else "    ")]
+        (cond last? "    return "
+              (seq binding) (str "    " binding " = ")
+              :else "    ")]
+
     (case op
       "request_fields"
       [(str "    " binding ": dict[str, Any] = {str(k): v for k, v in " a ".items()}")
-       (let [head (str "    " binding ".update(")
-             line (str head b ")")]
+       (let [head
+             (str "    " binding ".update(")
+
+             line
+             (str head b ")")]
+
          (if (<= (count line) 88) line (str head "\n        " b "\n    )")))]
 
       "put_text"
@@ -618,9 +621,11 @@
 
 (defn- assembly-body
   [row steps]
-  (str/join "\n" (mapcat (fn [index step]
-                           (assembly-lines row (= index (dec (count steps))) step))
-                         (range) steps)))
+  (str/join "\n"
+            (mapcat (fn [index step]
+                      (assembly-lines row (= index (dec (count steps))) step))
+                    (range)
+                    steps)))
 
 (defn- builder-source
   [{:strs [name doc delegate python_call] :as row}]
@@ -630,8 +635,8 @@
     (str (comma-list (str "def " (fn-name row) "(") (parameter-list row) (str ") -> " returns ":"))
          "\n" (doc-source doc)
          "\n" (if-let [steps (get python_call "assembly")]
-                  (assembly-body row steps)
-                  (builder-body row)))))
+                (assembly-body row steps)
+                (builder-body row)))))
 
 (defn python-source
   "Return the Python module with the typed UI builders."
@@ -660,6 +665,7 @@
   (binding [*vis-source* source]
     (let [output (io/file "sdk/src/blockether/vis/_ui_generated.py")
           text (python-source)]
+
       (if check
         (when-not (= text (slurp output))
           (throw (ex-info "The SDK UI module is stale." {:path (str output)})))

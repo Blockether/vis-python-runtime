@@ -15,7 +15,6 @@ from blockether.vis import Client, Session, errors
 from blockether.vis._contracts import definition
 
 _HANDSHAKE = definition("gateway", "handshake")["properties"]
-_SRC = str(Path(__file__).resolve().parents[1] / "src")
 
 # A gateway with the routes that the service and a client lease use. Each start
 # adds a line to `starts`, so a test can count the gateways.
@@ -197,10 +196,9 @@ def test_concurrent_ensure_starts_one_gateway(gateway):
         f"client = Client.local(executable={command!r}, home={str(home)!r}); "
         f"client.connect(); print((Path({str(home)!r}) / 'gateway.json').read_text())"
     )
-    env = {**os.environ, "PYTHONPATH": _SRC}
     callers = [
         subprocess.Popen(
-            [sys.executable, "-c", code], env=env, stdout=subprocess.PIPE, text=True
+            [sys.executable, "-c", code], stdout=subprocess.PIPE, text=True
         )
         for _ in range(4)
     ]

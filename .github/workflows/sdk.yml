@@ -43,4 +43,8 @@ jobs:
         with:
           cli: latest
       - run: python3 sdk/vis_source.py target/vis-sdk-inputs
-      - run: clojure -M:ui:test -n vis-sdk.guest-ui-python-test
+      - run: clojure -T:build javac
+      - run: >-
+          clojure -M:ui:test -d sdk/codegen -d test
+          -n vis-sdk.guest-ui-python-test
+          -n com.blockether.vis-python-runtime.sdk-resources-test

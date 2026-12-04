@@ -9,6 +9,7 @@
           source (ui/python-source)
           card (first (filter #(str/starts-with? % "_ui_canvas_card(")
                               (str/split source #"(?m)^def ")))]
+
       (doseq [path (keys (ui/builder-notes))]
         (is (contains? paths path)))
       (is (= 1 (count (re-seq #"`kind`, `url`, and `alt`" card))))
