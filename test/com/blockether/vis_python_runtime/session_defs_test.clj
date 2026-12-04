@@ -47,6 +47,57 @@
   (runtime/exec! session (str "__vis_snapshot_text__ = " (json/write-str src :escape-slash false)))
   (harness/ev session "__vis_restore_defs__(__vis_snapshot_text__)"))
 
+(clojure.test/deftest snapshot-keeps-other-names-when-a-module-has-no-import
+  (let [written
+        (harness/block-session)
+
+        fresh
+        (harness/block-session)]
+
+    (is (= "ready"
+           (ran written
+                (str "from types import ModuleType\n"
+                     "bad_module = ModuleType('not a module')\n"
+                     "def kept(): return 42\nprint('ready')"))))
+    (restore! fresh (snapshot written))
+    (is (= "42" (ran fresh "print(kept())")))
+    (is (str/includes? (harness/ev fresh "__vis_restore_report__['lost']['bad_module']")
+                       "cannot be imported"))))
+
+(clojure.test/deftest snapshot-keeps-other-names-when-a-reducer-exits
+  (let [written
+        (harness/block-session)
+
+        fresh
+        (harness/block-session)]
+
+    (is (= "ready"
+           (ran written
+                (str "class Broken:\n" "    def __reduce__(self): raise SystemExit()\n"
+                     "bad_value = Broken()\n" "def kept(): return 42\nprint('ready')"))))
+    (restore! fresh (snapshot written))
+    (is (= "42" (ran fresh "print(kept())")))
+    (is (str/includes? (harness/ev fresh "defs('bad_value')") "cannot be pickled"))))
+
+(clojure.test/deftest snapshot-keeps-other-names-at-the-utf8-cap
+  (let [written
+        (harness/block-session)
+
+        fresh
+        (harness/block-session)
+
+        code
+        (str "def big_helper():\n    # "
+             (apply str (repeat 1024 "界"))
+             "\n    return 0\ndef kept(): return 42\nvalue = bytes(111)\nprint('ready')")]
+
+    (is (= "ready" (ran written code)))
+    (let [text (harness/ev written "__vis_defs_snapshot__(3072)")]
+      (is (<= (alength (.getBytes ^String text "UTF-8")) 3072))
+      (restore! fresh text)
+      (is (= "(42, 111)" (ran fresh "print((kept(), len(value)))")))
+      (is (str/includes? (harness/ev fresh "defs('big_helper')") "snapshot size limit")))))
+
 (defn- across-processes
   "Run `setup` in one session, carry its snapshot into a FRESH one, and answer
    `{:snapshot :restored :stdout}` — exactly the move a host restart makes."
@@ -681,8 +732,7 @@
       (is (not (str/includes? listed "dumps"))))
     (testing "one name answers that helper's source"
       (is (str/includes? source "def widen(a, b=2):")))
-    (testing "a subscript is the same lookup as a call"
-      (is (= "True" subscripted)))
+    (testing "a subscript is the same lookup as a call" (is (= "True" subscripted)))
     (testing "a missing name suggests a bounded search instead of dumping the catalogue"
       (is (str/includes? missing "refused:"))
       (is (str/includes? missing "defs(pattern=")))))

@@ -5521,12 +5521,15 @@ def __vis_defs__(name=None, *, pattern=None, limit=20, offset=0, details=False):
         raise ValueError("defs: invalid regex pattern") from exc
     g = globals()
     live = __vis_user_defs__()
+    lost = (g.get("__vis_restore_report__") or {}).get("lost", {})
     if name is not None:
         fn = dict(live).get(name)
         if fn is None:
             entry = __vis_snapshot__()[1].get(name)
             if entry and entry[0] in ("variable", "class") and name in g:
                 return __vis_var_row__(name, g[name], entry[1])
+            if name in lost and name not in g:
+                return __vis_def_gist__(name, 80) + " | lost on restart: " + lost[name]
             raise NameError(
                 "defs: this session defined no function or variable named "
                 + repr(name[:80])
@@ -5557,6 +5560,9 @@ def __vis_defs__(name=None, *, pattern=None, limit=20, offset=0, details=False):
             or matcher.search(__vis_var_kind__(value))
         ):
             matches.append((n, value, "", status))
+    for n, reason in sorted(lost.items()):
+        if n not in g and (matcher is None or matcher.search(n)):
+            matches.append((n, None, reason, "lost on restart"))
     page = matches[offset : offset + limit]
     head = (
         f"{len(live)} function{'s' if len(live) != 1 else ''} and"
@@ -5567,13 +5573,16 @@ def __vis_defs__(name=None, *, pattern=None, limit=20, offset=0, details=False):
     if matcher is not None or offset or len(page) < len(matches):
         head += f" | {len(matches)} matches | {len(page)} shown (offset={offset})"
     rows = [head]
-    if not live and not variables:
+    if not live and not variables and not matches:
         rows.append(
             "nothing defined by this session yet — define a helper or keep a result"
             " in a variable to reuse it."
         )
     restored = g.get("__vis_restored_block__")
     for n, value, gist, status in page:
+        if status == "lost on restart":
+            rows.append("  " + __vis_def_gist__(n, 80) + " | lost on restart: " + gist)
+            continue
         if status is not None:
             row = "  " + __vis_def_gist__(n, 80) + ": " + __vis_var_kind__(value)
         else:
@@ -5981,7 +5990,11 @@ def __vis_note_dotted_imports__(tree):
                     paths.add(al.name)
 
 
-def __vis_snapshot__():
+# The host uses this ceiling for the UTF-8 snapshot, before storage or replay.
+__vis_snapshot_max_bytes__ = 8 * 1024 * 1024
+
+
+def __vis_snapshot__(max_bytes=__vis_snapshot_max_bytes__):
     # Source text that RE-CREATES this session's helpers, imports and variables
     # in a FRESH process, and for every session name it considered `(kind,
     # status)`: kind is import/function/class/variable, status is "saved" or why
@@ -6001,6 +6014,7 @@ def __vis_snapshot__():
     # costs ONLY itself — and is named in the file, so the restore can say so.
     import base64
     import inspect
+    import keyword
     import sys
     import weakref
 
@@ -6044,7 +6058,42 @@ def __vis_snapshot__():
     noted = g.get("__vis_dotted_imports__")
     for path in sorted(noted) if isinstance(noted, set) else ():
         dotted.setdefault(path.partition(".")[0], []).append(path)
-    for n, v in sorted(g.items()):
+    names = sorted((n, v) for n, v in g.items() if type(n) is str)
+
+    def size(text):
+        return len(text) if text.isascii() else len(text.encode("utf-8"))
+
+    # Set aside a bounded row for every name. A large definition must not use
+    # the space needed for a later name's omission record.
+    row_overhead = 160
+    space = (
+        max_bytes
+        - 256
+        - sum(
+            size(repr(n)) + row_overhead
+            for n, _ in names
+            if not n.startswith("__") and n not in prot and n not in boot
+        )
+    )
+    size_reason = "does not fit: reached the snapshot size limit"
+    forms = 0
+
+    def identifier(text):
+        return text.isidentifier() and not keyword.iskeyword(text)
+
+    def module_name_ok(text):
+        return isinstance(text, str) and all(identifier(p) for p in text.split("."))
+
+    def fits(text, extra=0, count=1):
+        nonlocal space, forms
+        needed = size(text) + extra + 1
+        if needed > space or forms + count > 10000:
+            return False
+        space -= needed
+        forms += count
+        return True
+
+    for n, v in names:
         if n.startswith("__") or n in prot or n in boot:
             # A runtime class or function INSIDE a value travels by NAME too. Pickle
             # would name this session's module, and a restored sandbox runs under
@@ -6058,22 +6107,30 @@ def __vis_snapshot__():
         # One name's failure — a metaclass hook that raises, a `__module__` that
         # is not a string — costs that name alone, named with its reason.
         try:
+            if not identifier(n):
+                entries[n] = ("variable", "is not a Python identifier")
+                continue
             if isinstance(v, module_type):
                 mod = getattr(v, "__name__", "")
-                if mod:
-                    imports.append(
-                        "import " + mod if mod == n else "import " + mod + " as " + n
-                    )
-                    # `import a.b.c` bound `a`: load `a.b.c` again with it.
-                    if mod == n:
-                        imports.extend(
-                            "import " + path
-                            for path in dotted.get(n, ())
-                            if isinstance(sys.modules.get(path), module_type)
-                        )
-                    refs.setdefault(__vis_builtins__.id(v), n)
-                    entries[n] = ("import", "saved")
+                if not module_name_ok(mod) or sys.modules.get(mod) is not v:
+                    entries[n] = ("import", "module cannot be imported")
                     continue
+                source = "import " + mod + ("" if mod == n else " as " + n)
+                if not fits(source):
+                    entries[n] = ("import", size_reason)
+                    continue
+                imports.append(source)
+                # `import a.b.c` bound `a`: load `a.b.c` again with it.
+                if mod == n:
+                    for path in dotted.get(n, ()):
+                        source = "import " + path
+                        if isinstance(sys.modules.get(path), module_type) and fits(
+                            source
+                        ):
+                            imports.append(source)
+                refs.setdefault(__vis_builtins__.id(v), n)
+                entries[n] = ("import", "saved")
+                continue
             code = __vis_def_code__(v)
             f = getattr(code, "co_filename", "") if code is not None else ""
             if isinstance(f, str) and f.startswith("<prog:"):
@@ -6082,7 +6139,11 @@ def __vis_snapshot__():
                     # Two names, ONE function: emit the source once. A name the chunk
                     # already binds needs no alias line at all.
                     if n not in bound_names:
-                        aliases.append(n + " = " + seen[key] + "\n")
+                        alias = n + " = " + seen[key] + "\n"
+                        if not fits(alias):
+                            entries[n] = ("function", size_reason)
+                            continue
+                        aliases.append(alias)
                     refs.setdefault(__vis_builtins__.id(v), n)
                     entries[n] = ("function", "saved")
                     continue
@@ -6098,6 +6159,10 @@ def __vis_snapshot__():
                     order = __vis_block_order__(f, code)
                     fmemo[n] = (v, code, chunk, order)
                 if chunk:
+                    extra = size("del " + chunk[1] + "\n") if chunk[1] not in g else 0
+                    if not fits(chunk[0], extra, 1 + (chunk[1] != n) + bool(extra)):
+                        entries[n] = ("function", size_reason)
+                        continue
                     seen[key] = n
                     bound_names.add(chunk[1])
                     funcs.append((order, chunk[0]))
@@ -6110,6 +6175,10 @@ def __vis_snapshot__():
                 body = __vis_class_source__(v, memo["blocks"])
                 chunk = __vis_chunk__(body, n) if body else None
                 if chunk:
+                    extra = size("del " + chunk[1] + "\n") if chunk[1] not in g else 0
+                    if not fits(chunk[0], extra, 1 + (chunk[1] != n) + bool(extra)):
+                        entries[n] = ("class", size_reason)
+                        continue
                     classes.append(chunk[0])
                     bound_names.add(chunk[1])
                     refs.setdefault(__vis_builtins__.id(v), n)
@@ -6123,16 +6192,22 @@ def __vis_snapshot__():
                 owner = sys.modules.get(mod)
                 if (
                     owner is not None
-                    and qual
-                    and "." not in qual
+                    and identifier(qual)
+                    and module_name_ok(mod)
                     and getattr(owner, "__file__", None)
                     and getattr(owner, qual, None) is v
                 ):
-                    imports.append(
-                        "from " + mod + " import " + qual
-                        if qual == n
-                        else "from " + mod + " import " + qual + " as " + n
+                    source = (
+                        "from "
+                        + mod
+                        + " import "
+                        + qual
+                        + ("" if qual == n else " as " + n)
                     )
+                    if not fits(source):
+                        entries[n] = ("import", size_reason)
+                        continue
+                    imports.append(source)
                     refs.setdefault(__vis_builtins__.id(v), n)
                     entries[n] = ("import", "saved")
                     continue
@@ -6145,8 +6220,11 @@ def __vis_snapshot__():
             known = kmemo.get(n)
             if known is not None and known[0] is v:
                 if known[1] is not None:
-                    consts.append(known[1])
-                    entries[n] = ("variable", "saved")
+                    if fits(known[1]):
+                        consts.append(known[1])
+                        entries[n] = ("variable", "saved")
+                    else:
+                        entries[n] = ("variable", size_reason)
                     continue
                 pending.append((n, v))
                 continue
@@ -6170,15 +6248,19 @@ def __vis_snapshot__():
                         ok = __vis_literal_ok__(rep)
                         lmemo[n] = (rep, ok)
                 if ok and __vis_plain__(v):
-                    consts.append(n + " = " + rep)
-                    entries[n] = ("variable", "saved")
+                    source = n + " = " + rep
+                    if fits(source):
+                        consts.append(source)
+                        entries[n] = ("variable", "saved")
+                    else:
+                        entries[n] = ("variable", size_reason)
                     if __vis_frozen__(v):
-                        kmemo[n] = (v, n + " = " + rep)
+                        kmemo[n] = (v, source)
                     continue
             if __vis_frozen__(v):
                 kmemo[n] = (v, None)
             pending.append((n, v))
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:
             entries[n] = (
                 "variable",
                 "cannot be saved ("
@@ -6218,7 +6300,9 @@ def __vis_snapshot__():
     for n, v in pending:
         kind = "class" if isinstance(v, type) else "variable"
         what = __vis_def_type__(v)
-        limit = min(__vis_value_limit__, budget)
+        overhead = size(repr(n)) + 6  # colon, quotes and separator
+        text_limit = max(0, (space - overhead) // 4 * 3)
+        limit = min(__vis_value_limit__, budget, text_limit)
         try:
             known = vmemo.get(n)
             if known is None or known[0] is not v:
@@ -6235,16 +6319,19 @@ def __vis_snapshot__():
                     blob = __vis_pickle_value__(v, refs, limit)
             if len(blob) > limit:
                 raise __vis_ValueTooLarge__()
+            frozen = known[3] if known is not None else __vis_frozen__(v)
         except __vis_ValueTooLarge__:
             entries[n] = (
                 kind,
                 what + " is over the 1 MiB limit for one saved value"
                 if limit == __vis_value_limit__
+                else size_reason
+                if limit == text_limit
                 else what + " does not fit: saved values reached their 4 MiB budget",
             )
             heavy.add(n)
             continue
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:
             entries[n] = (
                 kind,
                 what
@@ -6255,13 +6342,13 @@ def __vis_snapshot__():
             heavy.add(n)
             continue
         budget -= len(blob)
+        space -= 4 * ((len(blob) + 2) // 3) + overhead
         # A changed list or dict is pickled again, but the same bytes keep their text.
         if known is not None and known[1] == blob:
             values[n] = known[2]
         else:
             values[n] = base64.b64encode(blob).decode("ascii")
         entries[n] = (kind, "saved")
-        frozen = known[3] if known is not None else __vis_frozen__(v)
         vmemo[n] = (v, blob, values[n], frozen)
         if len(blob) >= __vis_heavy_bytes__:
             heavy.add(n)
@@ -6277,7 +6364,24 @@ def __vis_snapshot__():
         del memo["blocks"][b]
     # The values come in budget order, newest first, so the host spills the newest
     # large values first too.
-    unsaved = {n: status for n, (_kind, status) in entries.items() if status != "saved"}
+    unsaved = {
+        n: status if size(repr(status)) <= row_overhead - 4 else "could not be saved"
+        for n, (_kind, status) in entries.items()
+        if status != "saved"
+    }
+    # With enough names, even their omission rows do not fit. Keep as many
+    # names as possible, and say how many more rows the cap left out.
+    if space < 0 and not (imports or consts or classes or funcs or aliases or values):
+        room = max_bytes - 384
+        kept = {}
+        for n, status in unsaved.items():
+            needed = size(repr(n)) + size(repr(status)) + 4
+            if needed <= room:
+                kept[n] = status
+                room -= needed
+        if len(kept) != len(unsaved):
+            kept["<snapshot>"] = f"{len(unsaved) - len(kept)} more names did not fit"
+        unsaved = kept
     if not (imports or consts or classes or funcs or aliases or values or unsaved):
         return ("", entries)
     parts = [
@@ -6316,7 +6420,7 @@ def __vis_snapshot__():
     return ("\n".join(parts), entries)
 
 
-def __vis_defs_snapshot__():
+def __vis_defs_snapshot__(max_bytes=__vis_snapshot_max_bytes__):
     # The snapshot text the host writes after every block ("" = nothing to keep,
     # so the host drops a stale file). A name that disappeared since the last
     # snapshot was `del`eted: CPython frees it at once unless a reference cycle
@@ -6327,7 +6431,7 @@ def __vis_defs_snapshot__():
     import gc
     import weakref
 
-    text, entries = __vis_snapshot__()
+    text, entries = __vis_snapshot__(max_bytes)
     g = globals()
     memo = g.get("__vis_snapshot_memo__")
     heavy = memo.get("heavy") or () if isinstance(memo, dict) else ()
@@ -6385,7 +6489,7 @@ def __vis_split_snapshot__(src):
                 )
     if cut is None:
         return (values, unsaved, src)
-    return (values, unsaved, "".join(src.splitlines(True)[: cut - 1]))
+    return (values, unsaved, "\n".join(src.split("\n", cut - 1)[: cut - 1]) + "\n")
 
 
 def __vis_restore_defs__(src):
