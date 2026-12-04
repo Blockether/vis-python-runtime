@@ -219,9 +219,20 @@
               (is (= "invalid_hello"
                      (get-in (request! worker "hello" "role" "extension" "protocol_version" 1)
                              ["error" "code"])))
-              (is (= {"protocol_version" 1 "capabilities" []}
-                     (value! worker "hello" "role" "session" "protocol_version" 1 "limits" {})))
+              (let [hello (value! worker "hello" "role" "session" "protocol_version" 1 "limits" {})]
+                (is (= 1 (get hello "protocol_version")))
+                (is (contains? (set (get hello "capabilities")) "session_context")))
               (is (= "unsupported_op" (get-in (request! worker "exec") ["error" "code"])))
+              (is (= {} (value! worker "bind_data" "slots"
+                                {"session_context" {"session" {"workspace" {"root" (str root)}}
+                                                    "filesystem_roots" [{"name" "project_root_path"
+                                                                         "path" (str root)
+                                                                         "mode" "read-only"}]}})))
+              (is (= {"stdout" "" "settled" true}
+                     (value! worker "eval" "block" "context"
+                             "source" (str "assert isinstance(project_root_path, Path)\n"
+                                           "assert session.workspace.root == str(project_root_path)")
+                             "limits" {})))
               (is
                 (= {"stdout" "" "settled" true}
                    (value! worker "eval" "block" "one" "source" "n = list(range(6)); payload = b'x' * 2000000; print(len(n) * 7)"

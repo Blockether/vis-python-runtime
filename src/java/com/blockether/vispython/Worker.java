@@ -193,15 +193,14 @@ public final class Worker {
       Native.use(nativeRoot.resolve(Native.libraryName()).toString());
       Interpreter.initializeResolved(List.of(sources.toString()), home.toString(),
           scratch.resolve("pycache").toString(), null);
-      Interpreter.confine(List.of(root.toString()), List.of(scratch.toString()), null);
-      Interpreter.network(false, "This runtime package has no network access.");
+      RuntimeSessionContext.confine(root, scratch, message);
       Interpreter.installRuntime(SESSION);
       Interpreter.bindHostWithCall((session, block, tool, payload) ->
           (SESSION.equals(session) || session.isEmpty()) && RuntimeSessionEval.OUTPUT_TOOL.equals(tool)
               ? evaluation.output(block, payload) : tools.call(session, block, tool, payload));
       Interpreter.exec(SESSION, "__import__('vis_runtime')._PACKAGE_OUTPUT = True");
       ready = true;
-      return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of("check_source")));
+      return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of("check_source", "session_context")));
     }
 
     private Map<String, Object> eval(Map<String, Object> message) {
@@ -221,7 +220,7 @@ public final class Worker {
         case "capture" -> ready ? RuntimeSessionState.capture(SESSION) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "restore" -> ready ? RuntimeSessionState.restore(SESSION, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "bind_tools" -> ready ? tools.bind(message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
-        case "bind_data" -> ready ? RuntimeSessionData.bind(SESSION, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
+        case "bind_data" -> ready ? RuntimeSessionContext.bind(SESSION, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
         case "stop" -> Map.of("value", Map.of());
         default -> Map.of("error", fault("unsupported_op", "This session operation is not supported."));
       };

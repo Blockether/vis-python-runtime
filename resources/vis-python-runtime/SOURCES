@@ -9,5 +9,6 @@ vis-python/vis_code.py
 vis-python/vis_records.py
 vis-python/vis_runtime.py
 vis-python/vis_session.py
+vis-python/vis_session_context.py
 vis-python/vis_session_source.py
 vis-python/vis_snapshot.py
