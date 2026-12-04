@@ -29,8 +29,8 @@
     (is (= id (get reply "id")))
     reply))
 
-(defn- worker-test!
-  [argv request]
+(defn- with-worker!
+  [argv exercise!]
   (let [socket (str "/tmp/vis-ext-test-" (random-uuid))]
     (with-open [server (doto (ServerSocketChannel/open StandardProtocolFamily/UNIX)
                          (.bind (UnixDomainSocketAddress/of socket)))]
@@ -42,26 +42,12 @@
                               in (io/reader (Channels/newInputStream channel) :encoding "UTF-8")
                               out (io/writer (Channels/newOutputStream channel) :encoding "UTF-8")]
 
-                    (let [send! (partial exchange! in out)
-                          call {"op" "call"
-                                "kind" "tool"
-                                "target" "greet"
-                                "arguments" {"name" "Ada" "suffix" "."}}]
-
+                    (let [send! (partial exchange! in out)]
                       (is (= {"protocol_version" 1 "capabilities" []}
                              (get (send! 1 {"op" "hello" "role" "extension" "protocol_version" 1})
                                   "value")))
-                      (is (= {"bound" ["greet"]}
-                             (get (send! 2 (assoc request "op" "bind")) "value")))
-                      (is (= "Hello, Ada." (get (send! 3 call) "value")))
-                      (is (= "unknown-target"
-                             (get-in (send! 4 (assoc call "target" "hidden")) ["error" "code"])))
-                      (is (= "Hello, Ada!"
-                             (get (send! 5 (assoc call "arguments" {"name" "Ada"})) "value")))
-                      (is (= "extension-error"
-                             (get-in (send! 6 (assoc call "arguments" {"name" "Ada" "extra" 1}))
-                                     ["error" "code"])))
-                      (is (= {"id" 7 "value" nil} (send! 7 {"op" "stop"}))))))]
+                      (exercise! send!)
+                      (is (= {"id" 9 "value" nil} (send! 9 {"op" "stop"}))))))]
 
         (try (is (not= ::timeout (deref job 10000 ::timeout)))
              (is (.waitFor child 5 TimeUnit/SECONDS))
@@ -69,6 +55,43 @@
              (finally (when (.isAlive child) (.destroyForcibly child))
                       (future-cancel job)
                       (io/delete-file socket true)))))))
+
+(defn- plain-tool-test!
+  [argv request]
+  (with-worker!
+    argv
+    (fn [send!]
+      (let [call
+            {"op" "call" "kind" "tool" "target" "greet" "arguments" {"name" "Ada" "suffix" "."}}]
+        (is (= {"bound" ["greet"]} (get (send! 2 (assoc request "op" "bind")) "value")))
+        (is (= "Hello, Ada." (get (send! 3 call) "value")))
+        (is (= "unknown-target" (get-in (send! 4 (assoc call "target" "hidden")) ["error" "code"])))
+        (is (= "Hello, Ada!" (get (send! 5 (assoc call "arguments" {"name" "Ada"})) "value")))
+        (is (= "extension-error"
+               (get-in (send! 6 (assoc call "arguments" {"name" "Ada" "extra" 1}))
+                       ["error" "code"])))))))
+
+(defn- sdk-callback-test!
+  [argv request]
+  (with-worker! argv
+                (fn [send!]
+                  (let [call {"op" "call"
+                              "kind" "callback"
+                              "target" "slash_commands/hello"
+                              "arguments" {"args" ["Ada"]}}]
+                    (is (= "unsupported" (get-in (send! 2 call) ["error" "code"])))
+                    (is (= {"bound" ["slash_commands/hello"]
+                            "prompt" "Use names as strings."
+                            "grants" [{"path" (get request "package_dir")
+                                       "mode" "read"
+                                       "reason" "Read the greeting data."}]}
+                           (get (send! 3 (assoc request "op" "bind")) "value")))
+                    (is (= "Hello, Ada!" (get (send! 4 call) "value")))
+                    (is (= "unknown-target"
+                           (get-in (send! 5 (assoc call "kind" "tool")) ["error" "code"])))
+                    (is (= "unknown-target"
+                           (get-in (send! 6 (assoc call "target" "slash_commands/hidden"))
+                                   ["error" "code"])))))))
 
 (defbuilt-test
   extension-peer-test
@@ -116,9 +139,28 @@
                (str "def greet(person, /, *, suffix='!'): return f'Hello, {person}{suffix}'\n"
                     "def hidden(): return 'Not declared.'\n"))
          (when-not windows?
-           (worker-test! argv
-                         (assoc request
+           (let [request (assoc request
                            "package_dir" (str root)
-                           "prepared" {})))
+                           "prepared" {})]
+             (plain-tool-test! argv request)
+             (spit entry
+                   (str "from blockether.vis import Extension, errors, state\n"
+                        "from pathlib import Path\n"
+                        "try: state.get('probe')\n" "except errors.NotBound: pass\n"
+                        "else: raise AssertionError('Do not bind host services during load.')\n"
+                        "ext = Extension(prompt='Use names as strings.')\n"
+                        "ext.grant(Path(__file__).parent, reason='Read the greeting data.')\n"
+                        "@ext.slash('hello')\n"
+                        "async def hello(event): return f'Hello, {event[\"args\"][0]}!'\n"
+                        "def hidden(event): return None\n"))
+             (sdk-callback-test! argv
+                                 (assoc request
+                                   "declaration" {"contract_version" 2
+                                                  "name" "vis-greeter"
+                                                  "description" "Return a greeting."
+                                                  "implementations" {"python" "entry.py"}
+                                                  "tools" []
+                                                  "slash_commands" [{"name" "hello"
+                                                                     "handler" "hello"}]}))))
          (finally (doseq [path (reverse (file-seq root))]
                     (io/delete-file path true))))))

@@ -13,7 +13,9 @@ import sys
 import tempfile
 import tomllib
 from importlib.util import module_from_spec, spec_from_file_location
+from itertools import count
 from pathlib import Path
+from threading import get_ident
 
 MAX_SOURCE = 1024 * 1024
 MAX_FRAME = 48 * 1024 * 1024
@@ -253,6 +255,7 @@ class Extension:
         self.ready = False
         self.bind_started = False
         self.tools = None
+        self.callbacks = {}
         self.package = None
 
     def bind(self, request):
@@ -293,10 +296,16 @@ class Extension:
                 raise Fault(
                     "missing-tool", "Bind the declared package with Extension()."
                 )
-            sdk_extension._declaration()
-            self.package = package
-            self.tools = dict.fromkeys(package.tool_targets())
-            return {"bound": list(self.tools)}
+            _, handlers = sdk_extension._declaration()
+            reply = sdk_extension._bind_reply()
+            tools = dict.fromkeys(package.tool_targets())
+            callbacks = {
+                target: handlers[cid]
+                for cid, target in package.targets.items()
+                if cid in handlers and target not in tools
+            }
+            self.package, self.tools, self.callbacks = package, tools, callbacks
+            return reply
         if declaration.get("groups"):
             raise Fault(
                 "missing-tool", "Expose the declared tool groups with Extension()."
@@ -312,8 +321,12 @@ class Extension:
         self.tools = tools
         return {"bound": list(tools)}
 
-    def call(self, request):
+    def call(self, request, host_call):
         name = request["target"]
+        if request["kind"] == "callback":
+            if name not in self.callbacks:
+                raise Fault("unknown-target", "Select a bound callback.")
+            return invoke_callback(self.callbacks[name], request, host_call)
         if request["kind"] != "tool" or name not in self.tools:
             raise Fault("unknown-target", "Select a bound tool.")
         from blockether.vis._extension_bindings import tool_arguments
@@ -326,7 +339,7 @@ class Extension:
         args, kwargs = tool_arguments(name, parameters, arguments)
         return settle(handler(*args, **kwargs))
 
-    def dispatch(self, request):
+    def dispatch(self, request, host_call):
         operation = request["op"]
         if operation == "hello":
             if (
@@ -345,10 +358,45 @@ class Extension:
             self.bind_started = True
             return self.bind(request)
         if self.tools is not None and operation == "call":
-            return self.call(request)
+            return self.call(request, host_call)
         raise Fault(
             "unsupported", "This operation is not available in this worker state."
         )
+
+
+def invoke_callback(handler, request, host_call):
+    """Adapt a declared callback's object payload to the SDK signature."""
+    from blockether.vis._records import encode_plain
+    from blockether.vis._symbols import _call_arguments
+
+    target = request["target"]
+    payload = request["arguments"]
+    section, _, tail = target.partition("/")
+    slot = tail.rsplit("/", 1)[-1]
+    active = True
+    owner = get_ident()
+
+    def printer(message):
+        if not active or get_ident() != owner:
+            raise Fault("inactive-call", "Provider output needs an active sign-in call.")
+        return host_call(request["call"], "provider-auth-print", str(message))
+
+    if section == "providers":
+        args = [printer] if slot == "auth_fn" else payload["args"]
+    elif section == "settings":
+        fields = {
+            "read": ("root",),
+            "write": ("root", "value"),
+            "on_change": ("old", "new", "scope"),
+        }[slot]
+        args = [payload[key] for key in fields]
+    else:
+        args = [payload]
+    try:
+        positional, named = _call_arguments(handler, args, {})
+        return encode_plain(settle(handler(*positional, **named)))
+    finally:
+        active = False
 
 
 def encode(value):
@@ -358,19 +406,41 @@ def encode(value):
     return frame
 
 
+def read_frame(stream):
+    line = stream.readline(MAX_FRAME + 1)
+    if len(line) > MAX_FRAME or not line.endswith(b"\n"):
+        return None
+    return json.loads(line)
+
+
 def serve(address):
     extension = Extension()
     with socket.socket(socket.AF_UNIX) as control:
         control.connect(address)
         with control.makefile("rb") as stream:
-            while line := stream.readline(MAX_FRAME + 1):
-                if len(line) > MAX_FRAME or not line.endswith(b"\n"):
-                    return
-                request = json.loads(line)
+            ids = count(1)
+
+            def host_call(call, service, payload):
+                frame_id = next(ids)
+                control.sendall(encode({
+                    "id": frame_id,
+                    "op": "host_call",
+                    "call": call,
+                    "service": service,
+                    "payload": payload,
+                }))
+                reply = read_frame(stream)
+                if not reply or reply.get("id") != frame_id or "op" in reply:
+                    raise Fault("protocol-mismatch", "Expected a reply to the host service call.")
+                if error := reply.get("error"):
+                    raise Fault(error["code"], error["message"])
+                return reply["value"]
+
+            while (request := read_frame(stream)) is not None:
                 frame_id = request["id"]
                 try:
                     reply = encode(
-                        {"id": frame_id, "value": extension.dispatch(request)}
+                        {"id": frame_id, "value": extension.dispatch(request, host_call)}
                     )
                 except Exception as error:
                     reply = encode({"id": frame_id, "error": error_reply(error)})
