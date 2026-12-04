@@ -107,6 +107,10 @@ def _bindings(namespace):
     def wait(shells, timeout=None):
         """Wait for the first shell to exit. Return (done, pending) sets."""
         shells = tuple(shells) if isinstance(shells, (list, tuple, set, frozenset)) else (shells,)
+        from vis_session_views import wait_tasks
+
+        if (task_wait := wait_tasks(namespace, shells, timeout)) is not None:
+            return task_wait
         if not shells or not all(isinstance(sh, BashTask) for sh in shells):
             raise TypeError("wait takes a bash handle or a nonempty collection of bash handles.")
         return deferred(observe, (shells, _seconds(timeout, required=True)), {}, "wait")

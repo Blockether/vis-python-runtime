@@ -7,10 +7,13 @@ from pathlib import Path
 
 
 class SessionSDK:
-    def __init__(self):
+    def __init__(self, namespace):
         from blockether.vis._binding import Binding
 
+        from vis_session_views import watch_type
+
         self.binding = Binding(self, "host")
+        self.watch_type = watch_type(namespace)
 
     @staticmethod
     def _invoke(service, *args, **kwargs):
@@ -63,11 +66,28 @@ class SessionSDK:
 
         return View._from_wire(self._open_app(source, options), self.binding)
 
+    def watch(self, view):
+        handle = self._invoke(
+            "app_operation", view.id, "watch",
+            options={"after": view._cursor, "after_seq": view._watch_seq},
+        )
+        return self.watch_type(view, handle)
+
+    def media_fields(self, *args, **kwargs):
+        from vis_session_views import media_fields
+
+        return media_fields(self, *args, **kwargs)
+
+    async def acall(self, operation, args, binding):
+        return self.call(operation, args, binding)
+
     def call(self, operation, args, binding):
         from blockether.vis import errors
 
         if operation != "View.attach":
-            raise errors.NotSupported("This session does not provide " + operation + ".")
+            from vis_session_views import call
+
+            return call(self, operation, args)
         if any(args.get(name) is not None for name in ("on_event", "on_reload", "session")):
             raise errors.NotSupported("View.attach only opens an app of this session without callbacks.")
         return self._open_app(args["app"], {})
@@ -109,6 +129,6 @@ def install(namespace, root):
     from blockether import vis
     from vis_session import _slots, _protect_bindings
 
-    namespace.update(vis=vis, __vis_package_sdk__=SessionSDK())
+    namespace.update(vis=vis, __vis_package_sdk__=SessionSDK(namespace))
     _slots.add("vis")
     _protect_bindings(namespace)

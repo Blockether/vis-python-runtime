@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Never
 
 import blockether.vis as _vis
-from blockether.vis import _contracts
+from blockether.vis import _binding, _contracts
 from blockether.vis._ui_types import CanvasValue
 
 
@@ -46,8 +46,16 @@ def _media_fault(code: str, **fields: object) -> ValueError:
     )
 
 
+def _media_door() -> Callable[..., Any] | None:
+    binding = _binding.current.get()
+    return getattr(binding.backend, "media_fields", None) if binding else None
+
+
 def probe_media(rule: str, data: Any) -> str | None:
     """Find a media type from no more than the probe length."""
+    if door := _media_door():
+        fields = door(rule, data, type_only=True)
+        return fields["media_type"] if fields else None
     sample = bytes(data[: _source_rule(rule)["probe_bytes"]])
     return _contracts.picture_type(sample)
 
@@ -115,6 +123,8 @@ def source_fields(
     rule: str, source: object, kind: str | None = None, media_type: str | None = None
 ) -> dict[str, Any]:
     """Resolve one source to wire fields, with the checks of its media rule."""
+    if door := _media_door():
+        return door(rule, source, kind, media_type)
     options = _source_rule(rule)
     types = _contracts.rule("view", rule, "properties", "media_type", "enum")
 

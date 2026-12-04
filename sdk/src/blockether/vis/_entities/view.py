@@ -759,6 +759,8 @@ class View(Entity):
                 self.flush()
             except errors.ViewClosed:
                 pass
+            if start := getattr(self._binding.backend, "watch", None):
+                return start(self)
             key = self._cursor, self._watch_seq
             if not self._is_open:
                 watch.set_result("closed")
@@ -807,6 +809,14 @@ class View(Entity):
             raise
 
     async def _achanged(self) -> str:
+        if start := getattr(self._binding.backend, "watch", None):
+            async with self._async_lock:
+                try:
+                    await _await_twin(self.flush())
+                except errors.ViewClosed:
+                    pass
+                watch = start(self)
+            return await watch
         async with self._async_lock:
             try:
                 await _await_twin(self.flush())
