@@ -4,10 +4,19 @@ import builtins
 import json
 from pathlib import Path
 
+from vis_records import make_record
 from vis_session import _local_name, _slots
 
 
 _names = set()
+
+
+def _read_only(value):
+    if isinstance(value, dict):
+        return make_record("SessionView", {key: _read_only(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return tuple(_read_only(item) for item in value)
+    return value
 
 
 def bind(namespace, text):
@@ -16,7 +25,7 @@ def bind(namespace, text):
     for name in paths:
         if _local_name(name) != name or name == "session":
             raise ValueError("Invalid root name.")
-    paths["session"] = namespace["__vis_typed_result__"](data["session"])
+    paths["session"] = _read_only(data["session"])
     names = set(paths)
     protected = set(namespace.get("__vis_protected_names__", ()))
     if (names - _names) & (namespace.keys() | protected | set(vars(builtins))):

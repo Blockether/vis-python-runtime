@@ -231,7 +231,10 @@
               (is (= {"stdout" "" "settled" true}
                      (value! worker "eval" "block" "context"
                              "source" (str "assert isinstance(project_root_path, Path)\n"
-                                           "assert session.workspace.root == str(project_root_path)")
+                                           "assert session.workspace.root == str(project_root_path)\n"
+                                           "try:\n  session.workspace['root'] = 'another path'\n"
+                                           "except TypeError:\n  pass\n"
+                                           "else:\n  raise AssertionError('The session view accepted a write.')")
                              "limits" {})))
               (is
                 (= {"stdout" "" "settled" true}
