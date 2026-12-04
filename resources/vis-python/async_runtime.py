@@ -1832,7 +1832,9 @@ class HostTask(__vis_ToolHandle__):
     __slots__ = ()
 
     def _wire_reference(self):
-        return {"__vis_handle__": {"kind": "task", "id": self._id}}
+        if self._outcome is None or self._outcome["state"] != "missing":
+            return {"__vis_handle__": {"kind": "task", "id": self._id}}
+        return None
 
     def __init__(self, ident, name):
         self._id = ident
@@ -1840,8 +1842,12 @@ class HostTask(__vis_ToolHandle__):
         self._view_watch = False
         self._cancel_on_await = False
         self._outcome = None
+        self._restore_key = None
         self._host_callbacks = []
         self._fired = False
+
+    def _checkpoint_ref(self):
+        return self._id, self._restore_key, self._host_name
 
     def __repr__(self):
         return "<Task " + self._host_name + ">"
@@ -1964,6 +1970,8 @@ class HostTask(__vis_ToolHandle__):
         return self._error()
 
     def cancel(self, msg=None):
+        if self._outcome is not None and self._outcome["state"] == "missing":
+            return False
         return __vis_task_rpc__("_task_cancel", self._id, msg)
 
     def cancelling(self):
@@ -1983,7 +1991,8 @@ class HostTask(__vis_ToolHandle__):
 
     def set_name(self, name):
         self._host_name = str(name)
-        __vis_task_rpc__("_task_rename", self._id, self._host_name)
+        if self._outcome is None or self._outcome["state"] != "missing":
+            __vis_task_rpc__("_task_rename", self._id, self._host_name)
 
     def add_done_callback(self, fn, *, context=None):
         if self.done():
@@ -2235,18 +2244,24 @@ class BashTask(HostTask):
 __vis_host_task_types__ = {}
 
 
-def __vis_task_handle__(row):
+def __vis_host_task_type__(base):
     import asyncio as std_asyncio
 
+    cls = __vis_host_task_types__.get(base)
+    if cls is None:
+        cls = type(base.__name__, (base, std_asyncio.Task), {})
+        __vis_host_task_types__[base] = cls
+    return cls
+
+
+def __vis_task_handle__(row):
     ident = row["id"]
     task = __vis_host_tasks__.get(ident)
     if task is None:
         base = {"bash": BashTask, "subagent": SubagentTask}.get(row.get("kind"), HostTask)
-        cls = __vis_host_task_types__.get(base)
-        if cls is None:
-            cls = type(base.__name__, (base, std_asyncio.Task), {})
-            __vis_host_task_types__[base] = cls
+        cls = __vis_host_task_type__(base)
         task = cls(ident, row["name"]) if base is HostTask else cls(row)
+        task._restore_key = row.get("restore_key")
         task._cancel_on_await = row.get("cancel_on_await", True)
         if isinstance(task, BashTask) and task._snapshot.get("already_running"):
             task._cancel_on_await = False
@@ -2254,6 +2269,15 @@ def __vis_task_handle__(row):
         __vis_host_tasks__[ident] = task
     elif isinstance(task, BashTask) and "token" in row and not task.done():
         task._set_snapshot(row["snapshot"])
+    return task
+
+
+def __vis_restore_host_task__(ident, key, name):
+    row = __vis_task_rpc__("_task_list", ident, key) if key else None
+    if row is not None:
+        return __vis_task_handle__(row)
+    task = __vis_host_task_type__(HostTask)(ident, name)
+    task._outcome = {"state": "missing"}
     return task
 
 
@@ -5904,6 +5928,8 @@ def __vis_pickle_value__(value, refs, limit):
 
     class Pickler(pickle.Pickler):
         def persistent_id(self, obj):
+            if isinstance(obj, HostTask) and not isinstance(obj, _RpcTask):
+                return ("host-task", *obj._checkpoint_ref())
             return refs.get(__vis_builtins__.id(obj))
 
         def reducer_override(self, obj):
@@ -5927,6 +5953,8 @@ def __vis_unpickle_value__(blob):
 
     class Unpickler(pickle.Unpickler):
         def persistent_load(self, pid):
+            if isinstance(pid, tuple) and len(pid) == 4 and pid[0] == "host-task":
+                return __vis_restore_host_task__(*pid[1:])
             if not isinstance(pid, str) or pid not in g:
                 raise pickle.UnpicklingError(
                     "needs " + repr(pid) + ", which is not defined"
