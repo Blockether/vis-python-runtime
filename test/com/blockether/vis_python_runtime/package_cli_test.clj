@@ -40,8 +40,16 @@
                   ["--shared" "--env" "-V" "--no-env" "--env=X=1" "--no-network" "--version"
                    "ignored"]]]
       (is (= {:exit 0 :out version :err ""} (run args))))
-    (doseq [args [[] ["--" "--version"] ["-c" "--version"] ["--env" "--version"]]]
+    (is (= {"stdin" true "cwd" "read_write"} (get-in descriptor ["cli" "grants"])))
+    (let [{:keys [exit out err]}
+          (run ["-c" "import sys; print(sys.argv[1]); print('err', file=sys.stderr); sys.exit(17)"
+                "--version"])]
+      (is (= 17 exit))
+      (is (re-matches #"--version\r?\n" out))
+      (is (re-matches #"err\r?\n" err)))
+    (doseq [[args message] [[["--env" "--version"] "Use the legacy alias for these options."]
+                            [["uv" "--version"] "Use the legacy alias to run uv."]]]
       (let [{:keys [exit out err]} (run args)]
         (is (= 2 exit))
         (is (= "" out))
-        (is (str/starts-with? err "Only -V and --version"))))))
+        (is (= message (str/trim-newline err)))))))
