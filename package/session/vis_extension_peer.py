@@ -272,7 +272,7 @@ class Extension:
                     "protocol-mismatch", "Use vis-runtime/1 with the extension role."
                 )
             self.ready = True
-            return {"protocol_version": 1, "capabilities": ["call_owned_input"]}
+            return {"protocol_version": 1, "capabilities": ["call_owned_input", "call_owned_bus"]}
         if operation in {"cancel", "stop"}:
             return None
         if self.ready and operation == "bind" and not self.bind_started:

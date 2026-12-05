@@ -12,6 +12,7 @@ from typing import Any
 from blockether.vis import _attachments, _binding, _records, errors
 from blockether.vis._backend import Args
 from blockether.vis._backend._extension_waits import ainput, input_answer
+from blockether.vis._backend._package_streams import abus_signals, bus_signals
 from blockether.vis._backend._package_views import _UNHANDLED_VIEW, PackageViews
 from blockether.vis._backend._transport import Response
 from blockether.vis._binding import Binding
@@ -124,6 +125,13 @@ class ServiceBackend(PackageViews):
         }
 
     def _dispatch_service(self, op: str, args: Args, binding: Binding) -> Any:
+        if op in {"python.environment", "python.dependency_sync", "python.runtime"}:
+            raise errors.NotSupported(
+                f"{op} reads the host's legacy Python setup, not this package. "
+                "Declare dependencies in pyproject.toml and use sys.version_info "
+                "for interpreter facts. Use a typed setting for extension options "
+                "or declare and get approval for an external executable."
+            )
         if op == "tools.call":
             return self._invoke(
                 "tool-call",
@@ -220,15 +228,27 @@ class ServiceBackend(PackageViews):
     def stream(
         self, op: str, args: Args, binding: Binding
     ) -> Generator[Any, None, None]:
-        raise errors.NotSupported(
-            "Streams are not available in package extension calls yet."
-        )
+        return bus_signals(self._bus_call(op, binding), args)
 
-    async def astream(
+    def _bus_call(self, op: str, binding: Binding) -> Callable[[str, Any], Any]:
+        self._admit(op)
+        if op != "events.subscribe":
+            raise errors.NotSupported(
+                f"{op} is not available in package extension calls. "
+                "Use events.subscribe for signals on the extension bus."
+            )
+
+        def invoke(service: str, payload: Any) -> Any:
+            if _binding.current.get() is not binding:
+                raise errors.NoCall("Read the subscription in the call that opened it.")
+            return self._invoke(service, payload)
+
+        return invoke
+
+    def astream(
         self, op: str, args: Args, binding: Binding
     ) -> AsyncGenerator[Any, None]:
-        for item in self.stream(op, args, binding):
-            yield item
+        return abus_signals(self._bus_call(op, binding), args)
 
 
 _UNHANDLED = object()
