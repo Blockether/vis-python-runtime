@@ -14,8 +14,8 @@ vis-python/vis_session_context.py
 vis-python/vis_session_coordination.py
 vis-python/vis_session_council.py
 vis-python/vis_session_discovery.py
-vis-python/vis_session_sdk.py
 vis-python/vis_session_input.py
+vis-python/vis_session_sdk.py
 vis-python/vis_session_services.py
 vis-python/vis_session_shell.py
 vis-python/vis_session_source.py
