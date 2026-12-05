@@ -22,12 +22,27 @@
     (json/read-str out)))
 
 (defn- exchange!
-  [^BufferedReader input ^Writer output id request]
-  (.write output (str (json/write-str (assoc request "id" id)) "\n"))
-  (.flush output)
-  (let [reply (json/read-str (.readLine input))]
-    (is (= id (get reply "id")))
-    reply))
+  ([input output id request]
+   (exchange! input
+              output
+              id
+              request
+              (fn [frame]
+                (throw (ex-info "Unexpected host call" frame)))))
+  ([^BufferedReader input ^Writer output id request host-call!]
+   (.write output (str (json/write-str (assoc request "id" id)) "\n"))
+   (.flush output)
+   (loop []
+
+     (let [reply (json/read-str (.readLine input))]
+       (if (= "host_call" (get reply "op"))
+         (do (.write output
+                     (str (json/write-str {"id" (get reply "id")
+                                           "value" (host-call! (dissoc reply "id"))})
+                          "\n"))
+             (.flush output)
+             (recur))
+         (do (is (= id (get reply "id"))) reply))))))
 
 (defn- with-worker!
   [argv exercise!]
@@ -45,7 +60,7 @@
                     (let [send! (partial exchange! in out)]
                       (is (= {"protocol_version" 1
                               "capabilities" ["call_owned_input" "call_owned_bus" "discover"
-                                               "input_validators" "view_events"]}
+                                              "input_validators" "view_events"]}
                              (get (send! 1 {"op" "hello" "role" "extension" "protocol_version" 1})
                                   "value")))
                       (exercise! send!)
@@ -163,6 +178,76 @@
                                (get-in (send! 2 (assoc-in bind ["declaration" "name"] "other"))
                                        ["error" "code"])))))))))
 
+(defn- access-request-test!
+  [argv root entry]
+  (spit
+    entry
+    (str
+      "import socket, subprocess, sys\n"
+      "from blockether.vis import Extension\n"
+      "ext = Extension('request-demo', description='Request access.')\n"
+      "@ext.tool\n" "def run(which):\n"
+      "    \"Try one operation.\"\n" "    if which == 'exec':\n"
+      "        subprocess.run(['/nonexistent/vis-lx2-probe', 'private-argument'], env={'PRIVATE': 'value'})\n"
+      "    elif which == 'network':\n"
+      "        with socket.socket(socket.AF_INET6) as sock:\n"
+      "            sock.connect(('::1', 12345))\n"
+      "    else:\n"
+      "        sys.audit('subprocess.Popen', '/private/bad name', ['private-argument'], None, None)\n"))
+  (let [decl
+        (atom nil)
+
+        loc
+        {"package_dir" (str root)}]
+
+    (with-worker! argv
+                  (fn [send!]
+                    (reset! decl (get-in (send! 2
+                                                (assoc loc
+                                                  "op" "discover"
+                                                  "entry" "entry.py"))
+                                         ["value" "declaration"]))))
+    (with-worker!
+      argv
+      (fn [send!]
+        (let [bind
+              (assoc loc
+                "op" "bind"
+                "implementation" "entry.py"
+                "origin" "discovered"
+                "declaration" @decl
+                "prepared" {}
+                "access_requests" true)
+
+              call
+              {"op" "call" "call" "access-test" "kind" "tool" "target" "run"}
+
+              verdict
+              (fn [kind name approved?]
+                (fn [frame]
+                  (is (= {"op" "host_call"
+                          "call" "access-test"
+                          "service" "access-request"
+                          "payload" {"extension" "request-demo" "kind" kind "name" name}}
+                         frame))
+                  {"is_approved" approved?}))
+
+              check
+              (fn [i which code host-call!]
+                (is (= code
+                       (get-in (send! i (assoc call "arguments" {"which" which}) host-call!)
+                               ["error" "code"]))))]
+
+          (is (= {"bound" ["run"]} (get (send! 2 bind) "value")))
+          (check 3 "exec" "access-denied" (verdict "exec" "vis-lx2-probe" false))
+          (check 4 "network" "access-denied" (verdict "network" "[::1]:12345" false))
+          ;; Protocol approval does not make an executable exist or grant OS access.
+          (check 5 "exec" "extension-error" (verdict "exec" "vis-lx2-probe" true))
+          (check 6 "invalid"
+                 "access-denied" (fn [frame]
+                                   (throw (ex-info "Malformed identities must not reach the host"
+                                                   frame)))))))))
+
 (defbuilt-test
   extension-peer-test
   (let [library
@@ -232,6 +317,7 @@
                                                   "tools" []
                                                   "slash_commands" [{"name" "hello"
                                                                      "handler" "hello"}]}))
-              (loose-extension-test! argv root entry)))
+             (loose-extension-test! argv root entry)
+             (access-request-test! argv root entry)))
          (finally (doseq [path (reverse (file-seq root))]
                     (io/delete-file path true))))))

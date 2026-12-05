@@ -17,6 +17,7 @@ from threading import get_ident
 # Isolated mode excludes the script directory. Import only from the verified runtime.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
+    from vis_extension_access import AccessRequests, active_access
     from vis_extension_dependencies import (
         Fault,
         activate_dependencies,
@@ -179,10 +180,13 @@ class Extension:
         self.callbacks = {}
         self.package = None
         self.discovered = None
+        self.access_requests = None
 
     def bind(self, request):
         declaration = request["declaration"]
         if request.get("origin") == "discovered":
+            if request.get("access_requests") is True:
+                self.access_requests = AccessRequests()
             path = loose_entry(request["package_dir"], request["implementation"], entry_file)
             source_dir = request.get("source_dir")
             loose = self.discovered or discover_loose(path, load_module, source_dir)
@@ -320,7 +324,10 @@ class Extension:
             self.bind_started = True
             return self.bind(request)
         if self.tools is not None and operation == "call":
-            with self.backend.activate(self.owner, request, host_call):
+            with (
+                self.backend.activate(self.owner, request, host_call),
+                active_access(self.access_requests, self.owner, request.get("call"), host_call),
+            ):
                 return self.call(request, host_call)
         raise Fault(
             "unsupported", "This operation is not available in this worker state."

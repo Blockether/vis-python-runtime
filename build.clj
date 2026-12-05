@@ -143,7 +143,8 @@
           (str (json/write-str (assoc manifest "version" version) :escape-unicode false) "\n")
           :encoding
           "UTF-8")
-    (doseq [name ["vis_extension_peer.py" "vis_extension_discovery.py" "vis_extension_dependencies.py" "vis_standalone_cli.py"]]
+    (doseq [name ["vis_extension_peer.py" "vis_extension_discovery.py" "vis_extension_access.py"
+                  "vis_extension_dependencies.py" "vis_standalone_cli.py"]]
       (io/copy (io/file source name) (io/file target name)))
     (write-session-sdk! target)))
 
