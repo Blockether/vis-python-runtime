@@ -338,7 +338,10 @@ def read_frame(stream):
 def serve(address):
     sys.path.insert(0, str(Path(__file__).resolve().with_name("sdk")))
     try:
-        from blockether.vis._backend._runtime_extension_calls import Cancelled, service_reply
+        from blockether.vis._backend._runtime_extension_calls import (
+            Cancelled,
+            service_reply,
+        )
     finally:
         sys.path.pop(0)
 
