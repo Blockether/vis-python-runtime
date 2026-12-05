@@ -8,7 +8,6 @@ import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,7 +17,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -73,7 +71,6 @@ public final class Worker {
 
   /**
    * {@code vis-python-worker <control-socket> [--resolved-sources] [source-directory ...]},
-   * {@code --runtime-session <control-socket> <scratch-dir> <runtime-dir>},
    * or {@code --version}. With {@code --resolved-sources}, the host supplies every runtime
    * source root, resolved before OS confinement; the worker never extracts bundled sources.
    */
@@ -84,20 +81,11 @@ public final class Worker {
     }
     if (args.length == 0 || args[0].isBlank()) {
       System.err.println("usage: " + EXECUTABLE
-          + " <control-socket> [--resolved-sources] [source-directory ...]"
-          + " | --runtime-session <control-socket> <scratch-dir> <runtime-dir>");
+          + " <control-socket> [--resolved-sources] [source-directory ...]");
       System.exit(2);
     }
     try {
-      if ("--runtime-session".equals(args[0])) {
-        if (args.length != 4) {
-          throw new IllegalArgumentException(
-              "--runtime-session needs a control socket, scratch directory and runtime directory");
-        }
-        serveSession(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]));
-      } else {
-        serve(Path.of(args[0]), List.of(args).subList(1, args.length));
-      }
+      serve(Path.of(args[0]), List.of(args).subList(1, args.length));
       System.exit(0);
     } catch (Throwable t) {
       t.printStackTrace();
@@ -147,110 +135,6 @@ public final class Worker {
       } finally {
         Interpreter.stackDiagnostics("");
       }
-    }
-  }
-
-  private static void serveSession(Path socket, Path scratch, Path root) throws IOException {
-    try (SocketChannel channel = SocketChannel.open(UnixDomainSocketAddress.of(socket))) {
-      Peer peer = new Peer(channel);
-      var session = new RuntimeSession(root.toAbsolutePath(), scratch.toAbsolutePath(), peer);
-      peer.pumpSession(session);
-    }
-  }
-
-  /** The opt-in package owns one session. */
-  private static final class RuntimeSession {
-    private static final String SESSION = "runtime-session";
-    private final RuntimeSessionEval evaluation = new RuntimeSessionEval();
-    private final Peer peer;
-    private final Path root;
-    private final Path scratch;
-    private final RuntimeSessionTools tools;
-    private boolean ready;
-
-    RuntimeSession(Path root, Path scratch, Peer peer) {
-      this.root = root;
-      this.scratch = scratch;
-      this.peer = peer;
-      this.tools = new RuntimeSessionTools(SESSION, message -> peer.requestFrame(message, false));
-    }
-
-    private static Map<String, String> fault(String code, String message) {
-      return Map.of("code", code, "message", message);
-    }
-
-    private Map<String, Object> hello(Map<String, Object> message) {
-      if (ready || !Long.valueOf(1).equals(message.get("protocol_version"))
-          || !"session".equals(message.get("role"))) {
-        return Map.of("error", fault("invalid_hello", "Expected one hello for session protocol 1."));
-      }
-      Path nativeRoot = root.resolve("native");
-      Path home = nativeRoot.resolve("python");
-      Path sources = root.resolve("vis-python");
-      if (!Files.isDirectory(home) || !Files.isRegularFile(sources.resolve("vis_runtime.py"))) {
-        throw new IllegalStateException("The package is missing its interpreter or guest sources.");
-      }
-      Native.use(nativeRoot.resolve(Native.libraryName()).toString());
-      Interpreter.initializeResolved(List.of(sources.toString()), home.toString(),
-          scratch.resolve("pycache").toString(), null);
-      RuntimeSessionContext.confine(root, scratch, message);
-      Interpreter.installRuntime(SESSION);
-      Interpreter.bindHostWithCall((session, block, tool, payload) ->
-          (SESSION.equals(session) || session.isEmpty()) && RuntimeSessionEval.OUTPUT_TOOL.equals(tool)
-              ? evaluation.output(block, payload) : tools.call(session, block, tool, payload));
-      Interpreter.exec(SESSION, "__import__('vis_runtime')._PACKAGE_OUTPUT = True");
-      Interpreter.exec(SESSION, "__import__('vis_session_sdk').install(globals(), "
-          + Json.write(root.resolve("sdk").toString()) + ")");
-      ready = true;
-      return Map.of("value", Map.of("protocol_version", 1, "capabilities", List.of("check_source", "session_context", "session_services", "prompt_sections", "migrate_state", "chunked_session")));
-    }
-
-    void enqueueEval(ExecutorService lane, Map<String, Object> message) {
-      if (!RuntimeSessionCheckpoint.hasSource(message)
-          || !(message.get("block") instanceof String blockId) || blockId.isBlank()) {
-        lane.execute(() -> peer.answerSession(ignored -> invalidEval(), message));
-      } else if (!evaluation.enqueue(blockId)) {
-        peer.answerSession(ignored -> RuntimeSessionTools.failure(
-            "duplicate_block", "An eval with this block ID is already queued or active."), message);
-      } else {
-        lane.execute(() -> peer.answerSession(ignored -> eval(blockId, message), message));
-      }
-    }
-
-    private static Map<String, Object> invalidEval() {
-      return Map.of("error", fault("invalid_eval", "Send hello before eval and supply block and source."));
-    }
-
-    private Map<String, Object> eval(String blockId, Map<String, Object> message) {
-      if (!ready) {
-        evaluation.discard(blockId);
-        return invalidEval();
-      }
-      final String source;
-      try {
-        source = RuntimeSessionCheckpoint.source(scratch, message);
-      } catch (IOException | IllegalArgumentException e) {
-        evaluation.discard(blockId);
-        return invalidEval();
-      }
-      return tools.withBlock(blockId, () -> evaluation.eval(SESSION, blockId, source, peer::send));
-    }
-
-    Map<String, Object> answer(Map<String, Object> message) {
-      return switch (text(message.get("op"))) {
-        case "hello" -> hello(message);
-        case "check_source" -> ready ? RuntimeSessionCheckpoint.check(SESSION, scratch, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
-        case "prompt_sections" -> ready ? RuntimeSessionPrompt.sections(root, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
-        case "cancel" -> evaluation.cancel(message);
-        case "capture_state" -> ready ? RuntimeSessionCheckpoint.capture(SESSION, scratch) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
-        case "capture" -> ready ? RuntimeSessionState.capture(SESSION) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
-        case "restore" -> ready ? RuntimeSessionState.restore(SESSION, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
-        case "migrate_state", "state_chunk", "restore_state" -> ready ? RuntimeSessionMigration.answer(SESSION, scratch, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
-        case "bind_tools" -> ready ? tools.bind(message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
-        case "bind_data" -> ready ? RuntimeSessionContext.bind(SESSION, message) : RuntimeSessionTools.failure("not_ready", "Send hello first.");
-        case "stop" -> Map.of("value", Map.of());
-        default -> Map.of("error", fault("unsupported_op", "This session operation is not supported."));
-      };
     }
   }
 
@@ -394,7 +278,7 @@ public final class Worker {
 
     /** Ask the parent and answer its reply value; its error throws here. Work has no timeout. */
     String request(Map<String, Object> message) {
-      Map<String, Object> reply = requestFrame(message, true);
+      Map<String, Object> reply = requestFrame(message);
       if (reply.containsKey("error")) {
         throw new VisPythonException(text(reply.get("error")),
             Map.of("op", text(message.get("op"))));
@@ -402,7 +286,7 @@ public final class Worker {
       return text(reply.get("value"));
     }
 
-    Map<String, Object> requestFrame(Map<String, Object> message, boolean legacy) {
+    Map<String, Object> requestFrame(Map<String, Object> message) {
       CompletableFuture<Map<String, Object>> waiting = new CompletableFuture<>();
       long id;
       synchronized (writeLock) {
@@ -420,9 +304,7 @@ public final class Worker {
       try {
         return waiting.get();
       } catch (InterruptedException cancelled) {
-        if (legacy) {
-          send(Map.of("event", "host_cancel", "id", id));
-        }
+        send(Map.of("event", "host_cancel", "id", id));
         Thread.currentThread().interrupt();
         throw new VisPythonException("The host request was cancelled", Map.of(), cancelled);
       } catch (java.util.concurrent.ExecutionException failed) {
@@ -443,59 +325,6 @@ public final class Worker {
         reply.put("error", reason);
       }
       send(reply);
-    }
-
-    /** The reader settles reverse calls while the session lane runs guest code. */
-    void pumpSession(RuntimeSession session) throws IOException {
-      ExecutorService lane = Executors.newSingleThreadExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "vis-runtime-session");
-        thread.setDaemon(true);
-        return thread;
-      });
-      try {
-        String line;
-        while ((line = reader.readLine()) != null) {
-          if (line.isBlank()) {
-            continue;
-          }
-          Map<String, Object> message = Json.object(line);
-          switch (text(message.get("op"))) {
-            case "" -> completeReply(message);
-            case "cancel" -> answerSession(session::answer, message);
-            case "eval" -> session.enqueueEval(lane, message);
-            default -> lane.execute(() -> answerSession(session::answer, message));
-          }
-        }
-      } finally {
-        failPending();
-        lane.shutdownNow();
-        requests.shutdownNow();
-      }
-    }
-
-    private void answerSession(Function<Map<String, Object>, Map<String, Object>> handle,
-        Map<String, Object> message) {
-      try {
-        var reply = new LinkedHashMap<>(handle.apply(message));
-        reply.put("id", message.get("id"));
-        send(reply);
-        if ("stop".equals(message.get("op"))) {
-          channel.shutdownInput();
-        }
-      } catch (Exception e) {
-        try {
-          var reply = new LinkedHashMap<>(RuntimeSessionTools.failure(
-              "worker_failure", "The worker could not complete the request."));
-          reply.put("id", message.get("id"));
-          send(reply);
-        } finally {
-          try {
-            channel.close();
-          } catch (IOException ignored) {
-            // The reader is already closed.
-          }
-        }
-      }
     }
 
     private void completeReply(Map<String, Object> message) {

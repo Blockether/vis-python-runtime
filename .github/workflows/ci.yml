@@ -39,6 +39,10 @@ jobs:
           native/vispython/build.sh
           clojure -T:build javac
           clojure -T:build worker-image
+          export VIS_PYTHON_SESSION_PACKAGE="$PWD/target/session-package"
+          VIS_PYTHON_PACKAGE_NATIVE_TREE="$PWD/generated/prebuilds/${{ matrix.platform }}" \
+            JAVA_HOME=/nonexistent ./build-package '${{ matrix.platform }}' "$VIS_PYTHON_SESSION_PACKAGE"
+          cargo test --locked --manifest-path native/session-worker/Cargo.toml
           clojure -M:test
           clojure -T:build platform-archive :platform '${{ matrix.platform }}'
           scripts/verify-platform-archive.sh '${{ matrix.platform }}'
@@ -50,7 +54,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/manifest-venv"
           "$RUNNER_TEMP/manifest-venv/bin/python" -m pip install 'jsonschema==4.26.0'
-          "$RUNNER_TEMP/manifest-venv/bin/python" scripts/check-runtime-manifest.py target/classes/vis-session-package
+          "$RUNNER_TEMP/manifest-venv/bin/python" scripts/check-runtime-manifest.py target/session-package
 
   darwin:
     name: build + test ${{ matrix.platform }}
@@ -61,8 +65,8 @@ jobs:
         include:
           # No GraalVM CE for darwin-x64: that archive ships without a worker image
           # (build.clj `worker-platforms`) and is built on a stock JDK under Rosetta.
-          - { platform: darwin-arm64, worker: true, jdk-arch: aarch64, prefix: "" }
-          - { platform: darwin-x64, worker: false, jdk-arch: x64, prefix: "/usr/bin/arch -x86_64" }
+          - { platform: darwin-arm64, worker: true, jdk-arch: aarch64, rust-target: aarch64-apple-darwin, prefix: "" }
+          - { platform: darwin-x64, worker: false, jdk-arch: x64, rust-target: x86_64-apple-darwin, prefix: "/usr/bin/arch -x86_64" }
     steps:
       - uses: actions/checkout@v6
       - name: Verify Rosetta for the x64 build
@@ -84,6 +88,11 @@ jobs:
           ${{ matrix.prefix }} native/vispython/build.sh
           ${{ matrix.prefix }} clojure -T:build javac
           if [ '${{ matrix.worker }}' = 'true' ]; then clojure -T:build worker-image; fi
+          export VIS_PYTHON_SESSION_PACKAGE="$PWD/target/session-package"
+          runtime_platform='${{ matrix.platform }}'
+          rustup target add '${{ matrix.rust-target }}'
+          VIS_PYTHON_PACKAGE_NATIVE_TREE="$PWD/generated/prebuilds/$runtime_platform" \
+            JAVA_HOME=/nonexistent ./build-package "macos-${runtime_platform#darwin-}" "$VIS_PYTHON_SESSION_PACKAGE"
           ${{ matrix.prefix }} clojure -M:test
           ${{ matrix.prefix }} clojure -T:build platform-archive :platform '${{ matrix.platform }}'
           ${{ matrix.prefix }} scripts/verify-platform-archive.sh '${{ matrix.platform }}'

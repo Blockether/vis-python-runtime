@@ -168,3 +168,19 @@ def restore(namespace, file):
                 spills[name] = raw[1:].decode("utf-8", "surrogatepass")
     namespace.update(spills)
     namespace["__vis_restore_defs__"](source, pickles)
+
+
+def restore_transfer(namespace, file):
+    """Restore either supported bundle format without changing its bytes."""
+    with ZipFile(file) as archive:
+        try:
+            archive.getinfo("manifest.json")
+        except KeyError:
+            current = False
+        else:
+            current = True
+    if current:
+        return restore(namespace, file)
+    from vis_state_migration import restore as restore_migration
+
+    return restore_migration(namespace, file)

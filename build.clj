@@ -7,8 +7,7 @@
    needs symlinks and executable bits. `platform-archive` therefore writes
    `target/vis-python-runtime-<platform>-<version>.tar.gz`; a consumer downloads
    one release asset, unpacks it and calls `runtime/use-library!`."
-  (:require [clojure.data.json :as json]
-            [clojure.java.io :as io]
+  (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.tools.build.api :as b]))
 
@@ -62,91 +61,17 @@
     (io/make-parents vfile)
     (spit vfile version)))
 
-(defn- contract-source!
-  "Fetch the pinned Vis contract. Keep its checkout separate from the package."
-  []
-  (let [[repo pin]
-        (str/split (str/trim (slurp "sdk/vis.lock")) #"\s+")
-
-        dir
-        (io/file "target" (str "sdk-contract-" pin))]
-
-    (letfn [(git! [& args]
-              (let [{:keys [exit]} (b/process {:command-args (into ["git"] args) :dir (str dir)})]
-                (when-not (zero? exit)
-                  (throw (ex-info "Could not fetch the SDK contract." {:exit exit})))))]
-      (when-not (.isFile
-                  (io/file dir "packages/vis-contract/resources/vis-contract/schema/gateway.json"))
-        (.mkdirs dir)
-        (git! "init" "--quiet")
-        (git! "sparse-checkout" "set" "packages/vis-contract/resources/vis-contract/schema")
-        (git! "fetch" "--quiet" "--depth=1" repo pin)
-        (git! "checkout" "--quiet" "--detach" pin)))
-    dir))
-
-(defn- write-session-sdk!
-  [target]
-  (let [source
-        (contract-source!)
-
-        sdk
-        (io/file "sdk/src/blockether/vis")
-
-        schemas
-        (io/file source "packages/vis-contract/resources/vis-contract/schema")
-
-        relative
-        (fn [root file]
-          (str/replace (str (.relativize (.toPath ^java.io.File root) (.toPath ^java.io.File file)))
-                       "\\"
-                       "/"))
-
-        files
-        (sort-by
-          first
-          (concat
-            (for [file
-                  (file-seq sdk)
-
-                  :when (and (.isFile ^java.io.File file)
-                             (or (str/ends-with? (str file) ".py")
-                                 (= "_extension_services.json" (.getName ^java.io.File file))))]
-
-              [(str "sdk/blockether/vis/" (relative sdk file)) file])
-            (for [file
-                  (file-seq schemas)
-
-                  :when (and (.isFile ^java.io.File file) (str/ends-with? (str file) ".json"))]
-
-              [(str "sdk/blockether/vis/_data/schema/" (relative schemas file)) file])))]
-
-    (b/delete {:path (str (io/file target "sdk"))})
-    (doseq [[path source] files]
-      (let [out (io/file target path)]
-        (io/make-parents out)
-        (io/copy source out)))
-    (spit (io/file target "sdk-files.txt") (str (str/join "\n" (map first files)) "\n"))))
-
 (defn- write-session-package!
   [target]
-  (let [source
-        (io/file "package/session")
+  (let [python
+        (or (System/getenv "PYTHON")
+            (if (str/starts-with? (System/getProperty "os.name") "Windows") "python" "python3"))
 
-        descriptor
-        (io/file target "vis-runtime.json")
+        {:keys [exit]}
+        (b/process {:command-args [python "-I" "scripts/stage-session-data.py" (str target)]})]
 
-        manifest
-        (json/read-str (slurp (io/file source "vis-runtime.json") :encoding "UTF-8"))]
-
-    (io/make-parents descriptor)
-    (spit descriptor
-          (str (json/write-str (assoc manifest "version" version) :escape-unicode false) "\n")
-          :encoding
-          "UTF-8")
-    (doseq [name ["vis_extension_peer.py" "vis_extension_discovery.py" "vis_extension_access.py"
-                  "vis_extension_dependencies.py" "vis_standalone_cli.py"]]
-      (io/copy (io/file source name) (io/file target name)))
-    (write-session-sdk! target)))
+    (when-not (zero? exit)
+      (throw (ex-info "Could not stage session package data." {:exit exit})))))
 
 (defn- compile-java!
   [target]
@@ -213,13 +138,6 @@
               (str "sha256 " root " " (.formatHex (java.util.HexFormat/of) (.digest digest)) "\n")
               :append
               true)))))
-
-(defn stage-package-worker
-  "Stage fresh worker classes, guest sources and session data for build-package."
-  [{:keys [output classes]}]
-  (compile-java! classes)
-  (write-session-package! (io/file output))
-  (package-python-sources! output))
 
 (defn jar
   [_]
