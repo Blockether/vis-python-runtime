@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -16,9 +17,9 @@ ARGV = [sys.executable, "-I", "-B", sys.argv.pop(1)]
 ENTRY = {"implementation": "entry.py", "declaration": {"tools": [{"id": "version"}]}}
 
 
-def tool(operation, **request):
+def tool(operation, *, env=None, **request):
     reply = subprocess.run([*ARGV, operation], capture_output=True, check=True, timeout=30,
-                           text=True, input=json.dumps({**ENTRY, **request}))
+                           text=True, input=json.dumps({**ENTRY, **request}), env=env)
     return json.loads(reply.stdout)
 
 
@@ -45,12 +46,12 @@ def fixture(root, version, extra=None):
     return wheel
 
 
-def prepare(root, stage):
+def prepare(root, stage, *, env=None):
     out = stage / "out"
     cache = stage / "cache"
     out.mkdir(parents=True)
     cache.mkdir()
-    return tool("prepare", snapshot=str(root), out_dir=str(out), cache_dir=str(cache))
+    return tool("prepare", snapshot=str(root), out_dir=str(out), cache_dir=str(cache), env=env)
 
 
 def contents(root):
@@ -130,6 +131,32 @@ class PrepareTest(unittest.TestCase):
             self.assertEqual(prepare(root, base / "pth")["error"]["code"], "invalid-wheel")
             (root / "wheelhouse/source.tar.gz").touch()
             self.assertEqual(tool("files", root=str(root))["error"]["code"], "invalid-lock")
+
+    def test_remote_index_needs_readonly_lock_and_host_proxy(self):
+        with tempfile.TemporaryDirectory() as work:
+            base = Path(work)
+            root = base / "source"
+            fixture(root, "1.0.0")
+            index = root / "wheel-index"
+            index.write_text("https://example.org/simple/\n", encoding="utf-8")
+            self.assertEqual(tool("files", root=str(root))["error"]["code"], "invalid-lock")
+            shutil.rmtree(root / "wheelhouse")
+            for url in ("http://example.org/simple/", "https://user:pass@example.org/simple/",
+                        "https://example.org/simple/?token=sample", "https:///simple/"):
+                with self.subTest(url=url):
+                    index.write_text(url, encoding="utf-8")
+                    self.assertEqual(tool("files", root=str(root))["error"]["code"], "invalid-index")
+            index.write_text("https://example.org/simple/\n", encoding="utf-8")
+            self.assertEqual(tool("inspect", root=str(root)), {"ok": True, "problems": []})
+            self.assertEqual(tool("files", root=str(root))["paths"], ["entry.py", "requirements.lock", "wheel-index"])
+            before = contents(root)
+            env = {key: value for key, value in os.environ.items()
+                   if key not in {"HTTPS_PROXY", "SSL_CERT_FILE"}}
+            reply = prepare(root, base / "denied", env=env)
+            self.assertEqual(reply["error"]["code"], "wheel-network")
+            self.assertIn("install policy", reply["error"]["message"])
+            self.assertEqual(contents(root), before)
+            self.assertEqual(list((base / "denied/out").iterdir()), [])
 
     @unittest.skipIf(sys.platform == "win32", "Windows has no extension worker command.")
     def test_relocated_snapshots_restart_and_workers_do_not_share_imports(self):

@@ -1,38 +1,33 @@
-"""Run offline package operations and the extension role of vis-runtime/1."""
+"""Run install-time package operations and the extension role of vis-runtime/1."""
 
 import ast
 import asyncio
 import inspect
 import json
 import os
-import re
-import shutil
 import socket
-import subprocess
 import sys
-import tempfile
 import tomllib
 from importlib.util import module_from_spec, spec_from_file_location
 from itertools import count
 from pathlib import Path
 from threading import get_ident
 
+# Isolated mode excludes the script directory. Import only from the verified runtime.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    from vis_extension_dependencies import (
+        Fault,
+        activate_dependencies,
+        dependency_inputs,
+        prepare_dependencies,
+    )
+finally:
+    sys.path.pop(0)
+
+
 MAX_SOURCE = 1024 * 1024
 MAX_FRAME = 48 * 1024 * 1024
-LOCK = "requirements.lock"
-WHEELS = "wheelhouse"
-SITE = "deps"
-LOCK_ROW = re.compile(
-    r"[A-Za-z0-9][A-Za-z0-9_.-]*==[A-Za-z0-9][A-Za-z0-9._+!-]*"
-    r"(?:[ \t]+--hash=sha256:[a-f0-9]{64})+",
-    re.ASCII,
-)
-
-
-class Fault(Exception):
-    def __init__(self, code, message):
-        super().__init__(message)
-        self.code = code
 
 
 def entry_file(root, implementation):
@@ -127,93 +122,6 @@ def settle(value):
     return value
 
 
-def dependency_inputs(root):
-    root = Path(root).resolve(strict=True)
-    lock = root / LOCK
-    wheels = root / WHEELS
-    if not os.path.lexists(lock) and not os.path.lexists(wheels):
-        return [], []
-    if lock.is_symlink() or not lock.is_file() or wheels.is_symlink() or not wheels.is_dir():
-        raise Fault("invalid-lock", f"Supply {LOCK} and {WHEELS}/ without links.")
-    with lock.open("rb") as stream:
-        data = stream.read(MAX_SOURCE + 1)
-    if len(data) > MAX_SOURCE:
-        raise Fault("invalid-lock", f"Reduce {LOCK} to 1 MiB or less.")
-    try:
-        text = data.decode("utf-8").replace("\r\n", "\n").replace("\\\n", "")
-    except UnicodeError as error:
-        raise Fault("invalid-lock", f"Save {LOCK} as UTF-8.") from error
-    rows = [line.strip() for line in text.splitlines()
-            if line.strip() and not line.lstrip().startswith("#")]
-    if not rows or any(not LOCK_ROW.fullmatch(row) for row in rows):
-        raise Fault("invalid-lock", f"Use only name==version and SHA-256 hashes in {LOCK}.")
-    # Admit only flat wheel inputs; the host checks their size and copies them.
-    paths = [LOCK]
-    for wheel in wheels.iterdir():
-        if len(paths) >= 4095:
-            raise Fault("invalid-lock", f"Use at most 4094 wheels in {WHEELS}/.")
-        if wheel.is_symlink() or not wheel.is_file() or wheel.suffix != ".whl":
-            raise Fault("invalid-lock", f"Add only regular .whl files to {WHEELS}/.")
-        paths.append(f"{WHEELS}/{wheel.name}")
-    if len(paths) == 1:
-        raise Fault("invalid-lock", f"Add the locked wheels to {WHEELS}/.")
-    return sorted(paths), rows
-
-
-def prepare_dependencies(request):
-    snapshot = Path(request["snapshot"]).resolve(strict=True)
-    _, rows = dependency_inputs(snapshot)
-    if not rows:
-        return {"prepared": {}, "artifacts": []}
-    target = Path(request["out_dir"]).resolve(strict=True) / SITE
-    cache = Path(request["cache_dir"]).resolve(strict=True)
-    interpreter = Path(sys.executable)
-    uv = interpreter.with_name("uv") if os.name != "nt" else interpreter.parent / "Scripts/uv.exe"
-    with tempfile.TemporaryDirectory(dir=cache) as work:
-        # Do not read user configuration, inherited uv options or a shared cache.
-        environment = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR")
-                       if key in os.environ}
-        environment.update(TMPDIR=work, TEMP=work, TMP=work, HOME=work, USERPROFILE=work)
-        lock = Path(work) / LOCK
-        lock.write_text("\n".join(rows) + "\n", encoding="utf-8")
-        target.mkdir()
-        try:
-            subprocess.run(
-                [str(uv), "pip", "install", "--python", str(interpreter),
-                 "--offline", "--no-index", "--no-config", "--no-python-downloads",
-                 "--no-cache", "--no-build", "--link-mode", "copy", "--require-hashes",
-                 "--no-deps", "--find-links", str(snapshot / WHEELS),
-                 "--requirements", str(lock), "--target", str(target)],
-                env=environment, cwd=work, stdin=subprocess.DEVNULL, stdout=sys.stderr,
-                check=True, timeout=90)
-            # uv can generate command wrappers with the install interpreter path.
-            # This artifact supplies imports, not executables or site hooks.
-            for name in ("bin", "Scripts"):
-                scripts = target / name
-                if scripts.is_dir() and not scripts.is_symlink():
-                    shutil.rmtree(scripts)
-            for path in target.rglob("*"):
-                if path.is_symlink() or path.suffix.lower() in {".pth", ".egg-link"}:
-                    raise Fault("invalid-wheel", "Use wheels without links or site path hooks.")
-        except (OSError, subprocess.SubprocessError) as error:
-            raise Fault("wheel-install", "Supply compatible wheels with the hashes in requirements.lock.") from error
-    return {"prepared": {"site": SITE}, "artifacts": [SITE]}
-
-
-def activate_dependencies(request):
-    prepared = request.get("prepared", {})
-    root = Path(request["package_dir"]).resolve(strict=True)
-    if prepared == {} and not (root / LOCK).exists():
-        return
-    if prepared != {"site": SITE}:
-        raise Fault("invalid-artifact", "Prepare the extension package again.")
-    site = root / SITE
-    if site.is_symlink() or not site.is_dir():
-        raise Fault("invalid-artifact", "Restore the prepared dependency artifact.")
-    # This process binds once. Imports remain private to this worker.
-    sys.path.insert(0, str(site))
-
-
 def package_operation(operation, request):
     implementation = request["implementation"]
     if operation == "inspect":
@@ -231,7 +139,7 @@ def package_operation(operation, request):
         files = (
             [implementation, "pyproject.toml", *paths] if paths else [implementation]
         )
-        dependencies, _ = dependency_inputs(request["root"])
+        dependencies, _, _ = dependency_inputs(request["root"])
         return {"paths": list(dict.fromkeys([*files, *dependencies]))}
     if operation == "prepare":
         entry_file(request["snapshot"], implementation)

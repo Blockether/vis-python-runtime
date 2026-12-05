@@ -143,7 +143,8 @@
           (str (json/write-str (assoc manifest "version" version) :escape-unicode false) "\n")
           :encoding
           "UTF-8")
-    (io/copy (io/file source "vis_extension_peer.py") (io/file target "vis_extension_peer.py"))
+    (doseq [name ["vis_extension_peer.py" "vis_extension_dependencies.py"]]
+      (io/copy (io/file source name) (io/file target name)))
     (write-session-sdk! target)))
 
 (defn- compile-java!

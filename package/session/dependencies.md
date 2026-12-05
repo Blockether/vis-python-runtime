@@ -1,16 +1,29 @@
-# Offline dependencies for Python extensions
+# Dependencies for Python extensions
 
-For an extension with no dependencies, omit `requirements.lock` and `wheelhouse/`.
-Otherwise, put both at the package root. Add the complete set of direct and
-transitive dependencies for the target runtime and platform. For each package,
-add a `name==version --hash=sha256:<wheel hash>` row to `requirements.lock`.
-Use one or more SHA-256 hashes per row. Comment lines and backslash line
-continuations are allowed. Do not use markers, includes, URLs, or editable
-installs. Put the matching `.whl` files directly in `wheelhouse/`.
+For an extension with no dependencies, omit `requirements.lock`, `wheelhouse/`,
+and `wheel-index`.
 
-The runtime installs the listed wheels with its bundled `uv`. It does not
-contact an index, resolve unlisted dependencies, build from source, or use a
-shared cache. Wheels must be compatible with the runtime. Use wheels without
-links, `.pth` files, or `.egg-link` files. The artifact supplies imports, not
-command-line scripts. Each worker uses the dependency artifact in its own
-snapshot. The artifact stays with the snapshot if it moves.
+For an extension with dependencies, put `requirements.lock` at the package root.
+List the direct and transitive dependencies for the target runtime and platform.
+For each package, add a `name==version --hash=sha256:<wheel hash>` row. Use one or
+more SHA-256 hashes per row. Comment lines and backslash line continuations are
+allowed. Do not use markers, includes, URLs, or editable installs in the lock.
+
+Select one source for the locked wheels:
+
+- **Local:** Put the `.whl` files directly in `wheelhouse/`. This install does not
+  contact an index.
+- **Remote:** Put one HTTPS simple index URL with a trailing `/` in `wheel-index`.
+  Do not include credentials, a query, or a fragment. The operator must trust the
+  package and permit the index and its wheel download hosts in the host install
+  network policy. The runtime uses the host proxy and CA bundle. It does not
+  read index or CA settings from the extension or the operator's `uv` config.
+  If the install policy blocks a download, permit the required HTTPS hosts or
+  supply a local wheelhouse.
+
+The runtime verifies wheel hashes with the bundled `uv` at install time. It does
+not resolve unlisted dependencies or build from source. It accepts compatible
+native wheels. Use wheels without links, `.pth` files, or `.egg-link` files. The
+artifact supplies imports, not command-line scripts. Preparation uses a private
+temporary directory, not a shared cache. The installed snapshot contains the
+prepared imports. Calls use those imports without network or a writable cache.

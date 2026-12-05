@@ -1,0 +1,159 @@
+"""Prepare private dependency artifacts for an installed extension."""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from urllib.parse import urlsplit
+
+MAX_SOURCE = 1024 * 1024
+LOCK = "requirements.lock"
+WHEELS = "wheelhouse"
+INDEX = "wheel-index"
+SITE = "deps"
+LOCK_ROW = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9_.-]*==[A-Za-z0-9][A-Za-z0-9._+!-]*"
+    r"(?:[ \t]+--hash=sha256:[a-f0-9]{64})+",
+    re.ASCII,
+)
+
+
+class Fault(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def index_url(file):
+    if file.is_symlink() or not file.is_file():
+        raise Fault("invalid-index", f"Use a regular {INDEX} file inside the extension.")
+    with file.open("rb") as stream:
+        data = stream.read(4097)
+    try:
+        url = data.decode("ascii").strip()
+        parts = urlsplit(url)
+        if (
+            len(data) <= 4096
+            and re.fullmatch(r"https://[A-Za-z0-9._~:/%+\-]+/", url)
+            and parts.hostname
+            and parts.port != 0
+        ):
+            return url
+    except ValueError:
+        pass
+    raise Fault("invalid-index", f"Put one HTTPS index URL without credentials in {INDEX}.")
+
+
+def dependency_inputs(root):
+    root = Path(root).resolve(strict=True)
+    lock = root / LOCK
+    wheels = root / WHEELS
+    index = root / INDEX
+    remote = os.path.lexists(index)
+    local = os.path.lexists(wheels)
+    if not os.path.lexists(lock) and not local and not remote:
+        return [], [], None
+    if lock.is_symlink() or not lock.is_file() or local == remote:
+        raise Fault("invalid-lock", f"Supply {LOCK} with either {WHEELS}/ or {INDEX}, without links.")
+    with lock.open("rb") as stream:
+        data = stream.read(MAX_SOURCE + 1)
+    if len(data) > MAX_SOURCE:
+        raise Fault("invalid-lock", f"Reduce {LOCK} to 1 MiB or less.")
+    try:
+        text = data.decode("utf-8").replace("\r\n", "\n").replace("\\\n", "")
+    except UnicodeError as error:
+        raise Fault("invalid-lock", f"Save {LOCK} as UTF-8.") from error
+    rows = [line.strip() for line in text.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")]
+    if not rows or any(not LOCK_ROW.fullmatch(row) for row in rows):
+        raise Fault("invalid-lock", f"Use only name==version and SHA-256 hashes in {LOCK}.")
+    if remote:
+        return [LOCK, INDEX], rows, index_url(index)
+    if wheels.is_symlink() or not wheels.is_dir():
+        raise Fault("invalid-lock", f"Use a regular {WHEELS}/ directory without links.")
+    # Admit only flat wheel inputs; the host checks their size and copies them.
+    paths = [LOCK]
+    for wheel in wheels.iterdir():
+        if len(paths) >= 4095:
+            raise Fault("invalid-lock", f"Use at most 4094 wheels in {WHEELS}/.")
+        if wheel.is_symlink() or not wheel.is_file() or wheel.suffix != ".whl":
+            raise Fault("invalid-lock", f"Add only regular .whl files to {WHEELS}/.")
+        paths.append(f"{WHEELS}/{wheel.name}")
+    if len(paths) == 1:
+        raise Fault("invalid-lock", f"Add the locked wheels to {WHEELS}/.")
+    return sorted(paths), rows, None
+
+
+def prepare_dependencies(request):
+    snapshot = Path(request["snapshot"]).resolve(strict=True)
+    _, rows, index = dependency_inputs(snapshot)
+    if not rows:
+        return {"prepared": {}, "artifacts": []}
+    target = Path(request["out_dir"]).resolve(strict=True) / SITE
+    cache = Path(request["cache_dir"]).resolve(strict=True)
+    interpreter = Path(sys.executable)
+    uv = interpreter.with_name("uv") if os.name != "nt" else interpreter.parent / "Scripts/uv.exe"
+    with tempfile.TemporaryDirectory(dir=cache) as work:
+        # Do not read user configuration, inherited index settings or a shared cache.
+        environment = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR")
+                       if key in os.environ}
+        environment.update(TMPDIR=work, TEMP=work, TMP=work, HOME=work, USERPROFILE=work)
+        if index:
+            proxy = os.environ.get("HTTPS_PROXY")
+            ca = os.environ.get("SSL_CERT_FILE")
+            if not proxy or not ca:
+                raise Fault(
+                    "wheel-network",
+                    "The install policy did not grant proxy or CA access. Supply a local wheelhouse.",
+                )
+            environment.update(HTTPS_PROXY=proxy, SSL_CERT_FILE=ca, UV_HTTP_RETRIES="0")
+            sources = ["--default-index", index]
+        else:
+            sources = ["--offline", "--no-index", "--find-links", str(snapshot / WHEELS)]
+        lock = Path(work) / LOCK
+        lock.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        target.mkdir()
+        try:
+            subprocess.run(
+                [str(uv), "pip", "install", "--python", str(interpreter),
+                 *sources, "--no-config", "--no-python-downloads",
+                 "--no-cache", "--only-binary", ":all:", "--link-mode", "copy", "--require-hashes",
+                 "--no-deps",
+                 "--requirements", str(lock), "--target", str(target)],
+                env=environment, cwd=work, stdin=subprocess.DEVNULL, stdout=sys.stderr,
+                check=True, timeout=90)
+            # uv can generate command wrappers with the install interpreter path.
+            # This artifact supplies imports, not executables or site hooks.
+            for name in ("bin", "Scripts"):
+                scripts = target / name
+                if scripts.is_dir() and not scripts.is_symlink():
+                    shutil.rmtree(scripts)
+            for path in target.rglob("*"):
+                if path.is_symlink() or path.suffix.lower() in {".pth", ".egg-link"}:
+                    raise Fault("invalid-wheel", "Use wheels without links or site path hooks.")
+        except (OSError, subprocess.SubprocessError) as error:
+            if index:
+                raise Fault(
+                    "wheel-install",
+                    "Could not install locked wheels. Check the index, install network policy, CA, "
+                    "and wheel hashes. Or supply a local wheelhouse.",
+                ) from error
+            raise Fault("wheel-install", "Supply compatible wheels with the hashes in requirements.lock.") from error
+    return {"prepared": {"site": SITE}, "artifacts": [SITE]}
+
+
+def activate_dependencies(request):
+    prepared = request.get("prepared", {})
+    root = Path(request["package_dir"]).resolve(strict=True)
+    if prepared == {} and not (root / LOCK).exists():
+        return
+    if prepared != {"site": SITE}:
+        raise Fault("invalid-artifact", "Prepare the extension package again.")
+    site = root / SITE
+    if site.is_symlink() or not site.is_dir():
+        raise Fault("invalid-artifact", "Restore the prepared dependency artifact.")
+    # This process binds once. Imports remain private to this worker.
+    sys.path.insert(0, str(site))
