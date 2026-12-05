@@ -17,7 +17,6 @@ from types import SimpleNamespace
 
 import pytest
 from blockether.vis import extension_package as package
-from sdk_paths import VIS
 
 MANIFEST = """[project]
 name = "vis-greeter"
@@ -82,11 +81,25 @@ def running_operation(lock):
         os.close(fd)
 
 
-def test_python_installs_a_dual_package_without_a_babashka_entry(tmp_path):
-    root = VIS
-    source = tmp_path / "source"
-    shutil.copytree(root / "apps/vis-docs/examples/vis-greeter", source)
-    shutil.rmtree(source / "babashka")
+@pytest.mark.parametrize("has_other_entry", [False, True])
+def test_python_installs_its_entry_in_a_dual_package(tmp_path, has_other_entry):
+    source = project(tmp_path / "source")
+    (source / "vis-extension.json").write_text(
+        json.dumps(
+            {
+                "contract_version": 1,
+                "name": "vis-greeter",
+                "version": "1.0.0",
+                "description": "Small greeting tools.",
+                "category": "tools",
+                "tools": [],
+                "implementations": {"python": "extension.py", "other": "other.txt"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    if has_other_entry:
+        (source / "other.txt").write_text("Other runtime entry.", encoding="utf-8")
     target = tmp_path / "extensions"
 
     result = package.install(source, target, trust=True)
