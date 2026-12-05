@@ -75,7 +75,7 @@ def worker(root, prepared, address):
                         return json.loads(stream.readline())
 
                     assert send("hello", role="extension", protocol_version=1) == {
-                        "id": 1, "value": {"protocol_version": 1, "capabilities": []}}
+                        "id": 1, "value": {"protocol_version": 1, "capabilities": ["call_owned_input"]}}
                     assert send("bind", package_dir=str(root), prepared=prepared, **ENTRY) == {
                         "id": 1, "value": {"bound": ["version"]}}
                     yield lambda: send("call", kind="tool", target="version", arguments={})["value"]
