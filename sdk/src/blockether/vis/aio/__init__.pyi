@@ -36,7 +36,6 @@ from blockether.vis import AsyncClient as AsyncClient
 from blockether.vis import AsyncClient as Client
 from blockether.vis import Extension as Extension
 from blockether.vis import errors as errors
-from blockether.vis import evals as evals
 from blockether.vis import providers as providers
 from blockether.vis import testing as testing
 from blockether.vis import types as types
@@ -64,7 +63,6 @@ __all__ = [
     "context",
     "contracts",
     "errors",
-    "evals",
     "events",
     "fs",
     "hitl",

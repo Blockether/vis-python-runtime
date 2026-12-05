@@ -972,7 +972,7 @@ def test_an_empty_layout_is_refused_where_it_was_written():
 def test_stat_and_step_updates_carry_the_label_the_schema_requires(
     monkeypatch, host_kind
 ):
-    # The evals watch view sent a counter update without its label, and the host
+    # The watch view sent a counter update without its label, and the host
     # refused it. The recorder now refuses the same patch, as the View schema says.
     nodes = [
         vis.ui.stat(

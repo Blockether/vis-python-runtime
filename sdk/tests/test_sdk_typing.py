@@ -1,7 +1,6 @@
 """Regression coverage for SDK types under Pyright standard checks."""
 
 import ast
-import importlib.util
 import json
 import re
 import subprocess
@@ -138,10 +137,6 @@ def wrong(session: Session) -> None:
 """
 
 
-# These evals modules import the optional `harbor` extra.
-_HARBOR_MODULES = ("agent.py", "check.py", "environment.py", "judge.py")
-
-
 _EXTENSION_FIXTURE = """from typing import assert_type
 
 import blockether.vis as vis
@@ -226,11 +221,9 @@ def test_polymorphic_returns_keep_the_requested_type(tmp_path):
     ] == expected, result.stdout
 
 
-def _pyright(tmp_path, *targets, ignore=(), mode="standard"):
+def _pyright(tmp_path, *targets, mode="standard"):
     config = tmp_path / "pyrightconfig.json"
     settings = {"typeCheckingMode": mode, "pythonVersion": "3.12"}
-    if ignore:
-        settings["ignore"] = [str(path) for path in ignore]
     config.write_text(json.dumps(settings))
     command = [
         sys.executable,
@@ -270,10 +263,7 @@ def test_sdk_sources_pass_pyright_standard(tmp_path):
     # The SDK ships py.typed, so type checkers trust its annotations. Each
     # standard-mode finding needs a fix or an explicit suppression (#315).
     package = Path(vis.__file__).resolve().parent
-    ignore = ()
-    if importlib.util.find_spec("harbor") is None:
-        ignore = [package / "evals" / name for name in _HARBOR_MODULES]
-    result = _pyright(tmp_path, package, ignore=ignore)
+    result = _pyright(tmp_path, package)
     assert result.returncode == 0, result.stdout + result.stderr
     summary = json.loads(result.stdout)["summary"]
     shipped = sum(path.suffix in {".py", ".pyi"} for path in package.rglob("*"))

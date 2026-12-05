@@ -14,10 +14,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-# Harbor runs the tasks of `blockether.vis.evals`: the agent, host environment, check and judge.
-# Harbor brings LiteLLM; the SDK does not import it.
 dependencies = [
-  "harbor==0.27.0",
   "httpx>=0.27,<1",
   "jsonschema>=4.23,<5",
   "packaging>=24",

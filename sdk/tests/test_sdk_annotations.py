@@ -8,7 +8,7 @@ from typing import get_type_hints
 
 import blockether.vis as vis
 import pytest
-from blockether.vis import activity, aio, evals, types, ui
+from blockether.vis import activity, aio, types, ui
 
 
 def _members(obj):
@@ -43,7 +43,7 @@ def _public_callables(module):
                             yield f"{name}.{member_name}.{child_name}", child
 
 
-@pytest.mark.parametrize("module", [vis, activity, aio, evals, types, ui])
+@pytest.mark.parametrize("module", [vis, activity, aio, types, ui])
 def test_public_annotations_resolve_at_runtime(module):
     failures = {}
     for name, obj in _public_callables(module):

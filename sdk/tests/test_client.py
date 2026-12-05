@@ -1579,11 +1579,6 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
                 p.annotation is not inspect.Parameter.empty
                 for p in signature.parameters.values()
             )
-            if words[1].startswith("/v1/evals/"):
-                # These methods keep their signatures. Their behavior is checked in
-                # test_evals_gateway.py without an HTTP request.
-                seen.add((words[0], words[1]))
-                continue
             positional = [
                 "example"
                 for p in signature.parameters.values()

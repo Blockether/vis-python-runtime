@@ -10,7 +10,7 @@ from blockether.vis._ops import mirror_module
 def load(name: str, target: ModuleType | None = None) -> ModuleType:
     """Load a public async module or share its synchronous module."""
     module = import_module(f"{vis.__name__}.{name}")
-    if name in {"errors", "evals", "providers", "testing", "types", "ui"}:
+    if name in {"errors", "providers", "testing", "types", "ui"}:
         return module
     value = mirror_module(module, f"{__package__}.{name}")
     namespace = vars(value)
