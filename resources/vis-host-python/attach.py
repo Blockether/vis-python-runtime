@@ -134,7 +134,8 @@ def __vis_install_attach__():
 
     class _SandboxApps(HostBackend):
         def call(self, op, args, binding):
-            return json.loads(_app_door(self._view_request(op, args, binding)))
+            request = json.dumps(self._view_payload(op, args, binding))
+            return json.loads(_app_door(request))
 
     import json
 
