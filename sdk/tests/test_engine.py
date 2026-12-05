@@ -138,7 +138,12 @@ def test_real_agent_tool_view_activity_and_cancellation(
             seen = []
             pending_input = None
             progress_seen = False
-            with session.events(cursor=turn.cursor, reconnects=0) as events:
+            terminal_seen = False
+            opened_views = {}
+            closed_ids = set()
+            with session.events(
+                cursor=turn.cursor, reconnects=0, idle_timeout=30
+            ) as events:
                 for event in events:
                     seen.append(event)
                     progress_seen |= any(
@@ -149,6 +154,7 @@ def test_real_agent_tool_view_activity_and_cancellation(
                     if event.type == "iteration.error":
                         pytest.fail(f"fixture engine error: {str(event.data)[:1200]}")
                     if event.type == "view.open":
+                        opened_views[event.view.kind] = event.view.view_id
                         if event.view.kind == "live":
                             assert any(
                                 v.id == event.view.view_id
@@ -172,14 +178,22 @@ def test_real_agent_tool_view_activity_and_cancellation(
                         else:
                             turn.cancel()
                         pending_input = None
-                    if event.type in {
+                    if event.type == "view.close":
+                        closed_ids.add(event.view.view_id)
+                    terminal_seen |= event.type in {
                         "turn.completed",
                         "turn.failed",
                         "turn.cancelled",
-                    }:
+                    }
+                    # Cancellation can end the turn before the worker closes its input.
+                    if (
+                        terminal_seen
+                        and opened_views.keys() == {"input", "live"}
+                        and closed_ids.issuperset(opened_views.values())
+                    ):
                         break
                     assert len(seen) < 200, [e.type for e in seen]
-            if not any(e.type == "view.open" and e.view.kind == "input" for e in seen):
+            if "input" not in opened_views:
                 pytest.fail(
                     "missing input View; fixture tool evidence: "
                     + repr(
@@ -193,6 +207,8 @@ def test_real_agent_tool_view_activity_and_cancellation(
                 mode,
                 [(e.type, e.view.kind if e.view else None) for e in seen],
             )
+            assert terminal_seen, (mode, [e.type for e in seen])
+            assert closed_ids == set(opened_views.values())
             # Public close receipts must not disclose the form answer. HTTP
             # omits the live picture already delivered by open/patch; stdio
             # polling reads the durable receipt, which retains that picture.
