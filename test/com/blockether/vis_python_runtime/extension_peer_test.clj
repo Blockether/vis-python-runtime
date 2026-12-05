@@ -44,7 +44,8 @@
 
                     (let [send! (partial exchange! in out)]
                       (is (= {"protocol_version" 1
-                              "capabilities" ["call_owned_input" "call_owned_bus"]}
+                              "capabilities" ["call_owned_input" "call_owned_bus" "discover"
+                                               "input_validators" "view_events"]}
                              (get (send! 1 {"op" "hello" "role" "extension" "protocol_version" 1})
                                   "value")))
                       (exercise! send!)
@@ -93,6 +94,74 @@
                     (is (= "unknown-target"
                            (get-in (send! 6 (assoc call "target" "slash_commands/hidden"))
                                    ["error" "code"])))))))
+
+(defn- loose-extension-test!
+  [argv root entry]
+  (let [source-dir (io/file root "source")]
+    (.mkdir source-dir)
+    (spit (io/file source-dir "entry.py")
+          "raise AssertionError('Do not execute the mutable entry.')")
+    (spit (io/file source-dir "sibling.py") "greeting = 'Hi'\n")
+    (spit (io/file source-dir "word.txt") "Ada")
+    (spit
+      entry
+      (str
+        "from pathlib import Path\n" "from blockether.vis import Extension\n"
+        "from sibling import greeting\n"
+        "assert Path(__file__).with_name('word.txt').read_text() == 'Ada'\n"
+        "ext = Extension('named-demo', description='A loose extension.', alias='demo', env=['LX2_EXAMPLE'])\n"
+        "ext.setting('enabled', label='Enabled', default=False)\n"
+        "loads = []\n" "@ext.tool\n"
+        "def greet(first=greeting, /, *, name):\n" "    \"Return a greeting.\"\n"
+        "    loads.append(name)\n" "    return f'{first} {name} {len(loads)}'\n"
+        "@ext.slash('hello', description='Return a greeting.')\n"
+        "def hello(event): return event['args'][0]\n"))
+    (let [discover {"op" "discover"
+                    "package_dir" (str root)
+                    "entry" "entry.py"
+                    "source_dir" (str source-dir)}
+          declaration (atom nil)]
+
+      (with-worker! argv
+                    (fn [send!]
+                      (is (= "invalid-entry"
+                             (get-in (send! 2 (assoc discover "entry" "../entry.py"))
+                                     ["error" "code"])))
+                      (let [reply (send! 3 discover)]
+                        (is (nil? (get reply "error")) (pr-str reply))
+                        (reset! declaration (get-in reply ["value" "declaration"])))
+                      (is (= "named-demo" (get @declaration "name")))
+                      (is (= {"python" "entry.py"} (get @declaration "implementations")))
+                      (is (= ["LX2_EXAMPLE"] (get @declaration "env")))
+                      (is (= "enabled" (get-in @declaration ["settings" 0 "id"])))
+                      (is (not (empty? (get-in @declaration ["settings" 0 "scopes"]))))))
+      (let [bind {"op" "bind"
+                  "package_dir" (str root)
+                  "implementation" "entry.py"
+                  "declaration" @declaration
+                  "prepared" {}
+                  "origin" "discovered"
+                  "source_dir" (str source-dir)}
+            call {"op" "call" "kind" "tool" "target" "greet" "arguments" {"name" "Ada"}}]
+
+        (with-worker! argv
+                      (fn [send!]
+                        (is (= {"bound" ["greet" "slash_commands/hello"]}
+                               (get (send! 2 bind) "value")))
+                        (is (= "Hi Ada 1" (get (send! 3 call) "value")))
+                        (is (= "Hi Ada 2" (get (send! 4 call) "value")))
+                        (is (= "Ada"
+                               (get (send! 5
+                                           {"op" "call"
+                                            "kind" "callback"
+                                            "target" "slash_commands/hello"
+                                            "arguments" {"args" ["Ada"]}})
+                                    "value")))))
+        (with-worker! argv
+                      (fn [send!]
+                        (is (= "discovery-changed"
+                               (get-in (send! 2 (assoc-in bind ["declaration" "name"] "other"))
+                                       ["error" "code"])))))))))
 
 (defbuilt-test
   extension-peer-test
@@ -162,6 +231,7 @@
                                                   "implementations" {"python" "entry.py"}
                                                   "tools" []
                                                   "slash_commands" [{"name" "hello"
-                                                                     "handler" "hello"}]}))))
+                                                                     "handler" "hello"}]}))
+              (loose-extension-test! argv root entry)))
          (finally (doseq [path (reverse (file-seq root))]
                     (io/delete-file path true))))))

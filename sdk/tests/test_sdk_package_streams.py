@@ -122,12 +122,10 @@ def test_package_config_has_no_host_runtime_lookups():
         pytest.fail("Do not read legacy runtime locations from the host.")
 
     with ServiceBackend().activate("demo", {"call": "first"}, unexpected):
-        for operation in (
-            vis.python.environment,
-            vis.python.dependency_sync,
-            vis.python.runtime,
-        ):
-            with pytest.raises(errors.NotSupported, match="Use a typed setting"):
-                operation()
-        with pytest.raises(errors.NotSupported, match="Use a typed setting"):
-            asyncio.run(aio.python.runtime())
+        assert vis.python.environment() == "project"
+        assert vis.python.dependency_sync() == "never"
+        runtime = asyncio.run(aio.python.runtime())
+        assert runtime.python_executable.is_file()
+        assert runtime.shared_packages.is_dir()
+        assert runtime.uv_executable is None
+        assert not runtime.launcher

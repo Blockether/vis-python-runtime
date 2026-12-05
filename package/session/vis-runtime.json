@@ -6,6 +6,11 @@
   "language": "python",
   "protocol_version": 1,
   "roles": ["session", "extension"],
+  "discovery": {
+    "include": ["*.py"],
+    "exclude": ["test_*.py", "*_test.py"],
+    "directory_entries": ["extension.py", "current/extension.py"]
+  },
   "commands": {
     "package": ["native/python/bin/python3.14", "-I", "-B", "${runtime_dir}/vis_extension_peer.py"],
     "extension": [

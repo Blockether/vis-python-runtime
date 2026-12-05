@@ -44,22 +44,57 @@ def test_sdk_services_follow_the_active_call_only():
 
 
 @pytest.mark.parametrize("is_async", [False, True])
-def test_package_forms_refuse_nested_validators_before_exchange(is_async):
+def test_package_forms_relay_nested_validators_to_the_asking_call(is_async):
     backend = ServiceBackend()
+    stages = []
 
-    def no_exchange(*_):
-        pytest.fail("The worker must not open a form without its validator")
+    def exchange(call, service, payload):
+        assert (call, service) == ("first", "input-cancel")
+        operation = payload["op"]
+        stages.append(operation)
+        if operation == "open":
+            assert payload["validators"] == {"note": 1}
+            assert "validate" not in str(payload["request"])
+            return {"id": "request"}
+        assert payload["id"] == "request"
+        if operation == "validate":
+            assert payload["validation_id"] == "check"
+            assert payload["verdict"] == "Try again"
+            return {"is_validated": True}
+        if "validate" not in stages:
+            return {
+                "validation": {
+                    "id": "check",
+                    "field": "note",
+                    "index": 0,
+                    "value": "No",
+                    "values": {"note": "No"},
+                }
+            }
+        return {"is_submitted": True, "values": {"note": "Yes"}}
 
-    field = vis.ui.plaintext("note", label="Note", validate=lambda value: False)
+    def check(value, values):
+        assert value == values["note"] == "No"
+        assert vis.context.call_env() == {"CHECK": "first"}
+        return "Try again"
+
+    def calls(call, service, payload):
+        if service == "hook-env":
+            return {"CHECK": call}
+        return exchange(call, service, payload)
+
+    field = vis.ui.plaintext("note", label="Note", validate=check)
     form = vis.ui.section("group", field)
     with backend.activate(
-        "demo", {"call": "first", "context": {"session_id": "s-1"}}, no_exchange
+        "demo", {"call": "first", "context": {"session_id": "s-1"}}, calls
     ):
-        with pytest.raises(errors.NotSupported, match="declared app action"):
-            if is_async:
-                asyncio.run(aio.hitl.ask("Review", form))
-            else:
-                vis.hitl.ask("Review", form)
+        result = (
+            asyncio.run(aio.hitl.ask("Review", form))
+            if is_async
+            else vis.hitl.ask("Review", form)
+        )
+        assert result["note"] == "Yes"
+    assert stages == ["open", "poll", "validate", "poll"]
 
 
 @pytest.mark.parametrize("is_async", [False, True])
@@ -95,7 +130,7 @@ def test_package_forms_keep_plain_input_receipts(is_async):
     assert seen == ["open", "poll"]
 
 
-def test_package_view_calls_refuse_undeclared_handlers_before_exchange():
+def test_package_view_calls_refuse_wrong_reload_handler_before_exchange():
     backend = ServiceBackend()
 
     def no_exchange(*_):
@@ -114,9 +149,29 @@ def test_package_view_calls_refuse_undeclared_handlers_before_exchange():
         "demo", {"call": "first", "context": {"session_id": "s-1"}}, no_exchange
     ):
         app = vis.ui.app("Review", vis.ui.button("send", "Send"), key="review")
-        with pytest.raises(TypeError, match="one declared app action"):
-            vis.View.attach(app, on_event=lambda event: None)
         with pytest.raises(TypeError, match="app's declared open callback"):
             vis.View.attach(app, on_event=action, on_reload=open_another)
     with pytest.raises(LookupError, match="no longer listens"):
         backend.view_action("app_actions/send", {"event": {"view_id": "unknown"}})
+
+
+def test_package_view_relay_dispatches_a_local_callback_in_a_new_call():
+    backend = ServiceBackend()
+    calls = []
+
+    def exchange(call, service, payload):
+        assert (call, service) == ("first", "live")
+        assert payload["is_worker_listener"] is True
+        assert "on_event" not in payload
+        return {"view_id": "review-view", "is_open": True}
+
+    context = {"session_id": "s-1"}
+    with backend.activate("demo", {"call": "first", "context": context}, exchange):
+        app = vis.ui.app("Review", vis.ui.button("send", "Send"), key="review")
+        vis.View.attach(app, on_event=lambda event: calls.append(event.node_id))
+    payload = {"event": {"view_id": "review-view", "type": "click", "node_id": "send"}}
+    with backend.activate("demo", {"call": "next", "context": context}, exchange):
+        backend.view_action("view_event", payload)
+        with pytest.raises(LookupError, match="no longer listens"):
+            backend.view_action("app_actions/send", payload)
+    assert calls == ["send"]

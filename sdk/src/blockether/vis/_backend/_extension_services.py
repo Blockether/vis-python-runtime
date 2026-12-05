@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import base64
 import mimetypes
+import sys
 from collections.abc import AsyncGenerator, Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
+from pathlib import Path
 from threading import get_ident
 from typing import Any
 
@@ -26,17 +28,6 @@ _CONTEXT = {
     "context.provider": "context-provider",
     "context.is_detached": "context-detached",
 }
-
-
-def _has_input_validator(nodes: Any) -> bool:
-    return isinstance(nodes, (list, tuple)) and any(
-        isinstance(node, Mapping)
-        and (
-            node.get("validate") is not None
-            or _has_input_validator(node.get("children"))
-        )
-        for node in nodes
-    )
 
 
 class ServiceBackend(PackageViews):
@@ -136,13 +127,15 @@ class ServiceBackend(PackageViews):
         }
 
     def _dispatch_service(self, op: str, args: Args, binding: Binding) -> Any:
-        if op in {"python.environment", "python.dependency_sync", "python.runtime"}:
-            raise errors.NotSupported(
-                f"{op} reads the host's legacy Python setup, not this package. "
-                "Declare dependencies in pyproject.toml and use sys.version_info "
-                "for interpreter facts. Use a typed setting for extension options "
-                "or declare and get approval for an external executable."
-            )
+        if op == "python.environment":
+            return "project"  # Package dependencies are isolated from host packages.
+        if op == "python.dependency_sync":
+            return "never"  # The host can prepare dependencies before the worker starts.
+        if op == "python.runtime":
+            return {
+                "python_executable": sys.executable,
+                "shared_packages": str(Path(__file__).resolve().parents[3]),
+            }
         if op == "tools.call":
             return self._invoke(
                 "tool-call",
@@ -217,29 +210,27 @@ class ServiceBackend(PackageViews):
     def call(self, op: str, args: Args, binding: Binding) -> Any:
         self._admit(op)
         if op == "hitl.ask":
-            return input_answer(self._invoke, self._input_request(args, binding))
+            return input_answer(self._invoke, *self._input_request(args, binding))
         result = self._dispatch_service(op, args, binding)
         return super().call(op, args, binding) if result is _UNHANDLED else result
 
     async def acall(self, op: str, args: Args, binding: Binding) -> Any:
         self._admit(op)
         if op == "hitl.ask":
-            return await ainput(self._invoke, self._input_request(args, binding))
+            return await ainput(self._invoke, *self._input_request(args, binding))
         result = self._dispatch_service(op, args, binding)
         return (
             await super().acall(op, args, binding) if result is _UNHANDLED else result
         )
 
-    def _input_request(self, args: Args, binding: Binding) -> Any:
-        route = self._dispatch.require("hitl.ask", args, binding)
+    def _input_request(self, args: Args, binding: Binding) -> tuple[Any, Any]:
+        from blockether.vis._entities.view import _strip_validators
+
+        nodes, validators = _strip_validators(args["nodes"])
+        route = self._dispatch.require("hitl.ask", {**args, "nodes": nodes}, binding)
         if route.path_params["sid"] != binding.session_id:
             raise errors.PermissionDenied("Ask for input in the calling session.")
-        if _has_input_validator(args["nodes"]):
-            raise errors.NotSupported(
-                "A package input dialog cannot run a validator. "
-                "Use a live view with a submit button and a declared app action."
-            )
-        return route.body
+        return route.body, validators
 
     def stream(
         self, op: str, args: Args, binding: Binding

@@ -1,4 +1,4 @@
-"""Bind declared SDK view callbacks to the package worker's live views."""
+"""Bind SDK view callbacks to the package worker's live views."""
 
 from __future__ import annotations
 
@@ -22,11 +22,11 @@ _MAX_LISTENERS = 128
 
 
 class PackageViews(LiveViewRoutes):
-    """Keep Python functions in their worker. Send only declared IDs to Vis."""
+    """Keep callback functions local to the worker that owns a view."""
 
     def __init__(self) -> None:
         self._view_actions: dict[str, Callable[..., Any]] = {}
-        self._view_relays: dict[str, tuple[_EventRelay, str | None]] = {}
+        self._view_relays: dict[str, tuple[_EventRelay, str | None, str]] = {}
 
     def bind_view_actions(self, callbacks: Mapping[str, Callable[..., Any]]) -> None:
         self._view_actions = {
@@ -49,17 +49,20 @@ class PackageViews(LiveViewRoutes):
         if opening is None:
             return _UNHANDLED_VIEW
         request, relay = opening
-        if relay.callback is not None:
+        target = "view_event"
+        if relay.wants_events:
             targets = [
                 target.removeprefix("app_actions/")
                 for target, fn in self._view_actions.items()
                 if target.startswith("app_actions/") and fn is relay.callback
             ]
-            if len(targets) != 1:
-                raise TypeError("on_event must bind one declared app action")
-            request["on_event"] = targets[0]
+            if len(targets) == 1:
+                request["on_event"] = targets[0]
+                target = f"app_actions/{targets[0]}"
+            else:
+                request["is_worker_listener"] = True
             if len(self._view_relays) >= _MAX_LISTENERS:
-                for view_id, (_, sid) in tuple(self._view_relays.items()):
+                for view_id, (_, sid, _) in tuple(self._view_relays.items()):
                     if sid not in (None, binding.session_id):
                         continue
                     state = self._invoke("live", {"op": "state", "view_id": view_id})
@@ -69,15 +72,12 @@ class PackageViews(LiveViewRoutes):
                     raise ValueError(
                         "Close a view before opening another with an app action"
                     )
-        elif relay.validators:
-            raise TypeError(
-                "Use a declared on_event callback for a view with validators"
-            )
         reply = self._invoke("live", request)
-        if relay.callback is not None:
+        if relay.wants_events:
             self._view_relays[reply["view_id"]] = (
                 relay,
                 request["view"].get("session_id"),
+                target,
             )
         else:
             self._view_relays.pop(reply["view_id"], None)
@@ -98,7 +98,7 @@ class PackageViews(LiveViewRoutes):
         view_id = payload["view_id"]
         if payload.get("validators") and view_id not in self._view_relays:
             raise TypeError(
-                "Use a declared on_event callback for a view with validators"
+                "Open the view with on_event or a validator before adding validators"
             )
         reply = self._invoke("live", payload)
         if not reply.get("is_open", True):
@@ -108,13 +108,12 @@ class PackageViews(LiveViewRoutes):
     def view_action(self, target: str, payload: Mapping[str, Any]) -> Any:
         event = payload["event"]
         owner = self._view_relays.get(event["view_id"])
-        relay = owner[0] if owner is not None else None
-        if (
-            relay is None
-            or relay.callback is None
-            or self._view_actions.get(target) is not relay.callback
-        ):
+        if owner is None or owner[2] != target:
             raise LookupError("This view no longer listens for that action")
-        if event.get("type") == "validate":
+        relay = owner[0]
+        if target == "view_event" or event.get("type") == "validate":
             return relay(event)
-        return relay.callback(ViewEvent._from_wire(event))
+        callback = relay.callback
+        if callback is None or self._view_actions.get(target) is not callback:
+            raise LookupError("This view no longer listens for that declared action")
+        return callback(ViewEvent._from_wire(event))

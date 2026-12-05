@@ -3,10 +3,11 @@
 
 def ask(sdk, args, binding):
     from blockether.vis import errors
-    from blockether.vis._backend._extension_services import _has_input_validator
+    from blockether.vis._entities.view import _strip_validators
     from blockether.vis._backend._routes import RouteDispatch
 
-    if _has_input_validator(args["nodes"]):
+    _, validators = _strip_validators(args["nodes"])
+    if validators:
         raise errors.NotSupported(
             "A package input dialog cannot run a validator. "
             "Use a live view with a submit button and a declared app action."

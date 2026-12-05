@@ -23,6 +23,7 @@ try:
         dependency_inputs,
         prepare_dependencies,
     )
+    from vis_extension_discovery import discover_loose, loose_entry
 finally:
     sys.path.pop(0)
 
@@ -159,6 +160,15 @@ def error_reply(error):
     }
 
 
+def load_module(path, display_path=None):
+    filename = display_path or path
+    spec = spec_from_file_location("__vis_extension__", filename)
+    module = module_from_spec(spec)
+    sys.modules[spec.name] = module
+    exec(compile(source(path), str(filename), "exec"), vars(module))
+    return module
+
+
 class Extension:
     def __init__(self):
         self.ready = False
@@ -168,10 +178,24 @@ class Extension:
         self.tools = None
         self.callbacks = {}
         self.package = None
+        self.discovered = None
 
     def bind(self, request):
-        path = entry_file(request["package_dir"], request["implementation"])
         declaration = request["declaration"]
+        if request.get("origin") == "discovered":
+            path = loose_entry(request["package_dir"], request["implementation"], entry_file)
+            source_dir = request.get("source_dir")
+            loose = self.discovered or discover_loose(path, load_module, source_dir)
+            if (
+                loose.path != path
+                or loose.source_dir != source_dir
+                or loose.declaration != declaration
+            ):
+                raise Fault("discovery-changed", "Rediscover the extension before binding it.")
+            return loose.bind(self)
+        if self.discovered is not None:
+            raise Fault("invalid-entry", "Bind a discovered extension with its discovery origin.")
+        path = entry_file(request["package_dir"], request["implementation"])
         self.owner = declaration.get("name")
         problems = check_source(path, declaration)
         if problems:
@@ -191,9 +215,6 @@ class Extension:
 
         # Keep the bundled SDK ahead of admitted package import roots.
         sys.path[1:1] = [str(path.parent), *(str(root / name) for name in paths)]
-        spec = spec_from_file_location("__vis_extension__", path)
-        module = module_from_spec(spec)
-        sys.modules[spec.name] = module
         package = (
             PackageBindings(declaration)
             if declaration.get("contract_version") == 2
@@ -201,7 +222,7 @@ class Extension:
         )
         token = current.set(package)
         try:
-            exec(compile(source(path), str(path), "exec"), vars(module))
+            module = load_module(path)
             try:
                 sdk_extension = discover(module)
             except ExtensionNotFound:
@@ -242,6 +263,9 @@ class Extension:
     def call(self, request, host_call):
         name = request["target"]
         if request["kind"] == "callback":
+            if name == "view_event":
+                settle(self.backend.view_action(name, request["arguments"]))
+                return None
             if name not in self.callbacks:
                 raise Fault("unknown-target", "Select a bound callback.")
             if name.startswith("app_actions/"):
@@ -254,6 +278,8 @@ class Extension:
         from blockether.vis._records import encode_plain
 
         arguments = request["arguments"]
+        if self.discovered is not None:
+            return encode_plain(settle(self.discovered.call(name, arguments)))
         if self.package is not None:
             return encode_plain(settle(self.package.invoke_tool(name, arguments)))
         handler, parameters = self.tools[name]
@@ -272,9 +298,24 @@ class Extension:
                     "protocol-mismatch", "Use vis-runtime/1 with the extension role."
                 )
             self.ready = True
-            return {"protocol_version": 1, "capabilities": ["call_owned_input", "call_owned_bus"]}
+            return {
+                "protocol_version": 1,
+                "capabilities": [
+                    "call_owned_input", "call_owned_bus", "discover",
+                    "input_validators", "view_events",
+                ],
+            }
         if operation in {"cancel", "stop"}:
             return None
+        if (
+            self.ready
+            and operation == "discover"
+            and not self.bind_started
+            and self.discovered is None
+        ):
+            path = loose_entry(request["package_dir"], request["entry"], entry_file)
+            self.discovered = discover_loose(path, load_module, request.get("source_dir"))
+            return {"declaration": self.discovered.declaration}
         if self.ready and operation == "bind" and not self.bind_started:
             self.bind_started = True
             return self.bind(request)

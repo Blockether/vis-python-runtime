@@ -1036,11 +1036,17 @@ class Extension:
         )
         return tuple(symbol._spec() for symbol in symbols)
 
-    def _compile(self) -> _CompiledExtension:
+    def _compile(
+        self,
+        *,
+        setting_declarations: Callable[
+            [list[dict[str, object]]], Sequence[Mapping[str, Any]]
+        ] | None = None,
+    ) -> _CompiledExtension:
         binding = _binding.current.get()
         host = binding.backend if binding is not None else None
-        validate = getattr(host, "setting_declarations", None)
-        context = host if validate is not None else None
+        validate = setting_declarations or getattr(host, "setting_declarations", None)
+        context = setting_declarations or (host if validate is not None else None)
         header = {
             "name": self.name,
             "description": self.description,
@@ -1191,12 +1197,8 @@ def _load(
         return extension
 
 
-def discover(
-    module: ModuleType,
-    *,
-    resolve_env: Callable[[str], str] = _process_env,
-) -> Extension:
-    """Load the one module-level extension, or report an invalid module."""
+def _module_extension(module: ModuleType) -> Extension:
+    """Find the one module-level extension without loading its environment."""
     matches = {
         id(value): value
         for value in vars(module).values()
@@ -1206,7 +1208,16 @@ def discover(
         raise errors.ExtensionNotFound(f"No Extension in {module.__name__}")
     if len(matches) > 1:
         raise errors.AmbiguousExtension(f"More than one Extension in {module.__name__}")
-    return _load(module, next(iter(matches.values())), resolve_env)
+    return next(iter(matches.values()))
+
+
+def discover(
+    module: ModuleType,
+    *,
+    resolve_env: Callable[[str], str] = _process_env,
+) -> Extension:
+    """Load the one module-level extension, or report an invalid module."""
+    return _load(module, _module_extension(module), resolve_env)
 
 
 def load_entry_point(

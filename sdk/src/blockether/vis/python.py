@@ -20,6 +20,8 @@ class PythonRuntime:
     is empty when the process has no Vis. `python_executable` and
     `uv_executable` are the bundled programs, or None when the host does not
     know them. `shared_packages` is the directory of the Vis shared packages.
+    In a package worker it points to the bundled SDK. The worker reports its own
+    interpreter and does not report a host launcher or dependency installer.
 
     Build each command with `python()` or `uv()`. These go through the
     launcher, so the package index, the bytecode cache and the shared package
