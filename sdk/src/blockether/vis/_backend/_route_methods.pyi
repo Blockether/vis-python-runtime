@@ -18,10 +18,11 @@ class _AsyncRouteClient(Protocol):
 class Routes:
     """One method for each gateway route that the SDK can call.
 
-    Get it from `Client.routes`. Each method sends one request and returns
+    Get it from `Client.routes`. A method normally sends one request and returns
     the parsed answer. The method name is the HTTP method and the route. `body`
-    and `query` use the wire schema of the gateway, not Python objects. For
-    ordinary workflows, use `Client`, `Session` and `Turn` methods.
+    and `query` use the wire schema of the gateway, not Python objects. The five
+    pure evaluation methods run in the SDK and do not use `query` or a request
+    deadline. For ordinary workflows, use `Client`, `Session` and `Turn` methods.
 
     A route failure raises `GatewayError`. An IO failure or a malformed answer
     raises `TransportError` or a subclass. A mutation is sent one time only.
