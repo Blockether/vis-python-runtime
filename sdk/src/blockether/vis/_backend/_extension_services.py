@@ -12,7 +12,7 @@ from typing import Any
 from blockether.vis import _attachments, _binding, _records, errors
 from blockether.vis._backend import Args
 from blockether.vis._backend._extension_waits import ainput, input_answer
-from blockether.vis._backend._host_routes import HostRoutes
+from blockether.vis._backend._package_views import _UNHANDLED_VIEW, PackageViews
 from blockether.vis._backend._transport import Response
 from blockether.vis._binding import Binding
 from blockether.vis._wire import to_wire
@@ -27,10 +27,11 @@ _CONTEXT = {
 }
 
 
-class ServiceBackend(HostRoutes):
+class ServiceBackend(PackageViews):
     """Use one host call at a time, on the thread that owns the connection."""
 
     def __init__(self) -> None:
+        super().__init__()
         self._active: (
             tuple[Callable[[str, Any], Any], Mapping[str, Any], int] | None
         ) = None
@@ -191,7 +192,8 @@ class ServiceBackend(HostRoutes):
                 if op == "Attachment.list" and args["turns"] is None:
                     rows = self._invoke("attachment-list", args["name"])
                     return [{"session_id": binding.session_id, **row} for row in rows]
-        return _UNHANDLED
+        result = self.view_operation(op, args, binding)
+        return _UNHANDLED if result is _UNHANDLED_VIEW else result
 
     def call(self, op: str, args: Args, binding: Binding) -> Any:
         self._admit(op)

@@ -466,7 +466,11 @@ class View(Entity):
         session: _vis.Session | None = None,
         **options: Unpack[ui.ViewOptions],
     ) -> View:
-        """Open a view with these nodes and an optional event callback."""
+        """Open a view with these nodes and an optional event callback.
+
+        In a package worker, bind `on_event` with `Extension.app_action`.
+        A view with validators needs this callback.
+        """
         ...
 
     @classmethod
@@ -498,7 +502,12 @@ class View(Entity):
         on_reload: Callable[[dict[str, Any]], object] | None = None,
         session: _vis.Session | None = None,
     ) -> View:
-        """Attach to an app, listen for events, or reopen a keyed app after a Vis reload."""
+        """Attach to an app, listen for events, or reopen a keyed app after a Vis reload.
+
+        In a package worker, bind `on_event` with `Extension.app_action`.
+        A view with validators needs this callback. For `on_reload`, use the
+        declared `Extension.app` callback that opens this key.
+        """
         ...
 
     @property

@@ -41,3 +41,30 @@ def test_sdk_services_follow_the_active_call_only():
         ("first", "state-set", {"key": "message", "value": {"text-with-dash": "Ada"}}),
         ("next", "env", "MISSING"),
     ]
+
+
+def test_package_view_calls_refuse_undeclared_handlers_before_exchange():
+    backend = ServiceBackend()
+
+    def no_exchange(*_):
+        pytest.fail("The worker must not send undeclared callbacks to Vis")
+
+    def action(event):
+        pass
+
+    def open_another(app):
+        pass
+
+    backend.bind_view_actions(
+        {"app_actions/send": action, "apps/another": open_another}
+    )
+    with backend.activate(
+        "demo", {"call": "first", "context": {"session_id": "s-1"}}, no_exchange
+    ):
+        app = vis.ui.app("Review", vis.ui.button("send", "Send"), key="review")
+        with pytest.raises(TypeError, match="one declared app action"):
+            vis.View.attach(app, on_event=lambda event: None)
+        with pytest.raises(TypeError, match="app's declared open callback"):
+            vis.View.attach(app, on_event=action, on_reload=open_another)
+    with pytest.raises(LookupError, match="no longer listens"):
+        backend.view_action("app_actions/send", {"event": {"view_id": "unknown"}})

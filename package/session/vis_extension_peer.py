@@ -312,6 +312,7 @@ class Extension:
                 for cid, target in package.targets.items()
                 if cid in handlers and target not in tools
             }
+            self.backend.bind_view_actions(callbacks)
             self.package, self.tools, self.callbacks = package, tools, callbacks
             return reply
         if declaration.get("groups"):
@@ -334,6 +335,9 @@ class Extension:
         if request["kind"] == "callback":
             if name not in self.callbacks:
                 raise Fault("unknown-target", "Select a bound callback.")
+            if name.startswith("app_actions/"):
+                settle(self.backend.view_action(name, request["arguments"]))
+                return None
             return invoke_callback(self.callbacks[name], request, host_call)
         if request["kind"] != "tool" or name not in self.tools:
             raise Fault("unknown-target", "Select a bound tool.")
