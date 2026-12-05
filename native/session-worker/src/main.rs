@@ -51,8 +51,7 @@ fn serve() -> Result<()> {
                 }
                 Ok::<_, anyhow::Error>(())
             })();
-            if let Err(failure) = result {
-                eprintln!("The session lane stopped: {failure:#}");
+            if result.is_err() {
                 lane.peer.close();
             }
         })?;

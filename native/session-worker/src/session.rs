@@ -180,7 +180,13 @@ impl Session {
         let Some(id) = block_id(message) else {
             return Ok(invalid_eval());
         };
-        let (Some(bridge), Ok(source)) = (bridge, self.transfer.source(message)) else {
+        let source = bridge.and_then(|bridge| {
+            self.transfer
+                .source(message)
+                .ok()
+                .map(|source| (bridge, source))
+        });
+        let Some((bridge, source)) = source else {
             self.lifecycle.lock().unwrap().queued.remove(id);
             return Ok(invalid_eval());
         };
