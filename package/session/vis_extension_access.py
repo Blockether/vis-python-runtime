@@ -48,6 +48,23 @@ def connection_name(address):
     return f"{host}:{port}"
 
 
+def requested_name(kind, name):
+    if type(kind) is not str or type(name) is not str:
+        return None
+    if kind == "exec":
+        return name if _EXEC.fullmatch(name) else None
+    if kind != "network" or not 1 <= len(name) <= 262:
+        return None
+    host, _, port = name.rpartition(":")
+    if not 1 <= len(port) <= 5 or not port.isascii() or not port.isdecimal():
+        return None
+    bracketed = host.startswith("[") and host.endswith("]")
+    if bracketed:
+        host = host[1:-1]
+    result = connection_name((host, int(port)))
+    return result if result is not None and result.startswith("[") == bracketed else None
+
+
 class AccessRequests:
     """The operating-system jail remains the authority for all operations."""
 
@@ -57,11 +74,22 @@ class AccessRequests:
 
     @contextmanager
     def activate(self, extension, call, exchange):
+        from blockether.vis.access import _handler
+
         parent = self._active
-        self._active = (get_ident(), extension, call, exchange)
+        active = (get_ident(), extension, call, exchange)
+        self._active = active
+
+        def request(kind, name):
+            if self._active is not active:
+                raise Fault("access-denied", "Use the active extension call for this access request.")
+            self._request(kind, requested_name(kind, name))
+
+        token = _handler.set(request)
         try:
             yield
         finally:
+            _handler.reset(token)
             self._active = parent
 
     def _audit(self, event, args):
@@ -76,6 +104,9 @@ class AccessRequests:
             name = connection_name(address)
         else:
             return
+        self._request(kind, name)
+
+    def _request(self, kind, name):
         active = self._active
         if name is None or active is None or active[0] != get_ident():
             raise Fault("access-denied", "This operation needs an active call and a valid access identity.")

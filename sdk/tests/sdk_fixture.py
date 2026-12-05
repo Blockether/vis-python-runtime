@@ -37,23 +37,17 @@ def sdk_flow(mode):
         return {"name": state.get("name")}
 
 @ext.tool
-def sdk_native_wait(marker: str):
-    "Wait inside C until cancellation reclaims this trusted extension worker."
+def sdk_native_wait():
+    "Wait inside C until cancellation reclaims this extension worker."
     import _thread
     import os
-    import threading
-    from pathlib import Path
-    # A raw `_thread` lock acquire stays in C. The runtime slices threading's
-    # own waits, so a Condition wait would unwind on the interrupt.
-    gate = threading.Lock()
+    # A raw `_thread` lock acquire stays in C. Report the process through an
+    # Activity update before it stops answering host service calls.
     waiter = _thread.allocate_lock()
     waiter.acquire()
-    def notify_waiting():
-        with gate:
-            Path(marker).write_text(str(os.getpid()))
-    gate.acquire()
-    threading.Thread(target=notify_waiting, daemon=True).start()
-    gate.release()
+    activity.publish(activity.ActivityPresentation(
+        "Native wait", str(os.getpid()), (activity.ActivityProgress("Waiting"),)
+    ))
     waiter.acquire(timeout=120)
 
 """

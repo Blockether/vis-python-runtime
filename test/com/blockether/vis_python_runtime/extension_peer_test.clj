@@ -183,15 +183,16 @@
   (spit
     entry
     (str
-      "import socket, subprocess, sys\n"
-      "from blockether.vis import Extension\n"
-      "ext = Extension('request-demo', description='Request access.')\n"
-      "@ext.tool\n" "def run(which):\n"
-      "    \"Try one operation.\"\n" "    if which == 'exec':\n"
+      "import socket, subprocess, sys\n" "from blockether.vis import Extension, access\n"
+      "ext = Extension('request-demo', description='Request access.')\n" "@ext.tool\n"
+      "def run(which):\n" "    \"Try one operation.\"\n"
+      "    if which == 'exec':\n"
       "        subprocess.run(['/nonexistent/vis-lx2-probe', 'private-argument'], env={'PRIVATE': 'value'})\n"
-      "    elif which == 'network':\n"
-      "        with socket.socket(socket.AF_INET6) as sock:\n"
-      "            sock.connect(('::1', 12345))\n"
+      "    elif which == 'network':\n" "        with socket.socket(socket.AF_INET6) as sock:\n"
+      "            sock.connect(('::1', 12345))\n" "    elif which == 'explicit':\n"
+      "        access.request('network', 'EXAMPLE.test.:22')\n" "        return 'ready'\n"
+      "    elif which == 'bad-endpoint':\n"
+      "        access.request('network', 'user@example.test:22/secret')\n"
       "    else:\n"
       "        sys.audit('subprocess.Popen', '/private/bad name', ['private-argument'], None, None)\n"))
   (let [decl
@@ -243,10 +244,16 @@
           (check 4 "network" "access-denied" (verdict "network" "[::1]:12345" false))
           ;; Protocol approval does not make an executable exist or grant OS access.
           (check 5 "exec" "extension-error" (verdict "exec" "vis-lx2-probe" true))
-          (check 6 "invalid"
-                 "access-denied" (fn [frame]
-                                   (throw (ex-info "Malformed identities must not reach the host"
-                                                   frame)))))))))
+          (let [unexpected (fn [frame]
+                             (throw (ex-info "Malformed identities must not reach the host"
+                                             frame)))]
+            (check 6 "invalid" "access-denied" unexpected)
+            (check 7 "bad-endpoint" "access-denied" unexpected))
+          (is (= "ready"
+                 (get (send! 8
+                             (assoc call "arguments" {"which" "explicit"})
+                             (verdict "network" "example.test:22" true))
+                      "value"))))))))
 
 (defbuilt-test
   extension-peer-test

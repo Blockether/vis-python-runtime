@@ -246,8 +246,7 @@ def test_real_agent_tool_view_activity_and_cancellation(
 def test_real_agent_cancellation_reclaims_native_extension_wait(
     tmp_path, monkeypatch, transport, engines
 ):
-    marker = tmp_path / "extension-worker.pid"
-    code = f"print(await sdk_native_wait({str(marker)!r}))"
+    code = "r = sdk_native_wait()\nprint(await r if hasattr(r, '__await__') else r)"
     with sdk_fixture(
         tmp_path, monkeypatch, transport, tool_code=code, engines=engines
     ) as (
@@ -256,17 +255,22 @@ def test_real_agent_cancellation_reclaims_native_extension_wait(
         _,
     ):
         session = Session.create(root=str(work))
-        turn = session.send("Cancel a trusted extension blocked in C")
-        deadline = time.monotonic() + 60
-        while True:
-            pid_text = marker.read_text() if marker.exists() else ""
-            if pid_text.isdigit():
-                pid = int(pid_text)
-                break
-            assert time.monotonic() < deadline, (
-                "extension did not enter its native wait"
-            )
-            time.sleep(0.05)
+        turn = session.send("Cancel an extension blocked in C")
+        pid = None
+        with session.events(cursor=turn.cursor, reconnects=0) as events:
+            for event in events:
+                for row in activity_rows(event.activity):
+                    presentation = row.presentation
+                    if presentation and presentation["headline"] == "Native wait":
+                        pid = int(presentation["summary"])
+                        break
+                if pid or event.type in {
+                    "turn.completed",
+                    "turn.failed",
+                    "turn.cancelled",
+                }:
+                    break
+        assert pid and pid != os.getpid(), "extension did not enter its native wait"
         turn.cancel()
         assert turn.wait(timeout=30)["status"] == "cancelled"
         deadline = time.monotonic() + 10
