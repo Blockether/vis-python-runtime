@@ -26,7 +26,9 @@
       ;; Windows command-line parsing must not reinterpret quoted Clojure forms.
       (with-open [writer (io/writer (.getOutputStream process) :encoding "UTF-8")]
         (.write writer ^String code))
-      (is (.waitFor process 20 TimeUnit/SECONDS) "the diagnostic probe must terminate")
+      ;; A cold JVM with embedded Python took 35 seconds to exit under Rosetta load.
+      ;; This limit includes startup. The child watchdog still uses its own limit.
+      (is (.waitFor process 45 TimeUnit/SECONDS) "the diagnostic probe must terminate")
       (when (.isAlive process) (.destroyForcibly process) (.waitFor process 5 TimeUnit/SECONDS))
       {:exit (.exitValue process) :out (slurp log)}
       (finally (when (.isAlive process) (.destroyForcibly process)) (.delete log)))))
