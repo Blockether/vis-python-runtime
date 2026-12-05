@@ -6,6 +6,7 @@ its session handles hold the workflow API and call these methods.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -36,6 +37,7 @@ from blockether.vis._contracts import definition, schema
 from blockether.vis._types_generated import JSONValue
 
 from . import _transport as _client
+from ._eval_routes import eval_operation, eval_response
 
 if TYPE_CHECKING:
     from ._routes import RouteBackend
@@ -87,7 +89,14 @@ def _sync_route(
     def request(self: Routes, /, *args: _P.args, **kwargs: _P.kwargs) -> _T:
         with closing(spec(self, *args, **kwargs)) as exchange:
             positional, options = next(exchange)
-            response = self._client._request(*positional, **options)
+            operation = eval_operation(*positional)
+            response = (
+                self._client._request(*positional, **options)
+                if operation is None
+                else eval_response(
+                    operation, body=options["body"], timeout=options["timeout"]
+                )
+            )
             return _complete(exchange, response)
 
     _publish_signature(request, spec)
@@ -99,7 +108,17 @@ def _async_route(spec: Callable[..., _Exchange[_T]]) -> Callable[..., Awaitable[
     async def request(self: AsyncRoutes, *args: Any, **kwargs: Any) -> _T:
         with closing(spec(self, *args, **kwargs)) as exchange:
             positional, options = next(exchange)
-            response = await self._client._arequest(*positional, **options)
+            operation = eval_operation(*positional)
+            response = (
+                await self._client._arequest(*positional, **options)
+                if operation is None
+                else await asyncio.to_thread(
+                    eval_response,
+                    operation,
+                    body=options["body"],
+                    timeout=options["timeout"],
+                )
+            )
             return _complete(exchange, response)
 
     _publish_signature(request, spec)
@@ -123,10 +142,11 @@ def _complete(exchange: _Exchange[_T], response: _client.Response) -> _T:
 class Routes:
     """One method for each gateway route that the SDK can call.
 
-    Get it from `Client.routes`. Each method sends one request and returns
+    Get it from `Client.routes`. A method normally sends one request and returns
     the parsed answer. The method name is the HTTP method and the route. `body`
-    and `query` use the wire schema of the gateway, not Python objects. For
-    ordinary workflows, use `Client`, `Session` and `Turn` methods.
+    and `query` use the wire schema of the gateway, not Python objects. The five
+    pure evaluation methods run in the SDK and do not use `query` or a request
+    deadline. For ordinary workflows, use `Client`, `Session` and `Turn` methods.
 
     A route failure raises `GatewayError`. An IO failure or a malformed answer
     raises `TransportError` or a subclass. A mutation is sent one time only.
@@ -2808,7 +2828,7 @@ class Routes:
         timeout: float | None = None,
         body: JSONValue = None,
     ) -> _Exchange[_types.EvalsAgreement]:
-        """POST /v1/evals/agreement — json response."""
+        """POST /v1/evals/agreement — compute the JSON result in the SDK."""
         response = yield _request(
             "POST",
             "/v1/evals/agreement",
@@ -2827,7 +2847,7 @@ class Routes:
         timeout: float | None = None,
         body: JSONValue = None,
     ) -> _Exchange[_types.EvalsCaseComparison]:
-        """POST /v1/evals/compare — json response."""
+        """POST /v1/evals/compare — compute the JSON result in the SDK."""
         response = yield _request(
             "POST",
             "/v1/evals/compare",
@@ -2846,7 +2866,7 @@ class Routes:
         timeout: float | None = None,
         body: JSONValue = None,
     ) -> _Exchange[_types.EvalsDiagnosis]:
-        """POST /v1/evals/diagnose — json response."""
+        """POST /v1/evals/diagnose — compute the JSON result in the SDK."""
         response = yield _request(
             "POST",
             "/v1/evals/diagnose",
@@ -2865,7 +2885,7 @@ class Routes:
         timeout: float | None = None,
         body: JSONValue = None,
     ) -> _Exchange[_types.EvalsAgreement]:
-        """POST /v1/evals/labels — json response."""
+        """POST /v1/evals/labels — compute the JSON result in the SDK."""
         response = yield _request(
             "POST", "/v1/evals/labels", path={}, query=query, timeout=timeout, body=body
         )
@@ -2879,7 +2899,7 @@ class Routes:
         timeout: float | None = None,
         body: JSONValue = None,
     ) -> _Exchange[_types.EvalsLeaderboard]:
-        """POST /v1/evals/leaderboard — json response."""
+        """POST /v1/evals/leaderboard — use `evals.read_leaderboard` instead."""
         response = yield _request(
             "POST",
             "/v1/evals/leaderboard",
@@ -2898,7 +2918,7 @@ class Routes:
         timeout: float | None = None,
         body: JSONValue = None,
     ) -> _Exchange[_types.EvalsBenchReport]:
-        """POST /v1/evals/report — json response."""
+        """POST /v1/evals/report — compute the JSON result in the SDK."""
         response = yield _request(
             "POST", "/v1/evals/report", path={}, query=query, timeout=timeout, body=body
         )

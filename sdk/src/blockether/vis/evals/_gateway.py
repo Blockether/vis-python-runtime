@@ -1,10 +1,9 @@
-"""Run one evaluation operation for the gateway `/v1/evals/...` routes.
+"""Adapt evaluation request bodies and results to the evaluation JSON schemas.
 
-The engine loads this package into its Python runtime and calls `handle` with the
-operation name and the JSON body of the request. Each operation is a pure function
-of its body: it reads no files and keeps no state. Only `leaderboard` uses the
-network. `handle` gives `{"result": ...}` with plain JSON values, or
-`{"error": message}` when the body is not valid for the operation.
+The SDK runs the five pure operations in the caller's process. Older gateways
+also call `handle` for their HTTP routes. Only `leaderboard` uses the network.
+`handle` gives `{"result": ...}` with plain JSON values, or `{"error": message}`
+when the body is not valid for the operation.
 """
 
 from __future__ import annotations
@@ -170,19 +169,24 @@ def _leaderboard(body: Mapping[str, JSONValue]) -> Leaderboard:
     )
 
 
-OPERATIONS: dict[str, Callable[[Mapping[str, JSONValue]], object]] = {
+_LOCAL_OPERATIONS: dict[str, Callable[[Mapping[str, JSONValue]], object]] = {
     "agreement": _agreement,
     "compare": _compare,
     "diagnose": _diagnose,
     "labels": _labels,
-    "leaderboard": _leaderboard,
     "report": _report,
 }
 
 
-def handle(operation: str, body: object) -> dict[str, object]:
-    """Run `operation` on the request `body` and give a JSON envelope."""
-    run = OPERATIONS.get(operation)
+OPERATIONS = {**_LOCAL_OPERATIONS, "leaderboard": _leaderboard}
+
+
+def _handle(
+    operations: Mapping[str, Callable[[Mapping[str, JSONValue]], object]],
+    operation: str,
+    body: object,
+) -> dict[str, object]:
+    run = operations.get(operation)
     if run is None:
         return {"error": f"Unknown evaluation operation: {operation}."}
     if not isinstance(body, Mapping):
@@ -191,3 +195,13 @@ def handle(operation: str, body: object) -> dict[str, object]:
         return {"result": plain(run(body))}
     except ValueError as error:
         return {"error": str(error)}
+
+
+def handle(operation: str, body: object) -> dict[str, object]:
+    """Run a legacy gateway operation and return its JSON envelope."""
+    return _handle(OPERATIONS, operation, body)
+
+
+def handle_local(operation: str, body: object) -> dict[str, object]:
+    """Run a pure operation and return the same JSON envelope as `handle`."""
+    return _handle(_LOCAL_OPERATIONS, operation, body)
