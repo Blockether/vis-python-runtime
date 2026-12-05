@@ -43,7 +43,8 @@
                               out (io/writer (Channels/newOutputStream channel) :encoding "UTF-8")]
 
                     (let [send! (partial exchange! in out)]
-                      (is (= {"protocol_version" 1 "capabilities" ["call_owned_input" "call_owned_bus"]}
+                      (is (= {"protocol_version" 1
+                              "capabilities" ["call_owned_input" "call_owned_bus"]}
                              (get (send! 1 {"op" "hello" "role" "extension" "protocol_version" 1})
                                   "value")))
                       (exercise! send!)
