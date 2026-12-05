@@ -96,6 +96,7 @@ def prepare_dependencies(request):
     cache = Path(request["cache_dir"]).resolve(strict=True)
     interpreter = Path(sys.executable)
     uv = interpreter.with_name("uv") if os.name != "nt" else interpreter.parent / "Scripts/uv.exe"
+    dropped = []
     with tempfile.TemporaryDirectory(dir=cache) as work:
         # Do not read user configuration, inherited index settings or a shared cache.
         environment = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR")
@@ -132,8 +133,12 @@ def prepare_dependencies(request):
                 if scripts.is_dir() and not scripts.is_symlink():
                     shutil.rmtree(scripts)
             for path in target.rglob("*"):
-                if path.is_symlink() or path.suffix.lower() in {".pth", ".egg-link"}:
-                    raise Fault("invalid-wheel", "Use wheels without links or site path hooks.")
+                name = path.name.lower()
+                if path.is_symlink() or name.endswith(".egg-link"):
+                    raise Fault("invalid-wheel", "Use wheels without links or .egg-link files.")
+                if name.endswith(".pth") and path.is_file():
+                    path.unlink()
+                    dropped.append(path.relative_to(target.parent).as_posix())
         except (OSError, subprocess.SubprocessError) as error:
             if index:
                 raise Fault(
@@ -142,7 +147,10 @@ def prepare_dependencies(request):
                     "and wheel hashes. Or supply a local wheelhouse.",
                 ) from error
             raise Fault("wheel-install", "Supply compatible wheels with the hashes in requirements.lock.") from error
-    return {"prepared": {"site": SITE}, "artifacts": [SITE]}
+    result = {"prepared": {"site": SITE}, "artifacts": [SITE]}
+    if dropped:
+        result["dropped_files"] = sorted(dropped)
+    return result
 
 
 def activate_dependencies(request):

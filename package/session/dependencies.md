@@ -23,7 +23,8 @@ Select one source for the locked wheels:
 
 The runtime verifies wheel hashes with the bundled `uv` at install time. It does
 not resolve unlisted dependencies or build from source. It accepts compatible
-native wheels. Use wheels without links, `.pth` files, or `.egg-link` files. The
-artifact supplies imports, not command-line scripts. Preparation uses a private
-temporary directory, not a shared cache. The installed snapshot contains the
-prepared imports. Calls use those imports without network or a writable cache.
+native wheels. Use wheels without links or `.egg-link` files. The runtime removes
+`.pth` files and lists them in the install receipt. It adds the artifact to the
+import path without reading site settings or running hooks. Preparation uses a
+private temporary directory, not a shared cache. The artifact supplies imports,
+not command-line scripts. Calls use these imports without network access.

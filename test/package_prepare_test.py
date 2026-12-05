@@ -127,10 +127,26 @@ class PrepareTest(unittest.TestCase):
             fixture(root, "2.0.0")
             lock.write_text(valid)
             self.assertEqual(prepare(root, base / "missing-version")["error"]["code"], "wheel-install")
-            fixture(root, "2.0.0", {"external.pth": "/tmp/outside\n"})
-            self.assertEqual(prepare(root, base / "pth")["error"]["code"], "invalid-wheel")
             (root / "wheelhouse/source.tar.gz").touch()
             self.assertEqual(tool("files", root=str(root))["error"]["code"], "invalid-lock")
+
+    def test_path_hooks_are_dropped_without_execution(self):
+        with tempfile.TemporaryDirectory() as work:
+            base = Path(work)
+            root = base / "source"
+            marker = base / "hook-ran"
+            hook = f"import pathlib; pathlib.Path({str(marker)!r}).touch()\n"
+            fixture(root, "1.0.0", {"external.pth": hook, "nested/.PTH": hook})
+            result = prepare(root, base / "stage")
+            self.assertEqual(result, {
+                "ok": True, "prepared": {"site": "deps"}, "artifacts": ["deps"],
+                "dropped_files": ["deps/external.pth", "deps/nested/.PTH"],
+            })
+            files = contents(base / "stage/out/deps")
+            self.assertIn(Path("vis_wheel_fixture.py"), files)
+            self.assertNotIn(Path("external.pth"), files)
+            self.assertNotIn(Path("nested/.PTH"), files)
+            self.assertFalse(marker.exists())
 
     def test_remote_index_needs_readonly_lock_and_host_proxy(self):
         with tempfile.TemporaryDirectory() as work:
@@ -167,7 +183,7 @@ class PrepareTest(unittest.TestCase):
             for version in ("1.0.0", "2.0.0"):
                 root = base / f"source-{version}"
                 stage = base / f"stage-{version}"
-                fixture(root, version)
+                fixture(root, version, {"never.pth": "import missing_hook_module\n"})
                 result = prepare(root, stage)
                 self.assertTrue(result["ok"], result)
                 for artifact in result["artifacts"]:
