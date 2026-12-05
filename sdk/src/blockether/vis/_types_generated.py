@@ -3949,12 +3949,18 @@ class SettingsProjectExtensions(TypedDict):
     names: list[str]
 
 
+class SettingsExtensionAccessReview(TypedDict):
+    id: str
+    count: int
+
+
 class SettingsExtension(TypedDict):
     name: str
     origin: Literal["built_in", "global", "project"]
     path: NotRequired[str]
     status: Literal["loaded", "stale", "failed"]
     error: NotRequired[str]
+    access_review: NotRequired[SettingsExtensionAccessReview]
 
 
 class SettingDecidedIn(TypedDict):
