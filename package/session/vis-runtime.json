@@ -27,6 +27,7 @@
       ]
     }}
   },
+  "cli": {"operation": "cli", "help": "Print the Python version with -V or --version."},
   "sandbox": {"boot_read": ["."], "allocations": ["scratch"], "network": {"session": "none", "extension": "none", "prepare": "proxy"}},
   "session": {
     "tool": {"name": "py3", "source_parameter": "code", "description": "Run Python in the session sandbox. The block runs as a script. Each Vis capability is a plain Python name.\n\nRaw result: Only the `print(...)` output; an unprinted value does not come back. An error always shows, as a failed tool result."},

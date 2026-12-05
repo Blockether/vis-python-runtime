@@ -5,6 +5,7 @@ import asyncio
 import inspect
 import json
 import os
+import runpy
 import socket
 import sys
 import tomllib
@@ -394,6 +395,9 @@ def serve(address):
 
 def main():
     operation = sys.argv[1]
+    if operation == "cli":
+        run_cli = runpy.run_path(str(Path(__file__).with_name("vis_standalone_cli.py")))["run"]
+        raise SystemExit(run_cli(sys.argv[2:]))
     if operation == "worker":
         serve(sys.argv[2])
         return
