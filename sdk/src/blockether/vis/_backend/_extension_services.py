@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import mimetypes
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import AsyncGenerator, Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
 from threading import get_ident
 from typing import Any
@@ -217,14 +217,16 @@ class ServiceBackend(PackageViews):
             raise errors.PermissionDenied("Ask for input in the calling session.")
         return route.body
 
-    def stream(self, op: str, args: Args, binding: Binding) -> Iterator[Any]:
+    def stream(
+        self, op: str, args: Args, binding: Binding
+    ) -> Generator[Any, None, None]:
         raise errors.NotSupported(
             "Streams are not available in package extension calls yet."
         )
 
     async def astream(
         self, op: str, args: Args, binding: Binding
-    ) -> AsyncIterator[Any]:
+    ) -> AsyncGenerator[Any, None]:
         for item in self.stream(op, args, binding):
             yield item
 
