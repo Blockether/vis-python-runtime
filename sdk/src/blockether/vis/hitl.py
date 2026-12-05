@@ -106,7 +106,11 @@ def _validate_ask(args: dict[str, Any]) -> None:
 
 @operation("hitl.ask", result=_answer, validate=_validate_ask)
 def ask(title: str, *nodes: Mapping[str, Any], **options: Any) -> Answer:
-    """Show an input form and wait for its answer."""
+    """Show an input form and wait for its answer.
+
+    In an installed extension, use a live view with a submit button and a
+    declared app action when a field needs a custom validator.
+    """
     ...
 
 

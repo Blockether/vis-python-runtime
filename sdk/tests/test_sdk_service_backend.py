@@ -43,6 +43,58 @@ def test_sdk_services_follow_the_active_call_only():
     ]
 
 
+@pytest.mark.parametrize("is_async", [False, True])
+def test_package_forms_refuse_nested_validators_before_exchange(is_async):
+    backend = ServiceBackend()
+
+    def no_exchange(*_):
+        pytest.fail("The worker must not open a form without its validator")
+
+    field = vis.ui.plaintext("note", label="Note", validate=lambda value: False)
+    form = vis.ui.section("group", field)
+    with backend.activate(
+        "demo", {"call": "first", "context": {"session_id": "s-1"}}, no_exchange
+    ):
+        with pytest.raises(errors.NotSupported, match="declared app action"):
+            if is_async:
+                asyncio.run(aio.hitl.ask("Review", form))
+            else:
+                vis.hitl.ask("Review", form)
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_package_forms_keep_plain_input_receipts(is_async):
+    backend = ServiceBackend()
+    seen = []
+
+    def exchange(call, service, payload):
+        assert call == "first"
+        assert service == "input-cancel"
+        shape = _contracts.schema("extension-host")["x-vis-services"][service]
+        assert not _contracts._local_problems(
+            "extension-host", shape["payload"]["$ref"].split("/", 2)[2], payload
+        )
+        seen.append(payload["op"])
+        if payload["op"] == "open":
+            assert payload["request"]["nodes"][0]["name"] == "note"
+            return {"id": "request"}
+        assert payload["id"] == "request"
+        return {"is_submitted": True, "values": {"note": "Yes"}}
+
+    with backend.activate(
+        "demo", {"call": "first", "context": {"session_id": "s-1"}}, exchange
+    ):
+        field = vis.ui.plaintext("note", label="Note")
+        answer = (
+            asyncio.run(aio.hitl.ask("Review", field))
+            if is_async
+            else vis.hitl.ask("Review", field)
+        )
+        assert answer.is_submitted
+        assert answer["note"] == "Yes"
+    assert seen == ["open", "poll"]
+
+
 def test_package_view_calls_refuse_undeclared_handlers_before_exchange():
     backend = ServiceBackend()
 

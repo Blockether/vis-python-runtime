@@ -28,6 +28,17 @@ _CONTEXT = {
 }
 
 
+def _has_input_validator(nodes: Any) -> bool:
+    return isinstance(nodes, (list, tuple)) and any(
+        isinstance(node, Mapping)
+        and (
+            node.get("validate") is not None
+            or _has_input_validator(node.get("children"))
+        )
+        for node in nodes
+    )
+
+
 class ServiceBackend(PackageViews):
     """Use one host call at a time, on the thread that owns the connection."""
 
@@ -223,6 +234,11 @@ class ServiceBackend(PackageViews):
         route = self._dispatch.require("hitl.ask", args, binding)
         if route.path_params["sid"] != binding.session_id:
             raise errors.PermissionDenied("Ask for input in the calling session.")
+        if _has_input_validator(args["nodes"]):
+            raise errors.NotSupported(
+                "A package input dialog cannot run a validator. "
+                "Use a live view with a submit button and a declared app action."
+            )
         return route.body
 
     def stream(
