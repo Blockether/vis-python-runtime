@@ -3,6 +3,7 @@
 import json
 import sys
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 
@@ -12,6 +13,7 @@ class SessionSDK:
 
         from vis_session_views import watch_type
 
+        self.namespace = namespace
         self.binding = Binding(self, "host")
         self.watch_type = watch_type(namespace)
 
@@ -84,6 +86,10 @@ class SessionSDK:
     def call(self, operation, args, binding):
         from blockether.vis import errors
 
+        if operation == "hitl.ask":
+            from vis_session_input import ask
+
+            return ask(self, args, binding)
         if operation != "View.attach":
             from vis_session_views import call
 
@@ -96,6 +102,8 @@ class SessionSDK:
         from blockether.vis._binding import bind
         from blockether.vis._wire import to_wire
 
+        session_id = self.namespace.get("session", {}).get("id")
+        self.binding = replace(self.binding, session_id=session_id)
         with bind(self.binding):
             value = runner(source)
         if value is None:
