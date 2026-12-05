@@ -70,8 +70,7 @@
         {:keys [exit]}
         (b/process {:command-args [python "-I" "scripts/stage-session-data.py" (str target)]})]
 
-    (when-not (zero? exit)
-      (throw (ex-info "Could not stage session package data." {:exit exit})))))
+    (when-not (zero? exit) (throw (ex-info "Could not stage session package data." {:exit exit})))))
 
 (defn- compile-java!
   [target]

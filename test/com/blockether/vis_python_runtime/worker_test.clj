@@ -216,24 +216,30 @@
   (if-let [package (System/getenv "VIS_PYTHON_SESSION_PACKAGE")]
     (let [root (io/file package)
           manifest (json/read-str (slurp (io/file root "vis-runtime.json") :encoding "UTF-8"))
-          commands (cons (get manifest "commands") (map #(get % "commands") (vals (get manifest "platforms"))))
+          commands (cons (get manifest "commands")
+                         (map #(get % "commands") (vals (get manifest "platforms"))))
           windows? (str/starts-with? (Native/platform) "windows-")
-          command (get-in manifest (if windows? ["platforms" "windows-x64" "commands" "session"]
-                                     ["commands" "session"]))]
-      (is (not-any? #(or (= "jre" (.getName ^File %)) (str/ends-with? (str/lower-case (.getName ^File %)) ".jar"))
+          command (get-in manifest
+                          (if windows?
+                            ["platforms" "windows-x64" "commands" "session"]
+                            ["commands" "session"]))]
+
+      (is (not-any? #(or (= "jre" (.getName ^File %))
+                         (str/ends-with? (str/lower-case (.getName ^File %)) ".jar"))
                     (file-seq root)))
-      (is (every? #(not-any? (fn [arg] (re-find #"(?i)(^|[/\\])java(?:\.exe)?$" arg))
-                             (mapcat identity (vals %))) commands))
-      (is (= [(if windows? "vis-python-session.exe" "vis-python-session")
-              "${control_socket}" "${scratch_dir}" "${runtime_dir}"] command))
+      (is (every? #(not-any? (fn [arg]
+                               (re-find #"(?i)(^|[/\\])java(?:\.exe)?$" arg))
+                             (mapcat identity (vals %)))
+                  commands))
+      (is (= [(if windows? "vis-python-session.exe" "vis-python-session") "${control_socket}"
+              "${scratch_dir}" "${runtime_dir}"]
+             command))
       (let [{:keys [^Process process ^SocketChannel channel ^File log] :as worker}
             (start! (fn [socket scratch]
                       [(str (io/file root (first command))) socket scratch (str root)])
                     {Native/NATIVE_PATH_ENV (str (io/file root "wrong-library"))
                      "VIS_PYTHON_HOME" (str (io/file root "wrong-interpreter"))})
-
-            worker
-            (assoc worker :output (atom []))]
+            worker (assoc worker :output (atom []))]
 
         (try
           (is (= "invalid_eval"
@@ -246,20 +252,12 @@
             (is (contains? (set (get hello "capabilities")) "session_context"))
             (is (contains? (set (get hello "capabilities")) "prompt_sections"))
             (is (contains? (set (get hello "capabilities")) "chunked_session")))
-          (let [source
-                "print(72)"
-
-                bytes
-                (.getBytes source StandardCharsets/UTF_8)
-
-                encoded
-                (.encodeToString (Base64/getEncoder) bytes)
-
-                seal
-                {"size" (alength bytes)
-                 "digest" (.formatHex (HexFormat/of)
-                                      (.digest (MessageDigest/getInstance "SHA-256") bytes))}
-
+          (let [source "print(72)"
+                bytes (.getBytes source StandardCharsets/UTF_8)
+                encoded (.encodeToString (Base64/getEncoder) bytes)
+                seal {"size" (alength bytes)
+                      "digest" (.formatHex (HexFormat/of)
+                                           (.digest (MessageDigest/getInstance "SHA-256") bytes))}
                 upload!
                 (fn [offset data]
                   (request! worker "state_chunk" "action" "write" "offset" offset "data" data))]
@@ -285,24 +283,15 @@
             (reset! (:output worker) []))
           (is (= "invalid_facts"
                  (get-in (request! worker "prompt_sections" "facts" []) ["error" "code"])))
-          (let [manifest
-                (json/read-str (slurp (io/file root "vis-runtime.json") :encoding "UTF-8"))
-
-                prompts
-                (get-in manifest ["session" "prompts"])
-
-                fallback
-                (value! worker "prompt_sections" "facts" {})
-
-                off
-                (value! worker "prompt_sections" "facts" {"bound_tools" []})
-
-                on
-                (value! worker
-                        "prompt_sections"
-                        "facts"
-                        {"bound_tools" ["session.bash" "session.show_attachment"
-                                        "session.attach"]})]
+          (let [manifest (json/read-str (slurp (io/file root "vis-runtime.json") :encoding "UTF-8"))
+                prompts (get-in manifest ["session" "prompts"])
+                fallback (value! worker "prompt_sections" "facts" {})
+                off (value! worker "prompt_sections" "facts" {"bound_tools" []})
+                on (value! worker
+                           "prompt_sections"
+                           "facts"
+                           {"bound_tools" ["session.bash" "session.show_attachment"
+                                           "session.attach"]})]
 
             (is (= (get prompts "core") (get fallback "core") (get off "core") (get on "core")))
             (is (= (str/trimr (get prompts "capabilities")) (get fallback "capabilities")))
@@ -319,23 +308,21 @@
                                                                   "path" (str root)
                                                                   "mode" "read-only"}]}})))
           (is (= {"stdout" "" "settled" true}
-                 (value!
-                   worker
-                   "eval"
-                   "block" "context"
-                   "source"
-                   (str "assert isinstance(project_root_path, Path)\n"
-                        "assert session.workspace.root == str(project_root_path)\n"
-                        "try:\n  session.workspace['root'] = 'another path'\n"
-                        "except TypeError:\n  pass\n"
-                        "else:\n  raise AssertionError('The session view accepted a write.')")
-                   "limits" {})))
+                 (value! worker
+                         "eval"
+                         "block" "context"
+                         "source"
+                         (str "assert isinstance(project_root_path, Path)\n"
+                              "assert session.workspace.root == str(project_root_path)\n"
+                              "try:\n  session.workspace['root'] = 'another path'\n"
+                              "except TypeError:\n  pass\n"
+                              "else:\n  raise AssertionError('The session view accepted a write.')")
+                         "limits" {})))
           (is (= {"stdout" "" "settled" true}
                  (value! worker
                          "eval"
                          "block" "one"
-                         "source"
-                         "n = list(range(6)); payload = b'x' * 2000000; print(len(n) * 7)"
+                         "source" "n = list(range(6)); payload = b'x' * 2000000; print(len(n) * 7)"
                          "limits" {})))
           (is (= "42\n" (apply str (map #(get % "data") @(:output worker)))))
           (let [saved (value! worker "capture")]
@@ -354,14 +341,11 @@
             (is (= true (get fault "settled")))
             (is (= "guest_error" (get-in fault ["error" "code"])))
             (is (str/includes? (get-in fault ["error" "message"]) "Example fault")))
-          (let [row
-                {"tool" "sample/answer"
-                 "summary" "Return one answer."
-                 "contract" {"parameters" [{"name" "query" "required" true}
-                                           {"name" "limit" "required" false}]}}
-
-                calls
-                (atom [])]
+          (let [row {"tool" "sample/answer"
+                     "summary" "Return one answer."
+                     "contract" {"parameters" [{"name" "query" "required" true}
+                                               {"name" "limit" "required" false}]}}
+                calls (atom [])]
 
             (swap! (:tools worker) assoc
               "sample/answer"
@@ -382,8 +366,7 @@
                           worker
                           "eval"
                           "block" "three"
-                          "source"
-                          "saved = sample_answer; print(sample_answer('tea', limit=2))")
+                          "source" "saved = sample_answer; print(sample_answer('tea', limit=2))")
                         "stdout")))
             (is (= [{"op" "host_call"
                      "call" "three"
@@ -404,13 +387,14 @@
                       "except Exception as e:\n  print(e.vis_data['code'], e.vis_data['data']['why'])"))
                   "stdout")))
             (is (= "[42, None] [42, None]\n"
-                   (get (value-with-output!
-                          worker
-                          "eval"
-                          "block" "parallel"
-                          "source" (str "import _vis_host, threading\n"
-                                        "print(*_vis_host.par([lambda: sample_answer('one'), "
-                                        "lambda: sample_answer('two')]))"))
+                   (get (value-with-output! worker
+                                            "eval"
+                                            "block" "parallel"
+                                            "source"
+                                            (str
+                                              "import _vis_host, threading\n"
+                                              "print(*_vis_host.par([lambda: sample_answer('one'), "
+                                              "lambda: sample_answer('two')]))"))
                         "stdout")))
             (is (= #{"one" "two"} (set (map #(get-in % ["payload" "query"]) (drop 2 @calls)))))
             (is (= "tool_not_bound\n"
@@ -419,11 +403,10 @@
                           "eval"
                           "block" "other-thread"
                           "source"
-                          (str
-                            "import threading\n"
-                            "def outside_block():\n" "  try: sample_answer('outside')\n"
-                            "  except Exception as e: print(e.vis_data['code'])\n"
-                            "t = threading.Thread(target=outside_block); t.start(); t.join()"))
+                          (str "import threading\n"
+                               "def outside_block():\n" "  try: sample_answer('outside')\n"
+                               "  except Exception as e: print(e.vis_data['code'])\n"
+                               "t = threading.Thread(target=outside_block); t.start(); t.join()"))
                         "stdout")))
             (queued-cancel! worker)
             (is (= {} (value! worker "bind_tools" "add" [] "remove" ["sample/answer"])))
@@ -437,12 +420,10 @@
                             (str "import _vis_host, json; print(json.loads("
                                  "_vis_host.call('sample/answer', '{}'))['error']['code'])")]]
               (let [result (value-with-output! worker "eval" "block" "six" "source" source)]
-                (is (str/includes? (or (get-in result ["error" "message"])
-                                       (get result "stdout"))
+                (is (str/includes? (or (get-in result ["error" "message"]) (get result "stdout"))
                                    "tool_not_bound"))))
             (is (= 4 (count @calls)))
-            (is (= {}
-                   (value! worker "bind_data" "slots" {"test_data" {"text" ["quote \" Ω"]}})))
+            (is (= {} (value! worker "bind_data" "slots" {"test_data" {"text" ["quote \" Ω"]}})))
             (is (= "quote \" Ω\n"
                    (get (value-with-output! worker
                                             "eval"
@@ -452,16 +433,15 @@
             (is (str/includes? (get-in (value-with-output! worker
                                                            "eval"
                                                            "block" "eight"
-                                                           "source"
-                                                           "test_data['text'] = 'updated'")
+                                                           "source" "test_data['text'] = 'updated'")
                                        ["error" "message"])
                                "TypeError")))
           (doseq [source [(str "open(" (json/write-str (str log)) ").read()")
                           "import socket; socket.socket()"]]
-            (is (str/includes?
-                  (get-in (value-with-output! worker "eval" "block" "denied" "source" source)
-                          ["error" "message"])
-                  "PermissionError")))
+            (is (str/includes? (get-in
+                                 (value-with-output! worker "eval" "block" "denied" "source" source)
+                                 ["error" "message"])
+                               "PermissionError")))
           (reset! (:output worker) [])
           (let [large (value! worker "eval" "block" "three" "source" "print('x' * 70000)")]
             (is (= "output_limit" (get-in large ["error" "code"])))
