@@ -268,10 +268,11 @@
                     "block" "tls"
                     "source"
                     (str
-                      "import ssl\n" "context = ssl.create_default_context()\n"
+                      "import ssl\n"
+                      "context = ssl.create_default_context()\n"
                       "assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED\n"
                       "print(bool(context.verify_flags & ssl.VERIFY_X509_STRICT))\n"
-                       "del ssl, context"))
+                      "del ssl, context"))
                   "stdout")))
           (reset! (:output worker) [])
           (let [source "print(72)"

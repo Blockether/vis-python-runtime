@@ -53,7 +53,8 @@
                       (.redirectError java.lang.ProcessBuilder$Redirect/INHERIT))
             _ (.put (.environment builder)
                     "VIS_HOST_BUILD"
-                    (json/write-str {"version" "1.2.3" "revision" "test-sha" "sdk_version" "1.2.4.dev1"}))
+                    (json/write-str
+                      {"version" "1.2.3" "revision" "test-sha" "sdk_version" "1.2.4.dev1"}))
             child (.start builder)
             job (future
                   (with-open [^SocketChannel channel (.accept server)
@@ -128,9 +129,8 @@
     (spit
       entry
       (str
-        "from dataclasses import dataclass\n"
-        "from pathlib import Path\n" "from blockether.vis import Extension\n"
-        "from sibling import greeting\n"
+        "from dataclasses import dataclass\n" "from pathlib import Path\n"
+        "from blockether.vis import Extension\n" "from sibling import greeting\n"
         "assert Path(__file__).with_name('word.txt').read_text() == 'Ada'\n"
         "assert (VIS_VERSION, VIS_SHA_RELEASE, VIS_PYTHON_SDK_VERSION) == ('1.2.3', 'test-sha', '1.2.4.dev1')\n"
         "assert VIS_PYTHON_RUNTIME_VERSION != 'dev'\n"
@@ -179,7 +179,11 @@
                         (is (= "Hi Ada 1" (get (send! 3 call) "value")))
                         (is (= "Hi Ada 2" (get (send! 4 call) "value")))
                         (is (= {"__vis_object__" "Answer" "__vis_attrs__" {"name" "Ada"}}
-                               (get (send! 6 (assoc call "target" "typed" "arguments" {})) "value")))
+                               (get (send! 6
+                                           (assoc call
+                                             "target" "typed"
+                                             "arguments" {}))
+                                    "value")))
                         (is (= "Ada"
                                (get (send! 5
                                            {"op" "call"
