@@ -459,11 +459,13 @@ impl Session {
                     shims.join("`, `")
                 ));
             }
+            // The shell verb is `powershell` on native Windows. The service stays `session.bash`.
+            let verb = if cfg!(windows) { "powershell" } else { "bash" };
             lines.push(if has("session.bash") {
-                "`subprocess`, `os.system` and `os.popen` cannot start a process here. Use the sandbox `bash` verb."
+                format!("`subprocess`, `os.system` and `os.popen` cannot start a process here. Use the sandbox `{verb}` verb.")
             } else {
-                "Bash commands are off in this sandbox. `bash` is not bound, and you cannot use a live handle. `subprocess`, `os.system` and `os.popen` raise an error. Nothing here can start a process. Turn on 'Bash commands' in the settings dialog."
-            }.into());
+                format!("Bash commands are off in this sandbox. `{verb}` is not bound, and you cannot use a live handle. `subprocess`, `os.system` and `os.popen` raise an error. Nothing here can start a process. Turn on 'Bash commands' in the settings dialog.")
+            });
             Ok::<_, anyhow::Error>(value(
                 json!({"core": core, "capabilities": lines.join("\n")}),
             ))

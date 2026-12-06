@@ -1,7 +1,7 @@
 """Local shell handles. The host owns the processes, waits and log cursors."""
 
 from math import isfinite
-from os import fspath
+from os import fspath, name as os_name
 from weakref import WeakValueDictionary
 
 
@@ -102,6 +102,8 @@ def _bindings(namespace):
             options.update((key, val) for key, val in named.items() if val is not None)
             seconds = _seconds(options.pop("wait", wait))
             return deferred(open_shell, (invoke, options, seconds), {}, "bash")
+        # The model verb is `powershell` on native Windows. The service stays `session.bash`.
+        bash.__name__ = "powershell" if os_name == "nt" else "bash"
         return bash
 
     def wait(shells, timeout=None):

@@ -72,3 +72,17 @@
          "else: raise AssertionError('The stale member could still run.')\n"))]
 
     (is (nil? (:error result)) (pr-str result))))
+
+(harness/defbuilt-test
+  the-shell-verb-is-powershell-on-windows
+  (let [session (harness/block-session)]
+    (runtime/exec! session
+                   (str "import vis_session as _bindings, vis_session_shell as _shell\n"
+                        "_row = {'tool': 'session.bash', 'summary': 'Start a shell.',"
+                        " 'contract': {'parameters': [{'name': 'options', 'required': True}]}}\n"
+                        "_shell.os_name = 'nt'\n"
+                        "try:\n" "    _bindings.bind_tools(globals(), json.dumps([[_row], []]))\n"
+                        "finally:\n" "    _shell.os_name = 'posix'\n"))
+    (is (harness/truthy session "'powershell' in globals() and 'bash' not in globals()"))
+    (runtime/exec! session "_bindings.bind_tools(globals(), json.dumps([[], ['session.bash']]))")
+    (is (false? (harness/ev session "'powershell' in globals()")))))
