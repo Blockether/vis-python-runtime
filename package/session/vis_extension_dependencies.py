@@ -27,6 +27,19 @@ class Fault(Exception):
         self.code = code
 
 
+def existing(path):
+    """Resolve a path that must exist, also in a Windows LPAC jail."""
+    path = Path(path)
+    try:
+        return path.resolve(strict=True)
+    except PermissionError:
+        # LPAC refuses the final path of a handle, also in a granted root.
+        resolved = path.resolve()
+        if not resolved.exists():
+            raise FileNotFoundError(2, "The path does not exist.", str(path)) from None
+        return resolved
+
+
 def index_url(file):
     if file.is_symlink() or not file.is_file():
         raise Fault("invalid-index", f"Use a regular {INDEX} file inside the extension.")
@@ -48,7 +61,7 @@ def index_url(file):
 
 
 def dependency_inputs(root):
-    root = Path(root).resolve(strict=True)
+    root = existing(root)
     lock = root / LOCK
     wheels = root / WHEELS
     index = root / INDEX
@@ -88,12 +101,12 @@ def dependency_inputs(root):
 
 
 def prepare_dependencies(request):
-    snapshot = Path(request["snapshot"]).resolve(strict=True)
+    snapshot = existing(request["snapshot"])
     _, rows, index = dependency_inputs(snapshot)
     if not rows:
         return {"prepared": {}, "artifacts": []}
-    target = Path(request["out_dir"]).resolve(strict=True) / SITE
-    cache = Path(request["cache_dir"]).resolve(strict=True)
+    target = existing(request["out_dir"]) / SITE
+    cache = existing(request["cache_dir"])
     interpreter = Path(sys.executable)
     uv = interpreter.with_name("uv") if os.name != "nt" else interpreter.parent / "Scripts/uv.exe"
     dropped = []
@@ -155,7 +168,7 @@ def prepare_dependencies(request):
 
 def activate_dependencies(request):
     prepared = request.get("prepared", {})
-    root = Path(request["package_dir"]).resolve(strict=True)
+    root = existing(request["package_dir"])
     if prepared == {} and not (root / LOCK).exists():
         return
     if prepared != {"site": SITE}:

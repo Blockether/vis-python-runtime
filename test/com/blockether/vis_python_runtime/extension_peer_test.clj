@@ -274,6 +274,32 @@
                              (verdict "network" "example.test:22" true))
                       "value"))))))))
 
+(defn- denied-final-path-test!
+  [executable peer root]
+  ;; A Windows LPAC jail refuses the final path of a handle in a granted root.
+  (let [code
+        (str "import sys\n"
+             "from pathlib import Path\n" "sys.path.insert(0, sys.argv[1])\n"
+             "import vis_extension_dependencies as deps\n" "resolve = Path.resolve\n"
+             "def denied(self, strict=False):\n"
+             "    if strict: raise PermissionError(5, 'Access is denied.')\n"
+             "    return resolve(self)\n" "Path.resolve = denied\n"
+             "assert deps.existing(sys.argv[2]) == resolve(Path(sys.argv[2]))\n"
+             "try: deps.existing(Path(sys.argv[2]) / 'missing')\n"
+             "except FileNotFoundError: pass\n"
+             "else: raise AssertionError('A missing path resolved.')\n")
+
+        {:keys [exit err]}
+        (shell/sh (str executable)
+                  "-I"
+                  "-B"
+                  "-c"
+                  code
+                  (str (.getParentFile (io/file peer)))
+                  (str root))]
+
+    (is (zero? exit) err)))
+
 (defbuilt-test
   extension-peer-test
   (let [library
@@ -313,6 +339,7 @@
                (str "raise AssertionError('Do not execute the entry during inspect.')\n"
                     "def greet(person, /, *, suffix='!'): return f'Hello, {person}{suffix}'\n"))
          (is (= {"ok" true "problems" []} (tool! "inspect" request)))
+         (denied-final-path-test! executable peer root)
          (is (= {"ok" true "paths" ["entry.py"]} (tool! "files" request)))
          (is (= {"ok" true "prepared" {} "artifacts" []}
                 (tool! "prepare" (assoc request "snapshot" (str root)))))

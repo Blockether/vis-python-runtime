@@ -22,6 +22,7 @@ try:
         Fault,
         activate_dependencies,
         dependency_inputs,
+        existing,
         prepare_dependencies,
     )
     from vis_extension_discovery import discover_loose, loose_entry
@@ -44,7 +45,7 @@ MAX_FRAME = 48 * 1024 * 1024
 
 
 def entry_file(root, implementation):
-    root = Path(root).resolve(strict=True)
+    root = existing(root)
     locator = Path(implementation)
     if "#" in implementation or locator.suffix != ".py":
         raise Fault("invalid-entry", "Select a .py entry without a fragment.")
@@ -141,14 +142,14 @@ def package_operation(operation, request):
         try:
             path = entry_file(request["root"], implementation)
             problems = check_source(path, request["declaration"])
-            source_paths(Path(request["root"]).resolve(strict=True))
+            source_paths(existing(request["root"]))
             dependency_inputs(request["root"])
         except (Fault, OSError, SyntaxError, ValueError) as error:
             problems = [error_message(error)]
         return {"problems": problems}
     if operation == "files":
         entry_file(request["root"], implementation)
-        paths = source_paths(Path(request["root"]).resolve(strict=True))
+        paths = source_paths(existing(request["root"]))
         files = (
             [implementation, "pyproject.toml", *paths] if paths else [implementation]
         )
@@ -228,7 +229,7 @@ class Extension:
         problems = check_source(path, declaration)
         if problems:
             raise Fault("missing-tool", problems[0])
-        root = Path(request["package_dir"]).resolve(strict=True)
+        root = existing(request["package_dir"])
         paths = source_paths(root)
         activate_dependencies(request)
         sys.path.insert(0, str(Path(__file__).resolve().with_name("sdk")))
