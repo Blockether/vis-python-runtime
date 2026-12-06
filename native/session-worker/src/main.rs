@@ -57,7 +57,7 @@ fn serve() -> Result<()> {
         })?;
     // A native call can keep the GIL and block CPython's interrupt API.
     // Keep that wait off the reader so it can still sample the stacks.
-    let (cancel, cancels) = mpsc::sync_channel::<Value>(1);
+    let (cancel, cancels) = mpsc::channel::<Value>();
     let lane = Arc::clone(&session);
     thread::Builder::new()
         .name("vis-runtime-cancel".into())
@@ -81,16 +81,7 @@ fn serve() -> Result<()> {
         ensure!(message.is_object(), "Expected one control frame object.");
         match message["op"].as_str() {
             None | Some("") => peer.complete(&message, line),
-            Some("cancel") => match cancel.try_send(message) {
-                Ok(()) => (),
-                Err(mpsc::TrySendError::Full(message)) => peer.answer(
-                    &message,
-                    session::failure("cancel_pending", "A cancel is already pending."),
-                )?,
-                Err(mpsc::TrySendError::Disconnected(_)) => {
-                    anyhow::bail!("The cancel lane stopped.")
-                }
-            },
+            Some("cancel") => cancel.send(message).context("The cancel lane stopped.")?,
             Some("dump_stacks") => peer.answer(&message, session.dump_stacks())?,
             Some("eval") if !session.enqueue(&message) => peer.answer(
                 &message,
