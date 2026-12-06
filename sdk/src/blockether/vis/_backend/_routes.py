@@ -1007,6 +1007,7 @@ class RouteBackend:
     _views: dict[str, tuple[_ViewStop, threading.Thread | asyncio.Task[None]]]
     _dispatch = RouteDispatch()
     _protocol_features: frozenset[str] | None = None
+    _call_owned_task_observer = False
 
     def _view_route(
         self, op: str, route: RouteRequest, args: Args, binding: Binding
@@ -1147,8 +1148,10 @@ class RouteBackend:
 
         owner = _TaskOwner(self, route.path_params["sid"])
         if op == "Council.run":
-            return _run(owner, raw, len(route.body["tasks"]))
-        watch = _watch(owner, raw)
+            return _run(
+                owner, raw, len(route.body["tasks"]), is_async=self._call_owned_task_observer
+            )
+        watch = _watch(owner, raw, is_async=self._call_owned_task_observer)
         if "value" in raw:
             watch._acknowledge()
         return watch

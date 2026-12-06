@@ -65,7 +65,9 @@ pub struct Session {
     scratch: PathBuf,
     transfer: Transfer,
     bridge: OnceLock<Bridge>,
+    stack_sample: OnceLock<fs::File>,
     lifecycle: Mutex<Lifecycle>,
+    eval_entry: Mutex<()>,
     pub peer: Arc<Peer>,
 }
 
@@ -76,7 +78,9 @@ impl Session {
             transfer: Transfer::new(&scratch),
             scratch,
             bridge: OnceLock::new(),
+            stack_sample: OnceLock::new(),
             lifecycle: Mutex::default(),
+            eval_entry: Mutex::default(),
             peer,
         });
         ensure!(
@@ -103,16 +107,40 @@ impl Session {
             self.bridge.set(bridge).is_ok(),
             "The interpreter already started."
         );
-        self.bridge.get().unwrap().initialize(
+        let stacks = self.bridge.get().unwrap().initialize(
             &self.root,
             &self.scratch,
             &message["limits"],
             host_callback,
         )?;
+        let mut capabilities = vec![
+            "check_source",
+            "format_source",
+            "session_context",
+            "session_services",
+            "prompt_sections",
+            "migrate_state",
+            "chunked_session",
+        ];
+        if let Some(stacks) = stacks {
+            self.stack_sample
+                .set(stacks)
+                .expect("Configure stacks once.");
+            capabilities.push("stack_diagnostics");
+        }
         Ok(value(
-            json!({"protocol_version": 1, "capabilities": ["check_source", "session_context",
-            "session_services", "prompt_sections", "migrate_state", "chunked_session"]}),
+            json!({"protocol_version": 1, "capabilities": capabilities}),
         ))
+    }
+
+    pub fn dump_stacks(&self) -> Value {
+        value(
+            self.stack_sample
+                .get()
+                .zip(self.bridge.get())
+                .and_then(|(file, bridge)| bridge.dump_stacks(file).ok())
+                .unwrap_or_else(|| json!({"status": "unavailable"})),
+        )
     }
 
     pub fn answer(&self, message: &Value) -> Result<Value> {
@@ -128,6 +156,7 @@ impl Session {
                     None if matches!(
                         op,
                         "check_source"
+                            | "format_source"
                             | "prompt_sections"
                             | "capture_state"
                             | "capture"
@@ -145,6 +174,10 @@ impl Session {
                 };
                 match op {
                     "check_source" => self.transfer.check(bridge, message),
+                    "format_source" => Ok(match message["source"].as_str() {
+                        Some(source) => value(json!({"source": format_source(source)})),
+                        None => failure("invalid_source", "Supply source text."),
+                    }),
                     "prompt_sections" => Ok(self.prompt(message)),
                     "capture_state" => Ok(self.transfer.capture(bridge)),
                     "capture" => bridge
@@ -191,6 +224,7 @@ impl Session {
             return Ok(invalid_eval());
         };
         {
+            let _entry = self.eval_entry.lock().unwrap();
             let mut state = self.lifecycle.lock().unwrap();
             if state.queued.remove(id) == Some(true) {
                 return Ok(cancelled());
@@ -233,19 +267,23 @@ impl Session {
         };
         for attempt in 0..20 {
             {
-                let mut state = self.lifecycle.lock().unwrap();
-                let Some(block) = state.active.as_mut().filter(|block| block.id == id) else {
-                    if attempt == 0 {
-                        if let Some(queued) = state.queued.get_mut(id) {
-                            *queued = true;
+                // Do not start another eval on this thread during interrupt. Release
+                // lifecycle first: a guest callback can need it while holding the GIL.
+                let _entry = self.eval_entry.lock().unwrap();
+                let thread = {
+                    let mut state = self.lifecycle.lock().unwrap();
+                    let Some(block) = state.active.as_mut().filter(|block| block.id == id) else {
+                        if attempt == 0 {
+                            if let Some(queued) = state.queued.get_mut(id) {
+                                *queued = true;
+                            }
                         }
-                    }
-                    break;
+                        break;
+                    };
+                    block.cancelled = true;
+                    block.thread.clone()
                 };
-                block.cancelled = true;
-                let bridge = self.bridge.get().unwrap();
-                // The lock keeps the lane from starting another request until this interrupt ends.
-                if bridge.interrupt(&block.thread)? {
+                if self.bridge.get().unwrap().interrupt(&thread)? {
                     break;
                 }
             }
@@ -555,4 +593,28 @@ unsafe extern "C" fn host_callback(
         RETRY.set(Some(text));
     }
     bytes
+}
+
+fn format_source(source: &str) -> String {
+    use ruff_python_formatter::{PyFormatOptions, format_module_source};
+    // Formatting only changes display text. Syntax errors retain the original.
+    format_module_source(source, PyFormatOptions::default())
+        .ok()
+        .map(|formatted| formatted.into_code())
+        .filter(|formatted| formatted.chars().count() <= 1024 * 1024)
+        .unwrap_or_else(|| source.to_owned())
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::format_source;
+
+    #[test]
+    fn formats_display_without_repairing_broken_code() {
+        assert_eq!(
+            format_source("x=await answer('yes')"),
+            "x = await answer(\"yes\")\n"
+        );
+        assert_eq!(format_source("x=["), "x=[");
+    }
 }

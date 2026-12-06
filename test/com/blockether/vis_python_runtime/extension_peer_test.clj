@@ -51,6 +51,9 @@
                          (.bind (UnixDomainSocketAddress/of socket)))]
       (let [builder (doto (ProcessBuilder. ^java.util.List (conj argv "worker" socket))
                       (.redirectError java.lang.ProcessBuilder$Redirect/INHERIT))
+            _ (.put (.environment builder)
+                    "VIS_HOST_BUILD"
+                    (json/write-str {"version" "1.2.3" "revision" "test-sha" "sdk_version" "1.2.4.dev1"}))
             child (.start builder)
             job (future
                   (with-open [^SocketChannel channel (.accept server)
@@ -61,7 +64,11 @@
                       (is (= {"protocol_version" 1
                               "capabilities" ["call_owned_input" "call_owned_bus" "discover"
                                               "input_validators" "view_events"]}
-                             (get (send! 1 {"op" "hello" "role" "extension" "protocol_version" 1})
+                             (get (send! 1
+                                         {"op" "hello"
+                                          "role" "extension"
+                                          "protocol_version" 1
+                                          "limits" {"settings" {"tls_strict" false}}})
                                   "value")))
                       (exercise! send!)
                       (is (= {"id" 9 "value" nil} (send! 9 {"op" "stop"}))))))]
@@ -121,14 +128,20 @@
     (spit
       entry
       (str
+        "from dataclasses import dataclass\n"
         "from pathlib import Path\n" "from blockether.vis import Extension\n"
         "from sibling import greeting\n"
         "assert Path(__file__).with_name('word.txt').read_text() == 'Ada'\n"
+        "assert (VIS_VERSION, VIS_SHA_RELEASE, VIS_PYTHON_SDK_VERSION) == ('1.2.3', 'test-sha', '1.2.4.dev1')\n"
+        "assert VIS_PYTHON_RUNTIME_VERSION != 'dev'\n"
+        "assert '__vis_registration__' not in globals() and '__vis_host_live__' not in globals()\n"
         "ext = Extension('named-demo', description='A loose extension.', alias='demo', env=['LX2_EXAMPLE'])\n"
         "ext.setting('enabled', label='Enabled', default=False)\n"
         "loads = []\n" "@ext.tool\n"
         "def greet(first=greeting, /, *, name):\n" "    \"Return a greeting.\"\n"
         "    loads.append(name)\n" "    return f'{first} {name} {len(loads)}'\n"
+        "@dataclass\nclass Answer:\n    name: str\n    _private: str = 'hidden'\n"
+        "@ext.tool\ndef typed() -> Answer:\n    '''Return a typed answer.'''\n    return Answer('Ada')\n"
         "@ext.slash('hello', description='Return a greeting.')\n"
         "def hello(event): return event['args'][0]\n"))
     (let [discover {"op" "discover"
@@ -161,10 +174,12 @@
 
         (with-worker! argv
                       (fn [send!]
-                        (is (= {"bound" ["greet" "slash_commands/hello"]}
+                        (is (= {"bound" ["greet" "slash_commands/hello" "typed"]}
                                (get (send! 2 bind) "value")))
                         (is (= "Hi Ada 1" (get (send! 3 call) "value")))
                         (is (= "Hi Ada 2" (get (send! 4 call) "value")))
+                        (is (= {"__vis_object__" "Answer" "__vis_attrs__" {"name" "Ada"}}
+                               (get (send! 6 (assoc call "target" "typed" "arguments" {})) "value")))
                         (is (= "Ada"
                                (get (send! 5
                                            {"op" "call"
@@ -298,7 +313,10 @@
          (is (= {"ok" true "prepared" {} "artifacts" []}
                 (tool! "prepare" (assoc request "snapshot" (str root)))))
          (spit entry
-               (str "def greet(person, /, *, suffix='!'): return f'Hello, {person}{suffix}'\n"
+               (str "import ssl\n" "context = ssl.create_default_context()\n"
+                    "assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED\n"
+                    "assert not context.verify_flags & ssl.VERIFY_X509_STRICT\n"
+                    "def greet(person, /, *, suffix='!'): return f'Hello, {person}{suffix}'\n"
                     "def hidden(): return 'Not declared.'\n"))
          (when-not windows?
            (let [request (assoc request

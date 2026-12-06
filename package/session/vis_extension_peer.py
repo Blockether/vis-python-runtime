@@ -29,6 +29,16 @@ finally:
     sys.path.pop(0)
 
 
+def configure_tls(request):
+    guest = Path(__file__).resolve().parent / "vis-python"
+    sys.path.insert(0, str(guest))
+    try:
+        import tls_policy
+    finally:
+        sys.path.pop(0)
+    tls_policy.configure(request.get("limits", {}).get("settings", {}).get("tls_strict") is not False)
+
+
 MAX_SOURCE = 1024 * 1024
 MAX_FRAME = 48 * 1024 * 1024
 
@@ -161,10 +171,24 @@ def error_reply(error):
     }
 
 
+def _loose_build_globals():
+    host = json.loads(os.environ.get("VIS_HOST_BUILD", "{}"))
+    descriptor = Path(__file__).with_name("vis-runtime.json")
+    runtime = json.loads(descriptor.read_bytes())
+    return {
+        "VIS_VERSION": host.get("version"),
+        "VIS_SHA_RELEASE": host.get("revision"),
+        "VIS_PYTHON_SDK_VERSION": host.get("sdk_version"),
+        "VIS_PYTHON_RUNTIME_VERSION": runtime["version"],
+    }
+
+
 def load_module(path, display_path=None):
     filename = display_path or path
     spec = spec_from_file_location("__vis_extension__", filename)
     module = module_from_spec(spec)
+    if display_path is not None:
+        vars(module).update(_loose_build_globals())
     sys.modules[spec.name] = module
     exec(compile(source(path), str(filename), "exec"), vars(module))
     return module
@@ -279,11 +303,11 @@ class Extension:
         if request["kind"] != "tool" or name not in self.tools:
             raise Fault("unknown-target", "Select a bound tool.")
         from blockether.vis._extension_bindings import tool_arguments
-        from blockether.vis._records import encode_plain
+        from blockether.vis._records import encode, encode_plain
 
         arguments = request["arguments"]
         if self.discovered is not None:
-            return encode_plain(settle(self.discovered.call(name, arguments)))
+            return encode(settle(self.discovered.call(name, arguments)))
         if self.package is not None:
             return encode_plain(settle(self.package.invoke_tool(name, arguments)))
         handler, parameters = self.tools[name]
@@ -301,6 +325,7 @@ class Extension:
                 raise Fault(
                     "protocol-mismatch", "Use vis-runtime/1 with the extension role."
                 )
+            configure_tls(request)
             self.ready = True
             return {
                 "protocol_version": 1,

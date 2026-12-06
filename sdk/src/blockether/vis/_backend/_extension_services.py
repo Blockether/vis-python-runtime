@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import mimetypes
 import sys
@@ -32,6 +33,8 @@ _CONTEXT = {
 
 class ServiceBackend(PackageViews):
     """Use one host call at a time, on the thread that owns the connection."""
+
+    _call_owned_task_observer = True
 
     def __init__(self) -> None:
         super().__init__()
@@ -209,6 +212,15 @@ class ServiceBackend(PackageViews):
 
     def call(self, op: str, args: Args, binding: Binding) -> Any:
         self._admit(op)
+        if op in {"Council.run", "Council.changed"}:
+            # The observer must use the active call on this thread. Refuse before
+            # submitting work if there is not a loop that can run the observer.
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                raise errors.NotSupported(
+                    f"Use await aio.{op} from an async extension callback."
+                ) from None
         if op == "hitl.ask":
             return input_answer(self._invoke, *self._input_request(args, binding))
         result = self._dispatch_service(op, args, binding)

@@ -1,13 +1,17 @@
 """Check the runtime package SDK's call lifetime and wire payloads."""
 
 import asyncio
+import base64
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
+from threading import get_ident
 
 import pytest
 from blockether import vis
 from blockether.vis import _contracts, aio, errors
 from blockether.vis._backend._extension_services import ServiceBackend
+from test_agents import _task_page, council_compatible, task_status
 
 
 def test_sdk_services_follow_the_active_call_only():
@@ -175,3 +179,52 @@ def test_package_view_relay_dispatches_a_local_callback_in_a_new_call():
         with pytest.raises(LookupError, match="no longer listens"):
             backend.view_action("app_actions/send", payload)
     assert calls == ["send"]
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_package_council_task_observer_uses_the_call_thread(is_async):
+    backend = ServiceBackend()
+    owner = get_ident()
+    reads = []
+    completed = task_status(
+        "t1", "done", {"session_id": "child", "status": "completed"}
+    )
+
+    def exchange(call, service, payload):
+        assert call == "first" and get_ident() == owner
+        if service == "contract-problems":
+            schema, rule, value = payload
+            return _contracts._local_problems(schema, rule, value)
+        assert service == "gateway-request"
+        method, route = payload["method"], payload["route"]
+        if compatible := council_compatible(method, route, payload.get("body")):
+            status, value = compatible
+        elif route.endswith("/agents/run"):
+            status, value = 200, [{"id": "a1", "session_id": "child", "task_id": "t1"}]
+        elif route.endswith("/events-since"):
+            reads.append(route)
+            status, value = _task_page([completed["task"]])
+        elif route.endswith("/tasks/t1"):
+            status, value = 200, completed
+        else:
+            raise AssertionError(route)
+        return {
+            "status": status,
+            "content": base64.b64encode(json.dumps(value).encode()).decode(),
+        }
+
+    async def run():
+        (child,) = (
+            await aio.Council().run(["Check the contract"])
+            if is_async
+            else vis.Council().run(["Check the contract"])
+        )
+        assert (await asyncio.wait_for(child, 3)).status == "completed"
+
+    with backend.activate(
+        "demo", {"call": "first", "context": {"session_id": "leader"}}, exchange
+    ):
+        with pytest.raises(errors.NotSupported, match=r"Use await aio\.Council\.run"):
+            vis.Council().run(["Check the contract"])
+        asyncio.run(run())
+    assert reads == ["/v1/sessions/leader/events-since"]

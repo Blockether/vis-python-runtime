@@ -52,6 +52,9 @@ def stage(target, guest_sources):
     for source in sorted(session.glob("*.py")):
         copy(source, target / source.name)
 
+    # The extension role also uses this policy in the JVM test resource tree.
+    copy(ROOT / "resources/vis-python/tls_policy.py", target / "vis-python/tls_policy.py")
+
     sdk = ROOT / "sdk/src/blockether/vis"
     files = {
         Path("sdk/blockether/vis") / source.relative_to(sdk): source

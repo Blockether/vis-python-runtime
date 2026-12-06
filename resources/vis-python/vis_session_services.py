@@ -4,6 +4,7 @@ import base64
 import builtins
 import io
 from os import fspath
+from types import SimpleNamespace
 
 import vis_session_discovery
 import vis_session_shell
@@ -154,7 +155,21 @@ def wrap(namespace, row, invoke):
     return wrapper
 
 
-def bind_tools(namespace, changes, tools, slots, make_tool):
+def _public_names(tools):
+    names, groups = {}, {}
+    for call in tools.values():
+        head, *tail = call._vis_path
+        members, name = (groups.setdefault(head, {}), tail[0]) if tail else (names, head)
+        if name in members:
+            raise ValueError("The tools need distinct local names.")
+        members[name] = call._vis_public
+    if names.keys() & groups.keys():
+        raise ValueError("A tool and a group need distinct local names.")
+    names.update((name, SimpleNamespace(**members)) for name, members in groups.items())
+    return names
+
+
+def bind_tools(namespace, changes, tools, slots, make_tool, binding_path):
     """Publish the local forms of the admitted tools as one update."""
     add, remove = changes
     staged = {tool_id: call for tool_id, call in tools.items() if tool_id not in remove}
@@ -163,13 +178,20 @@ def bind_tools(namespace, changes, tools, slots, make_tool):
         public = wrap(namespace, row, invoke)
         invoke.__name__ = public.__name__
         invoke._vis_public = public
+        path = binding_path(row)
+        invoke._vis_path = path if len(path) > 1 else (public.__name__,)
         staged[row["tool"]] = invoke
-    names = {call.__name__: call._vis_public for call in staged.values()}
-    if len(names) != len(staged) or slots.intersection(names):
+    names = _public_names(staged)
+    if slots.intersection(names):
         raise ValueError("The tools need distinct local names.")
     for call in tools.values():
-        if call.__name__ not in names and namespace.get(call.__name__) is call._vis_public:
-            del namespace[call.__name__]
+        head, *tail = call._vis_path
+        current = namespace.get(head)
+        if head not in names and (
+            current is call._vis_public
+            or (tail and type(current) is SimpleNamespace and vars(current).get(tail[0]) is call._vis_public)
+        ):
+            del namespace[head]
     namespace.update(names)
     tools.clear()
     tools.update(staged)
