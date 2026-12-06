@@ -70,7 +70,14 @@ def _facts(namespace, *, full_page):
     if full_page:
         columns += ("calls", "keys", "results")
     facts = _tables(namespace, columns)
-    facts["names"] = _names(namespace)
+    from vis_session import declared_bindings
+
+    declared = dict(declared_bindings(namespace))
+    facts["names"] = sorted(set(_names(namespace)) | declared.keys())
+    for name, tool in declared.items():
+        facts["docs"][name] = tool.__doc__
+        facts["kinds"][name] = "tool"
+        facts["sigs"][name] = str(tool.__signature__)
     facts["sigs"].update(shim_signatures(namespace, ("ls", "show", "edit", "attach", "list_attachments", "get_attachment", "read_attachment", "show_attachment")))
     facts["def_docs"] = _called(namespace, "__vis_def_docs__")
     if full_page:
@@ -144,7 +151,10 @@ def bindings(namespace, doc, apropos):
         name = getattr(type(target), "__vis_doc_name__", None)
         name = name(target) if callable(name) else getattr(target, "name", None)
         if name is None:
-            name = getattr(target, "__name__", target)
+            name = next(
+                (name for name, tool in __import__("vis_session").declared_bindings(namespace) if target is tool),
+                getattr(target, "__name__", target),
+            )
         name = "" if name is None else str(name)
         return doc(_facts(namespace, full_page=True), name, _live_facts(namespace, name))
 
