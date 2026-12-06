@@ -105,7 +105,17 @@ def resolve(
     request = "/".join(
         _segment(path[part[1:]]) if part.startswith(":") else part for part in parts
     )
-    return request + ("?" + urlencode(query) if query else ""), operation
+    encoded = (
+        urlencode(
+            {
+                key: str(value).lower() if isinstance(value, bool) else value
+                for key, value in query.items()
+            }
+        )
+        if query
+        else ""
+    )
+    return request + ("?" + encoded if encoded else ""), operation
 
 
 def _resolve_options(
@@ -513,13 +523,15 @@ class GatewayBackend(RouteBackend):
                 own(interrupt)
             if replay is not None:
                 replay.own(interrupt)
-            decode = _ActivityStreamDecoder()
+            # Attachment clients own the Activity state seeded by their snapshots.
+            decoder = _ActivityStreamDecoder() if path != "/v1/attach" else None
             try:
                 for chunk in response.iter_bytes():
                     if replay is not None and not replay.running():
                         return
                     for name, raw in frames.feed(chunk):
-                        yield decode(raw if replay is None else replay.frame(name, raw))
+                        payload = raw if replay is None else replay.frame(name, raw)
+                        yield decoder(payload) if decoder is not None else payload
             finally:
                 if own is not None:
                     own(None)
@@ -558,7 +570,7 @@ class GatewayBackend(RouteBackend):
                         response.status_code, await response.aread(), self._token
                     )
                 _event_media(response)
-                decode = _ActivityStreamDecoder()
+                decoder = _ActivityStreamDecoder() if path != "/v1/attach" else None
                 chunks = response.aiter_bytes()
                 while replay is None or replay.running():
                     try:
@@ -573,7 +585,8 @@ class GatewayBackend(RouteBackend):
                             return
                         raise errors.VisTimeout("gateway request timed out") from None
                     for name, raw in frames.feed(chunk):
-                        yield decode(raw if replay is None else replay.frame(name, raw))
+                        payload = raw if replay is None else replay.frame(name, raw)
+                        yield decoder(payload) if decoder is not None else payload
 
     @property
     def is_local(self) -> bool:

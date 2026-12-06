@@ -545,7 +545,36 @@ def frame(value):
 
 
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
-def test_stream_resume_deduplicates_and_honors_a_restarted_generation(is_async):
+def test_attach_stream_preserves_compact_frames(is_async):
+    ready = {"type": "stream.ready", "stream_id": "opaque"}
+    patch = {"type": "block.activity", "row_ids": ["old"], "activity": {"rows": []}}
+
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        assert (method, path) == ("GET", "/v1/attach?fleet=true")
+        return 200, frame(ready) + frame(patch), "text/event-stream"
+
+    async def exercise_async(url):
+        async with AsyncClient.gateway(url) as client:
+            async with aclosing(
+                client.routes.get_attach(query={"fleet": True})
+            ) as stream:
+                assert [event async for event in stream] == [ready, patch]
+
+    with endpoint(respond) as (url, _):
+        if is_async:
+            asyncio.run(exercise_async(url))
+        else:
+            with Client.gateway(url) as client:
+                assert list(client.routes.get_attach(query={"fleet": True})) == [
+                    ready,
+                    patch,
+                ]
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_stream_resume_deduplicates_and_reports_a_gap_at_the_head(is_async):
     streams = []
     sid = "session-one"
 
@@ -563,6 +592,13 @@ def test_stream_resume_deduplicates_and_honors_a_restarted_generation(is_async):
         else:
             data = [
                 {"type": "subscription.ready", "session_id": sid, "cursor": 0},
+                {
+                    "type": "event.elided",
+                    "session_id": sid,
+                    "seq": 0,
+                    "event_type": "replay",
+                    "reason": "replay_unavailable",
+                },
                 {"type": "turn.completed", "session_id": sid, "seq": 1},
             ]
         return 200, b": heartbeat\n\n" + b"".join(map(frame, data)), "text/event-stream"
@@ -577,6 +613,12 @@ def test_stream_resume_deduplicates_and_honors_a_restarted_generation(is_async):
                 assert first.type == "subscription.ready"
                 assert (await anext(events)).seq == 8
                 assert (await anext(events)).cursor == 0
+                gap = await anext(events)
+                assert (gap.type, gap.seq, gap.data["reason"]) == (
+                    "event.elided",
+                    0,
+                    "replay_unavailable",
+                )
                 assert (await anext(events)).seq == events.cursor == 1
 
     with endpoint(respond) as (url, _):
@@ -591,6 +633,12 @@ def test_stream_resume_deduplicates_and_honors_a_restarted_generation(is_async):
                     assert first.type == "subscription.ready"
                     assert next(events).seq == 8
                     assert next(events).cursor == 0
+                    gap = next(events)
+                    assert (gap.type, gap.seq, gap.data["reason"]) == (
+                        "event.elided",
+                        0,
+                        "replay_unavailable",
+                    )
                     assert next(events).seq == events.cursor == 1
         # Every reconnect asks for the full stream, not only a settled turn's lifecycle.
         assert streams == [("session-one:7", "full"), ("session-one:8", "full")]
@@ -1117,6 +1165,7 @@ def test_turn_wait_repairs_an_unproven_poll_page(restarted, settlement_page):
             reads += 1
             return 200, {"status": "sent" if pages >= settlement_page else "queued"}
         if route.endswith("/events-since"):
+            assert parse_qs(urlsplit(path).query) == {"cursor": ["41"]}
             pages += 1
             if restarted:
                 return 200, {
@@ -1125,7 +1174,6 @@ def test_turn_wait_repairs_an_unproven_poll_page(restarted, settlement_page):
                             "type": "event.elided",
                             "session_id": "s",
                             "seq": 3,
-                            "cursor": 3,
                             "event_type": "replay",
                             "reason": "replay_unavailable",
                         }
@@ -1327,7 +1375,7 @@ def test_turn_wait_replays_sent_after_a_lost_live_notification():
 
 
 @pytest.mark.parametrize("reconnect", [False, True])
-def test_turn_wait_repairs_an_unproven_cursor_after_gateway_restart(reconnect):
+def test_turn_wait_reads_the_stored_turn_after_a_gap_or_reconnect(reconnect):
     receipt = {"turn_id": "t", "status": "sent", "into_turn_id": "r", "iteration": 2}
     reads, streams = [], []
 
@@ -1345,10 +1393,20 @@ def test_turn_wait_repairs_an_unproven_cursor_after_gateway_restart(reconnect):
             ready = {
                 "type": "subscription.ready",
                 "session_id": "s",
-                # A new gateway can echo the same number on reconnect.
                 "cursor": 41 if reconnect else 0,
             }
-            return 200, frame(ready), "text/event-stream"
+            data = frame(ready)
+            if not reconnect:
+                data += frame(
+                    {
+                        "type": "event.elided",
+                        "session_id": "s",
+                        "seq": 0,
+                        "event_type": "replay",
+                        "reason": "replay_unavailable",
+                    }
+                )
+            return 200, data, "text/event-stream"
         return 404, {"error": {"code": "missing"}}
 
     with endpoint(respond) as (url, _), Client.gateway(url) as client:

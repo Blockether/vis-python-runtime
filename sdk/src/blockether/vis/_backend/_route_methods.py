@@ -68,9 +68,11 @@ def _request(*args: Any, **kwargs: Any) -> tuple[tuple[Any, ...], dict[str, Any]
     return args, kwargs
 
 
-def _publish_signature(wrapper: Any, source: Any) -> None:
+def _publish_signature(wrapper: Any, source: Any, result: str | None = None) -> None:
     public = signature(source)
-    if not hasattr(source, "__signature__"):
+    if result is not None:
+        public = public.replace(return_annotation=result)
+    elif not hasattr(source, "__signature__"):
         result = public.return_annotation.removeprefix("_Exchange[").removesuffix("]")
         public = public.replace(return_annotation=result)
     wrapper.__signature__ = public
@@ -2878,6 +2880,24 @@ class Routes:
         return response.json()
 
     @_sync_route
+    def post_attach(
+        self,
+        stream_id: str,
+        *,
+        body: JSONValue,
+        timeout: float | None = None,
+    ) -> _Exchange[_types.AttachResponse]:
+        """POST /v1/attach/:stream_id — change the sessions on a stream."""
+        response = yield _request(
+            "POST",
+            "/v1/attach/:stream_id",
+            path={"stream_id": stream_id},
+            timeout=timeout,
+            body=body,
+        )
+        return response.json()
+
+    @_sync_route
     def post_extensions_reload(
         self,
         *,
@@ -3518,8 +3538,8 @@ def _stream_routes(
             async for item in events:
                 yield item
 
-    _publish_signature(stream, source)
-    _publish_signature(astream, source)
+    _publish_signature(stream, source, "Iterator[JSONValue]")
+    _publish_signature(astream, source, "AsyncIterator[JSONValue]")
     return stream, astream
 
 

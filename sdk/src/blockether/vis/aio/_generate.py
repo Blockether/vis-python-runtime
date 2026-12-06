@@ -340,7 +340,8 @@ def _route_methods(cls: type, routes: ModuleType, prefix: str) -> list[str]:
         ]
         returns = _route_annotation(sig.return_annotation, routes)
         signature = sig.replace(parameters=parameters, return_annotation=returns)
-        body.append(f"    {prefix}def {name}{_format(signature)}: ...")
+        modifier = "" if inspect.isasyncgenfunction(method) else prefix
+        body.append(f"    {modifier}def {name}{_format(signature)}: ...")
     return body
 
 
@@ -356,7 +357,7 @@ def routes_stub() -> str:
     from blockether.vis._backend import _route_methods as routes
 
     imports = {
-        "from collections.abc import Mapping",
+        "from collections.abc import AsyncIterator, Iterator, Mapping",
         "from typing import Any, BinaryIO, Literal, Protocol, TypeAlias",
         "from blockether.vis import _types_generated as _types",
         "from blockether.vis._backend import _transport as _client",

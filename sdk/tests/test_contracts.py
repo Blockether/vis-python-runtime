@@ -597,6 +597,20 @@ class _Renderer:
                 self.document = outer
         return self.written(title)
 
+    def object_fields(self, node):
+        """Collect fields from the object and its local allOf schemas."""
+        required = set(node.get("required", []))
+        properties = dict(node.get("properties", {}))
+        for member in node.get("allOf", ()):
+            if "$ref" in member and not member["$ref"].startswith("#/"):
+                continue
+            part = self.target(member["$ref"]) if "$ref" in member else member
+            fields, keys = self.object_fields(part)
+            required.update(keys)
+            for key, value in fields.items():
+                properties.setdefault(key, value)
+        return properties, required
+
     def typed_dict(self, title, node):
         # Use the same record for a provider and model pair across the schemas.
         agents = self.documents["agents.json"]["$defs"]
@@ -610,15 +624,7 @@ class _Renderer:
         if self.blocks.get(title):
             return name
         self.blocks[title] = "pending"
-        required = set(node.get("required", []))
-        properties = dict(node["properties"])
-        for member in node.get("allOf", ()):
-            if "$ref" in member and not member["$ref"].startswith("#/"):
-                continue
-            part = self.target(member["$ref"]) if "$ref" in member else member
-            required.update(part.get("required", ()))
-            for key, value in part.get("properties", {}).items():
-                properties.setdefault(key, value)
+        properties, required = self.object_fields(node)
         rows = []
         for key, value in properties.items():
             kind = self.type_of(value, title + _camel(key))
@@ -714,6 +720,7 @@ def render_types(gateway, documents):
                 if status.startswith("2") and "schema" in variant:
                     renderer.named(variant["schema"])
     renderer.named("client_call_result")
+    renderer.named("subscription_ready")
     renderer.named("parameter", "extension.json")
     head = (
         '"""Generated wire types. Do not edit.\n\n'
@@ -808,10 +815,22 @@ class _EventRenderer:
         return title, "turn_id" in (required_of(node) & set(properties))
 
     def render(self):
-        variants = self.renderer.gateway["$defs"]["session_event_type"]["oneOf"]
+        definitions = self.renderer.gateway["$defs"]
+        variants = definitions["session_event_type"]["oneOf"]
         classes, names = [], []
         for variant in variants:
             event_type = variant["const"]
+            name = event_type.replace(".", "_")
+            envelope = definitions.get(name, {})
+            if (
+                event_type != "subscription.ready"
+                and envelope.get("properties", {}).get("type", {}).get("const")
+                == event_type
+                and "schema" not in envelope["required"]
+            ):
+                # A control frame has its own envelope. It is not a raw event.
+                self.renderer.named(name)
+                continue
             data, has_turn = self.data_type(event_type, variant["x-vis-payload"])
             name = _camel(event_type) + "Event"
             assert name not in self.renderer.blocks, name

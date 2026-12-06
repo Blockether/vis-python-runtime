@@ -2012,6 +2012,23 @@ class DeviceTest(TypedDict):
     results: list[dict[str, JSONValue]]
 
 
+AttachSessionId: TypeAlias = str
+
+
+AttachId: TypeAlias = int
+
+
+class AttachSelector(TypedDict):
+    session_id: AttachSessionId
+    attach_id: AttachId
+
+
+class AttachResponse(TypedDict):
+    attached: list[AttachSelector]
+    detached: list[AttachSessionId]
+    missing: list[AttachSessionId]
+
+
 class SdkEventReceipt(TypedDict):
     delivered: int
 
@@ -3325,8 +3342,10 @@ SessionEventType: TypeAlias = Literal[
     "queue.paused",
     "queue.resumed",
     "session.agent_name_updated",
+    "session.attached",
     "session.created",
     "session.deleted",
+    "session.detail",
     "session.goal_updated",
     "session.model_updated",
     "session.status",
@@ -3335,6 +3354,7 @@ SessionEventType: TypeAlias = Literal[
     "settings.changed",
     "speech.committed",
     "speech.invalidated",
+    "stream.ready",
     "subscription.ready",
     "task.ended",
     "task.started",
@@ -3371,13 +3391,9 @@ class SessionEvent(TypedDict):
     type: SessionEventType
 
 
-class AgentsTeamClock(TypedDict):
-    turn_id: str
-    worked_ms: int
-    busy_since: NotRequired[int]
-
-
-class SubscriptionReady(TypedDict):
+class TaskBaseline(TypedDict):
+    tasks: list[Task]
+    tasks_seq: int
     type: Literal["subscription.ready"]
     session_id: str
     audit_after_ms: NotRequired[int]
@@ -3386,17 +3402,11 @@ class SubscriptionReady(TypedDict):
     is_live: bool
     server_time_ms: int
     goal: None | SessionGoal
-    agent_name: NotRequired[str]
-    latest_iteration: NotRequired[int]
-    tasks: NotRequired[list[Task]]
-    tasks_seq: NotRequired[int]
-    agents: NotRequired[list[AgentsAgent]]
-    team_clocks: NotRequired[list[AgentsTeamClock]]
 
 
 class SessionEvents(TypedDict):
     cursor: NotRequired[int]
-    events: list[SessionEvent | SubscriptionReady]
+    events: list[SessionEvent | TaskBaseline]
 
 
 class SessionForkTurnsTurnsItem(TypedDict):
@@ -4497,6 +4507,17 @@ class ClientCallResultVariant2(TypedDict):
 ClientCallResult: TypeAlias = ClientCallResultVariant1 | ClientCallResultVariant2
 
 
+class SubscriptionReady(TypedDict):
+    type: Literal["subscription.ready"]
+    session_id: str
+    audit_after_ms: NotRequired[int]
+    cursor: int
+    current_turn_id: str | None
+    is_live: bool
+    server_time_ms: int
+    goal: None | SessionGoal
+
+
 ExtensionJsonType: TypeAlias = Literal[
     "null",
     "boolean",
@@ -4869,6 +4890,29 @@ class SessionAgentNameUpdatedData(TypedDict):
     ts: int
 
 
+AttachEpoch: TypeAlias = str
+
+
+class AttachTurn(TypedDict):
+    turn_id: str
+    iteration: int
+    is_truncated: bool
+    frames: list[SessionEvent]
+
+
+class SessionAttached(TypedDict):
+    type: Literal["session.attached"]
+    session_id: AttachSessionId
+    attach_id: AttachId
+    epoch: AttachEpoch
+    seq: int
+    reset: bool
+    is_live: bool
+    server_time_ms: int
+    missed: NotRequired[list[SessionEvent]]
+    turn: AttachTurn | None
+
+
 class SessionCreatedData(TypedDict):
     """The `data` of an event of type `session.created`."""
 
@@ -4884,6 +4928,24 @@ class SessionDeletedData(TypedDict):
 
     schema: int
     ts: int
+
+
+class AgentsTeamClock(TypedDict):
+    turn_id: str
+    worked_ms: int
+    busy_since: NotRequired[int]
+
+
+class SessionDetail(TypedDict):
+    type: Literal["session.detail"]
+    session_id: AttachSessionId
+    attach_id: AttachId
+    goal: None | SessionGoal
+    agent_name: NotRequired[str]
+    tasks: list[Task]
+    tasks_seq: int
+    agents: list[AgentsAgent]
+    team_clocks: list[AgentsTeamClock]
 
 
 class SessionGoalUpdatedData(TypedDict):
@@ -5025,6 +5087,17 @@ class SpeechInvalidatedData(TypedDict):
     ts: int
 
 
+AttachStreamId: TypeAlias = str
+
+
+class StreamReady(TypedDict):
+    type: Literal["stream.ready"]
+    stream_id: AttachStreamId
+    epoch: AttachEpoch
+    server_time_ms: int
+    max_sessions: int
+
+
 class SubscriptionReadyData(TypedDict):
     """The `data` of an event of type `subscription.ready`."""
 
@@ -5033,12 +5106,6 @@ class SubscriptionReadyData(TypedDict):
     is_live: bool
     server_time_ms: int
     goal: None | SessionGoal
-    agent_name: NotRequired[str]
-    latest_iteration: NotRequired[int]
-    tasks: NotRequired[list[Task]]
-    tasks_seq: NotRequired[int]
-    agents: NotRequired[list[AgentsAgent]]
-    team_clocks: NotRequired[list[AgentsTeamClock]]
 
 
 class TaskEndedData(TypedDict):
@@ -5517,6 +5584,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/apps/:view-id/submission": "AppDoorAnswer",
     "POST /v1/apps/:view-id/validated": "AppDoorAnswer",
     "POST /v1/apps/:view-id/watch": "SdkViewWatchReply",
+    "POST /v1/attach/:stream_id": "AttachResponse",
     "POST /v1/automations": "AutomationsAutomation",
     "POST /v1/automations/:automation-id/run": "AutomationsRun",
     "POST /v1/automations/:automation-id/secrets": "AutomationsSecretCreated",

@@ -1748,7 +1748,7 @@ class RouteBackend:
         if "sids" in route.query:
             query = {**route.query, "sids": f"{route.query['sids']}:{replay.cursor}"}
         elif route.path == "/v1/sessions/:sid/events-since":
-            query = {**route.query, "cursor": replay.cursor, "replay": "full"}
+            query = {**route.query, "cursor": replay.cursor}
         else:
             query = route.query
         return route._replace(query=query)

@@ -13,11 +13,10 @@ import signal
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager, closing
 from contextvars import Context
 from pathlib import Path
 
-import httpx
 import pytest
 from blockether import vis
 from blockether.vis import (
@@ -421,9 +420,7 @@ def test_real_mcp_stdio_probe_reclaims_process(
     python = shutil.which("python3")
     if not python:
         pytest.skip("python3 is required for the stdio MCP fixture")
-    server = (
-        VIS / "test/resources/mcp/fake_mcp_server.py"
-    )
+    server = VIS / "test/resources/mcp/fake_mcp_server.py"
     with sdk_fixture(tmp_path, monkeypatch, transport, engines=engines) as (
         client,
         work,
@@ -1163,19 +1160,10 @@ def test_rejected_client_manifest_does_not_leave_a_session(
                 session.id for session in Session.list(include_empty=True)["sessions"]
             }
 
-        _, stream_options = client._backend._options(None, None, 30, stream=True)
-        with httpx.stream(
-            "GET",
-            f"{client._backend._url}/v1/events?scope=fleet",
-            **stream_options,
-        ) as stream:
-            stream.raise_for_status()
-            events = (
-                json.loads(line[5:])
-                for line in stream.iter_lines()
-                if line.startswith("data:")
-            )
-            assert next(events)["type"] == "subscription.ready"
+        with closing(
+            client.routes.get_attach(query={"fleet": True}, timeout=30)
+        ) as events:
+            assert next(events)["type"] == "stream.ready"
             before = session_ids()
             with pytest.raises(errors.GatewayError, match=message):
                 if flavor == "sync":

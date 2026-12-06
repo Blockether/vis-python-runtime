@@ -368,7 +368,9 @@ class Session(Entity):
     ) -> Iterator[Event]:
         """Read session events from this cursor, with bounded reconnects.
 
-        Save the stream's cursor to resume later. A new gateway can reset it.
+        If the cursor is outside the stored range, the stream sends
+        `event.elided` with reason `replay_unavailable` at the current head.
+        Read the stored state again. The stream then continues with live events.
         Use `idle_timeout` to end a quiet stream, or close it to stop reading
         without cancelling a turn.
         """
