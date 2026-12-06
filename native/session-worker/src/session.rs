@@ -13,6 +13,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::{fs, panic, ptr, thread, time::Duration};
 
 const OUTPUT: &str = "__vis_package_output__";
+// The guest joins small writes, so a block uses few frames. The host reads at most
+// 4096 frames for one request; keep room for host calls.
+const OUTPUT_BYTES: usize = 8 * 1024 * 1024;
+const OUTPUT_FRAMES: usize = 2048;
 const SHIMS: &[&str] = &[
     "attach",
     "get_attachment",
@@ -232,8 +236,8 @@ impl Session {
             state.active = Some(Block {
                 id: id.into(),
                 thread: bridge.thread()?,
-                bytes: 64 * 1024,
-                frames: 1024,
+                bytes: OUTPUT_BYTES,
+                frames: OUTPUT_FRAMES,
                 truncated: false,
                 cancelled: false,
             });

@@ -1051,23 +1051,57 @@ class _BlockCapture(io.StringIO):
 
 
 class _PackageOutput:
-    """Send bounded writes to the package worker without keeping a second copy."""
+    """Send writes to the package worker in few frames without keeping a second copy.
+
+    Writes join until a chunk is full or 50 ms passed since the last send, so a loop
+    of small prints uses few frames, and the first write after a pause goes at once.
+    """
+
+    _CHUNK = 16384
+    _DELAY = 0.05
 
     def __init__(self):
         self.block = json.loads(host_call("__vis_package_output__", ""))
         self.enabled = self.block is not None
+        self._lock = threading.RLock()
+        self._stream = "stdout"
+        self._parts = []
+        self._size = 0
+        self._sent = 0.0
 
     def write(self, text, stream="stdout"):
-        for start in range(0, len(text), 4096):
+        if not text:
+            return 0
+        with self._lock:
             if not self.enabled:
-                break
-            data = text[start : start + 4096]
-            reply = host_call("__vis_package_output__", to_json([self.block, stream, data]))
-            if reply == "false":
-                self.enabled = False
+                return len(text)
+            if stream != self._stream:
+                self._send()
+                self._stream = stream
+            self._parts.append(text)
+            self._size += len(text)
+            late = time.monotonic() - self._sent >= self._DELAY
+            if late or self._size >= self._CHUNK:
+                self._send()
         return len(text)
 
+    def _send(self):
+        text = "".join(self._parts)
+        self._parts = []
+        self._size = 0
+        self._sent = time.monotonic()
+        for start in range(0, len(text), self._CHUNK):
+            if not self.enabled:
+                break
+            data = text[start : start + self._CHUNK]
+            payload = to_json([self.block, self._stream, data])
+            reply = host_call("__vis_package_output__", payload)
+            if reply == "false":
+                self.enabled = False
+
     def getvalue(self):
+        with self._lock:
+            self._send()
         return ""
 
 

@@ -466,9 +466,16 @@
                                  ["error" "message"])
                                "PermissionError")))
           (reset! (:output worker) [])
-          (let [large (value! worker "eval" "block" "three" "source" "print('x' * 70000)")]
+          (let [many
+                (value! worker "eval" "block" "many" "source" "for i in range(5000): print(i)")]
+            (is (nil? (get many "error")) (pr-str many))
+            (is (= (apply str (map #(str % "\n") (range 5000)))
+                   (apply str (map #(get % "data") @(:output worker)))))
+            (is (< (count @(:output worker)) 100)))
+          (reset! (:output worker) [])
+          (let [large (value! worker "eval" "block" "three" "source" "print('x' * 8388609)")]
             (is (= "output_limit" (get-in large ["error" "code"])))
-            (is (= 65536 (reduce + (map #(count (get % "data")) @(:output worker))))))
+            (is (= 8388608 (reduce + (map #(count (get % "data")) @(:output worker))))))
           (is (= {} (value! worker "stop")))
           (.close channel)
           (when (is (.waitFor process 5 TimeUnit/SECONDS) (slurp log))
