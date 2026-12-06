@@ -17,6 +17,7 @@ from contextlib import ExitStack, asynccontextmanager, closing
 from contextvars import Context
 from pathlib import Path
 
+import httpx
 import pytest
 from blockether import vis
 from blockether.vis import (
@@ -1125,6 +1126,65 @@ def test_shortcuts_omit_optional_nulls_at_the_real_gateway(
                         view.set_shortcuts([{**shortcut, "label": 3}])
                 finally:
                     view.close()
+        finally:
+            session.delete()
+
+
+def test_attach_and_raw_events_use_protocol_24(tmp_path, monkeypatch, engines):
+    with sdk_fixture(tmp_path, monkeypatch, "http", engines=engines) as (
+        client,
+        work,
+        _,
+    ):
+        handshake = client.routes.get_capabilities()["protocol"]
+        assert (
+            handshake["protocol"],
+            handshake["min_client"],
+            handshake["min_gateway"],
+        ) == (
+            24,
+            24,
+            24,
+        )
+        old = httpx.get(
+            f"{client._backend._url}/v1/attach",
+            headers={
+                "Authorization": "Bearer sdk-fixture-token",
+                "X-Vis-Protocol": "23",
+                "X-Vis-Min-Gateway-Protocol": "23",
+            },
+            timeout=30,
+        )
+        assert old.status_code == 426
+        assert old.json()["error"]["type"] == "incompatible_protocol"
+
+        session = Session.create(root=str(work))
+        try:
+            with closing(client.routes.get_attach(timeout=30)) as stream:
+                ready = next(stream)
+                assert ready["type"] == "stream.ready"
+                assert client.routes.post_attach(
+                    ready["stream_id"],
+                    body={"attach": [{"session_id": session.id, "attach_id": 1}]},
+                ) == {
+                    "attached": [{"session_id": session.id, "attach_id": 1}],
+                    "detached": [],
+                    "missing": [],
+                }
+                attached = next(stream)
+                assert attached["type"] == "session.attached"
+                assert attached["session_id"] == session.id
+                assert attached["reset"] is True
+
+            with closing(session.events(cursor=2**53 - 1, idle_timeout=30)) as events:
+                ready = next(events)
+                gap = next(events)
+            assert ready.type == "subscription.ready"
+            assert (gap.type, gap.seq, gap.data["reason"]) == (
+                "event.elided",
+                ready.cursor,
+                "replay_unavailable",
+            )
         finally:
             session.delete()
 

@@ -5319,6 +5319,9 @@ class TurnQueuedUpdatedData(TypedDict):
     ts: int
 
 
+TurnStartData: TypeAlias = JSONValue
+
+
 class TurnStartedData(TypedDict):
     """The `data` of an event of type `turn.started`."""
 
@@ -5332,7 +5335,7 @@ class TurnStartedData(TypedDict):
     is_queued: NotRequired[bool]
     resumed: NotRequired[bool]
     idempotency_key: NotRequired[str]
-    attachments: NotRequired[list[dict[str, JSONValue]]]
+    attachments: NotRequired[list[TurnStartData]]
     schema: int
     ts: int
 
