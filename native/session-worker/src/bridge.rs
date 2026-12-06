@@ -3,6 +3,8 @@ use anyhow::{Context, Result, bail, ensure};
 use libloading::Library;
 use serde_json::{Value, json};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::fs::{File, remove_file};
+use std::io::{Read, Seek};
 use std::path::Path;
 
 const BUFFER: usize = 8192;
@@ -121,7 +123,7 @@ impl Bridge {
         scratch: &Path,
         limits: &Value,
         host: Host,
-    ) -> Result<()> {
+    ) -> Result<Option<File>> {
         let home = root.join("native/python");
         let executable = home.join(if cfg!(windows) {
             "python.exe"
@@ -143,12 +145,14 @@ impl Bridge {
             &[
                 "__main__",
                 &format!(
-                    "import sys\nsys.path.insert(0, {})\nimport tls_policy",
-                    json!(path(&sources)?)
+                    "import sys\nsys.path.insert(0, {})\nimport tls_policy\ntls_policy.configure({})",
+                    json!(path(&sources)?),
+                    if limits["settings"]["tls_strict"] == false { "False" } else { "True" }
                 ),
                 "",
             ],
         )?;
+        let stacks = self.open_stack_sample(scratch);
         let read = paths(root, &limits["filesystem"]["read"])?;
         let write = paths(scratch, &limits["filesystem"]["write"])?;
         self.call("vispython_confine", &[&read, &write, ""])?;
@@ -163,7 +167,37 @@ impl Bridge {
         let status =
             unsafe { self.0.get::<Bind>(b"vispython_host_with_discard")?(host as *const c_void) };
         ensure!(status == 0, "The interpreter did not bind the host.");
-        self.exec(&format!("vis_runtime._PACKAGE_OUTPUT = True\n__import__('vis_session_sdk').install(globals(), {})", json!(path(&root.join("sdk"))?)))
+        self.exec(&format!("vis_runtime._PACKAGE_OUTPUT = True\n__import__('vis_session_sdk').install(globals(), {})", json!(path(&root.join("sdk"))?)))?;
+        Ok(stacks)
+    }
+
+    fn open_stack_sample(&self, scratch: &Path) -> Option<File> {
+        let sample = scratch.join("runtime-stack.sample");
+        if self
+            .call("vispython_stack_diagnostics", &[path(&sample).ok()?])
+            .ok()?
+            .trim()
+            != "ready"
+        {
+            return None;
+        }
+        let file = File::open(&sample);
+        // Both readers and writers retain the inode, never a guest-visible path.
+        if remove_file(&sample).is_err() || file.is_err() {
+            let _ = self.call("vispython_stack_diagnostics", &[""]);
+            return None;
+        }
+        file.ok()
+    }
+
+    pub fn dump_stacks(&self, mut file: &File) -> Result<Value> {
+        if self.call("vispython_dump_stacks", &[])?.trim() != "written" {
+            return Ok(json!({"status": "unavailable"}));
+        }
+        file.rewind()?;
+        let mut sample = String::new();
+        file.take(64 * 1024).read_to_string(&mut sample)?;
+        Ok(json!({"status": "written", "sample": sample}))
     }
 
     pub fn exec(&self, code: &str) -> Result<()> {

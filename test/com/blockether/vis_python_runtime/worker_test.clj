@@ -247,11 +247,33 @@
           (is (= "invalid_hello"
                  (get-in (request! worker "hello" "role" "extension" "protocol_version" 1)
                          ["error" "code"])))
-          (let [hello (value! worker "hello" "role" "session" "protocol_version" 1 "limits" {})]
+          (let [hello (value! worker
+                              "hello"
+                              "role" "session"
+                              "protocol_version" 1
+                              "limits" {"settings" {"tls_strict" false}})]
             (is (= 1 (get hello "protocol_version")))
             (is (contains? (set (get hello "capabilities")) "session_context"))
             (is (contains? (set (get hello "capabilities")) "prompt_sections"))
-            (is (contains? (set (get hello "capabilities")) "chunked_session")))
+            (is (contains? (set (get hello "capabilities")) "chunked_session"))
+            (is (contains? (set (get hello "capabilities")) "format_source")))
+          (is (= {"source" "x = await answer(\"yes\")\n"}
+                 (value! worker "format_source" "source" "x=await answer('yes')")))
+          (is (=
+                "False\n"
+                (get
+                  (value-with-output!
+                    worker
+                    "eval"
+                    "block" "tls"
+                    "source"
+                    (str
+                      "import ssl\n" "context = ssl.create_default_context()\n"
+                      "assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED\n"
+                      "print(bool(context.verify_flags & ssl.VERIFY_X509_STRICT))\n"
+                       "del ssl, context"))
+                  "stdout")))
+          (reset! (:output worker) [])
           (let [source "print(72)"
                 bytes (.getBytes source StandardCharsets/UTF_8)
                 encoded (.encodeToString (Base64/getEncoder) bytes)

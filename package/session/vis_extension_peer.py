@@ -29,6 +29,16 @@ finally:
     sys.path.pop(0)
 
 
+def configure_tls(request):
+    guest = Path(__file__).resolve().parent / "vis-python"
+    sys.path.insert(0, str(guest))
+    try:
+        import tls_policy
+    finally:
+        sys.path.pop(0)
+    tls_policy.configure(request.get("limits", {}).get("settings", {}).get("tls_strict") is not False)
+
+
 MAX_SOURCE = 1024 * 1024
 MAX_FRAME = 48 * 1024 * 1024
 
@@ -301,6 +311,7 @@ class Extension:
                 raise Fault(
                     "protocol-mismatch", "Use vis-runtime/1 with the extension role."
                 )
+            configure_tls(request)
             self.ready = True
             return {
                 "protocol_version": 1,

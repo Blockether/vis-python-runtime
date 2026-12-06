@@ -61,7 +61,11 @@
                       (is (= {"protocol_version" 1
                               "capabilities" ["call_owned_input" "call_owned_bus" "discover"
                                               "input_validators" "view_events"]}
-                             (get (send! 1 {"op" "hello" "role" "extension" "protocol_version" 1})
+                             (get (send! 1
+                                         {"op" "hello"
+                                          "role" "extension"
+                                          "protocol_version" 1
+                                          "limits" {"settings" {"tls_strict" false}}})
                                   "value")))
                       (exercise! send!)
                       (is (= {"id" 9 "value" nil} (send! 9 {"op" "stop"}))))))]
@@ -298,7 +302,10 @@
          (is (= {"ok" true "prepared" {} "artifacts" []}
                 (tool! "prepare" (assoc request "snapshot" (str root)))))
          (spit entry
-               (str "def greet(person, /, *, suffix='!'): return f'Hello, {person}{suffix}'\n"
+               (str "import ssl\n" "context = ssl.create_default_context()\n"
+                    "assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED\n"
+                    "assert not context.verify_flags & ssl.VERIFY_X509_STRICT\n"
+                    "def greet(person, /, *, suffix='!'): return f'Hello, {person}{suffix}'\n"
                     "def hidden(): return 'Not declared.'\n"))
          (when-not windows?
            (let [request (assoc request
