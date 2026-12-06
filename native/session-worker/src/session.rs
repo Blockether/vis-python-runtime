@@ -67,6 +67,7 @@ pub struct Session {
     bridge: OnceLock<Bridge>,
     stack_sample: OnceLock<fs::File>,
     lifecycle: Mutex<Lifecycle>,
+    eval_entry: Mutex<()>,
     pub peer: Arc<Peer>,
 }
 
@@ -79,6 +80,7 @@ impl Session {
             bridge: OnceLock::new(),
             stack_sample: OnceLock::new(),
             lifecycle: Mutex::default(),
+            eval_entry: Mutex::default(),
             peer,
         });
         ensure!(
@@ -222,6 +224,7 @@ impl Session {
             return Ok(invalid_eval());
         };
         {
+            let _entry = self.eval_entry.lock().unwrap();
             let mut state = self.lifecycle.lock().unwrap();
             if state.queued.remove(id) == Some(true) {
                 return Ok(cancelled());
@@ -264,19 +267,23 @@ impl Session {
         };
         for attempt in 0..20 {
             {
-                let mut state = self.lifecycle.lock().unwrap();
-                let Some(block) = state.active.as_mut().filter(|block| block.id == id) else {
-                    if attempt == 0 {
-                        if let Some(queued) = state.queued.get_mut(id) {
-                            *queued = true;
+                // Do not start another eval on this thread during interrupt. Release
+                // lifecycle first: a guest callback can need it while holding the GIL.
+                let _entry = self.eval_entry.lock().unwrap();
+                let thread = {
+                    let mut state = self.lifecycle.lock().unwrap();
+                    let Some(block) = state.active.as_mut().filter(|block| block.id == id) else {
+                        if attempt == 0 {
+                            if let Some(queued) = state.queued.get_mut(id) {
+                                *queued = true;
+                            }
                         }
-                    }
-                    break;
+                        break;
+                    };
+                    block.cancelled = true;
+                    block.thread.clone()
                 };
-                block.cancelled = true;
-                let bridge = self.bridge.get().unwrap();
-                // The lock keeps the lane from starting another request until this interrupt ends.
-                if bridge.interrupt(&block.thread)? {
+                if self.bridge.get().unwrap().interrupt(&thread)? {
                     break;
                 }
             }
