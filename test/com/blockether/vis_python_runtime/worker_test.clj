@@ -262,7 +262,8 @@
           (let [compiled (fn [dir]
                            (->> (file-seq (io/file dir))
                                 (map #(.getName ^File %))
-                                (filter #(re-matches #"(base_events|vis_runtime)\.cpython-.*\.pyc" %))
+                                (filter #(re-matches #"(base_events|vis_runtime)\.cpython-.*\.pyc"
+                                                     %))
                                 set))]
             (is (empty? (compiled (:home worker))))
             (is (= 2 (count (compiled root)))))
