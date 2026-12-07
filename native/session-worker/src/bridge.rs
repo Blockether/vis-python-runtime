@@ -135,6 +135,9 @@ impl Bridge {
             executable.is_file() && sources.join("vis_runtime.py").is_file(),
             "The package is missing its interpreter or guest sources."
         );
+        // The package has unchecked hash bytecode beside its sources (build-package.py).
+        // The scratch prefix is new for each worker, so bytecode there is never reused.
+        // Read the package bytecode and write none, so a cold hello compiles no import.
         let pycache = scratch.join("pycache");
         self.call(
             "vispython_initialize",
@@ -145,7 +148,7 @@ impl Bridge {
             &[
                 "__main__",
                 &format!(
-                    "import sys\nsys.path.insert(0, {})\nimport tls_policy\ntls_policy.configure({})",
+                    "import sys\nsys.pycache_prefix = None\nsys.dont_write_bytecode = True\nsys.path.insert(0, {})\nimport tls_policy\ntls_policy.configure({})",
                     json!(path(&sources)?),
                     if limits["settings"]["tls_strict"] == false { "False" } else { "True" }
                 ),

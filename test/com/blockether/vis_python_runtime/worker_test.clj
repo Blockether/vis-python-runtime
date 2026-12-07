@@ -257,6 +257,15 @@
             (is (contains? (set (get hello "capabilities")) "prompt_sections"))
             (is (contains? (set (get hello "capabilities")) "chunked_session"))
             (is (contains? (set (get hello "capabilities")) "format_source")))
+          ;; A new worker reads the bytecode that the package build compiled, and
+          ;; writes none. Its scratch is new, so a compile there is never reused.
+          (let [compiled (fn [dir]
+                           (->> (file-seq (io/file dir))
+                                (map #(.getName ^File %))
+                                (filter #(re-matches #"(base_events|vis_runtime)\.cpython-.*\.pyc" %))
+                                set))]
+            (is (empty? (compiled (:home worker))))
+            (is (= 2 (count (compiled root)))))
           (is (= {"source" "x = await answer(\"yes\")\n"}
                  (value! worker "format_source" "source" "x=await answer('yes')")))
           (is (=

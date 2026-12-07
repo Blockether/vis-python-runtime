@@ -121,6 +121,20 @@ def special_entry(package):
     return None
 
 
+def compile_bytecode(package, windows):
+    """Compile the package sources once, so that each new session worker can skip it.
+
+    The worker scratch is new for each session, and a cold compile of the startup
+    imports took about 290 ms of a 330 ms hello. Unchecked hash bytecode does not
+    depend on file times, and the package store checks the package digest.
+    """
+    python = package / ("native/python/python.exe" if windows else "native/python/bin/python3.14")
+    subprocess.run([str(python), "-I", "-m", "compileall", "-q", "-j", "0",
+                    "--invalidation-mode", "unchecked-hash",
+                    "-x", r"[/\\](test|tests|idlelib|turtledemo|__phello__)[/\\]",
+                    str(package)], check=True)
+
+
 def build(platform, output, archive):
     if platform not in PLATFORMS:
         raise Failure(f"Unknown platform: {platform}")
@@ -170,6 +184,7 @@ def build(platform, output, archive):
             str(package / "native/python/python.exe") if windows else sys.executable)
         subprocess.run([python, "-I", "scripts/stage-session-data.py", "--guest-sources", str(package)],
                        cwd=ROOT, check=True)
+        compile_bytecode(package, windows)
         if not os.access(package / worker, os.X_OK):
             raise Failure("The package has no session worker")
         bad = special_entry(package)
