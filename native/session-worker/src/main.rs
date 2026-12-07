@@ -98,6 +98,22 @@ fn serve() -> Result<()> {
     Ok(())
 }
 
-fn main() -> Result<()> {
-    serve()
+unsafe extern "C" {
+    fn _exit(status: i32) -> !;
+}
+
+fn main() {
+    let status = match serve() {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("Error: {error:?}");
+            1
+        }
+    };
+    let _ = std::io::Write::flush(&mut std::io::stderr());
+    // Skip the C exit handlers. The OpenSSL in libpython frees its state in one,
+    // while a lane thread that ends at the same time frees its own thread state
+    // in a thread destructor. The two race, and the worker crashed with SIGSEGV
+    // after a clean stop. The worker has nothing to flush: the peer is closed.
+    unsafe { _exit(status) }
 }

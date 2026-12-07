@@ -500,6 +500,37 @@
                    (.delete log)))))
     (println "SKIP session-package-test - set VIS_PYTHON_SESSION_PACKAGE to a staged package.")))
 
+(harness/defbuilt-test
+  session-worker-exits-cleanly-after-tls-use
+  ;; The exit handlers of OpenSSL raced the thread destructor of the lane
+  ;; thread. About 8 in 100 stops ended with SIGSEGV on macOS.
+  (when-let [package (System/getenv "VIS_PYTHON_SESSION_PACKAGE")]
+    (let [root (io/file package)
+          windows? (str/starts-with? (Native/platform) "windows-")
+          exe (str (io/file root (if windows? "vis-python-session.exe" "vis-python-session")))
+          codes (vec
+                  (for [n (range 40)]
+                    (let [{:keys [^Process process ^SocketChannel channel ^File log] :as worker}
+                          (start! (fn [socket scratch]
+                                    [exe socket scratch (str root)]))]
+                      (try (value! worker "hello" "role" "session" "protocol_version" 1 "limits" {})
+                           (value! worker
+                                   "eval"
+                                   "block" (str "tls-" n)
+                                   "source" (str "import ssl, secrets\n"
+                                                 "ctx = ssl.create_default_context()\n"
+                                                 "secrets.token_bytes(16)"))
+                           (value! worker "stop")
+                           (.close channel)
+                           (if (.waitFor process 10 TimeUnit/SECONDS) (.exitValue process) :timeout)
+                           (finally (.destroyForcibly process)
+                                    (.close channel)
+                                    (Files/deleteIfExists (Path/of (:socket-path worker)
+                                                                   (make-array String 0)))
+                                    (.delete log))))))]
+
+      (is (every? zero? (map #(if (number? %) % -1) codes)) (pr-str (frequencies codes))))))
+
 (defn- read-message!
   [worker]
   (when-let [line (.readLine ^BufferedReader (:reader worker))]
