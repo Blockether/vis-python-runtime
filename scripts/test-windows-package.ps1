@@ -24,9 +24,10 @@ if (Test-Path -LiteralPath $package) { Remove-Item -LiteralPath $package -Recurs
 
 # build-package is a Bash script. Use the Bash of Git for Windows, not the WSL
 # launcher in System32.
-$git = (Get-Command git.exe -CommandType Application).Source
-$bash = Join-Path (Split-Path (Split-Path $git)) 'bin/bash.exe'
-if (-not (Test-Path -LiteralPath $bash -PathType Leaf)) { throw "No Git Bash at $bash" }
+$candidates = @(Get-Command git.exe -CommandType Application -All) |
+    ForEach-Object { Join-Path (Split-Path (Split-Path $_.Source)) 'bin/bash.exe' }
+$bash = @($candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }) | Select-Object -First 1
+if (-not $bash) { throw 'No Git Bash next to git.exe' }
 function ConvertTo-Posix([string] $Path) { $Path.Replace('\', '/') }
 
 $saved = @{}
