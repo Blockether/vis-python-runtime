@@ -19,7 +19,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p target/probe
-          SHELLOPTS=xtrace python - <<'PY'
+          env SHELLOPTS=xtrace python - <<'PY'
           import runpy, pathlib
           r = runpy.run_path("bin/release")
           work = pathlib.Path("target/probe").resolve()
