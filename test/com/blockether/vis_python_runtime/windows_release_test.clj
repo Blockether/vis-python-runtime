@@ -106,6 +106,12 @@
     (is (str/includes? workflow "target/vis-python-runtime-api-docs-*.zip"))
     (is (str/includes? workflow "target/vis-python-runtime-*-javadoc.jar"))))
 
+(deftest windows-package-build-runs-without-a-posix-shell-test
+  ;; Dry run 47852396354: the x64 Git bash crashed under emulation on Windows arm64.
+  (let [script (slurp "scripts/test-windows-package.ps1")]
+    (is (str/includes? script "build-package.py"))
+    (is (not (re-find #"(?i)bash" script)))))
+
 (deftest windows-build-inputs-are-pinned-test
   (doseq [[path name] [[".cpython-version" "CPYTHON_SHA256_WINDOWS_X64"]
                        [".cpython-version" "CPYTHON_SHA256_OVERLAPPED"]

@@ -22,14 +22,9 @@ if (-not (Test-Path -LiteralPath (Join-Path $tree 'vispython.dll') -PathType Lea
 }
 if (Test-Path -LiteralPath $package) { Remove-Item -LiteralPath $package -Recurse -Force }
 
-# build-package is a Bash script. Use the Bash of Git for Windows, not the WSL
-# launcher in System32.
-$candidates = @(Get-Command git.exe -CommandType Application -All) |
-    ForEach-Object { Join-Path (Split-Path (Split-Path $_.Source)) 'bin/bash.exe' }
-$bash = @($candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }) | Select-Object -First 1
-if (-not $bash) { throw 'No Git Bash next to git.exe' }
-function ConvertTo-Posix([string] $Path) { $Path.Replace('\', '/') }
-
+# build-package.py needs no POSIX shell. Run it with the native interpreter of the
+# runtime, so an arm64 host does not run an emulated x64 shell.
+$python = Join-Path $tree 'python/python.exe'
 $saved = @{}
 foreach ($name in @('PYTHON', 'VIS_PYTHON_PACKAGE_NATIVE_TREE', 'JAVA_HOME', 'VIS_PYTHON_SESSION_PACKAGE')) {
     $saved[$name] = [System.Environment]::GetEnvironmentVariable($name)
@@ -39,9 +34,9 @@ try {
     & cargo test --locked --manifest-path native/session-worker/Cargo.toml
     # Stage the package as Vis does: no PYTHON, so the package interpreter, and no JDK.
     $env:PYTHON = $null
-    $env:VIS_PYTHON_PACKAGE_NATIVE_TREE = ConvertTo-Posix $tree
+    $env:VIS_PYTHON_PACKAGE_NATIVE_TREE = $tree
     $env:JAVA_HOME = '/nonexistent'
-    & $bash ./build-package $target.Platform (ConvertTo-Posix $package)
+    & $python build-package.py $target.Platform $package
     $env:JAVA_HOME = $saved['JAVA_HOME']
 
     $worker = Join-Path $package 'vis-python-session.exe'
