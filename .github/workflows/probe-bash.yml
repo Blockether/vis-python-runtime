@@ -3,21 +3,25 @@ on: pull_request
 jobs:
   probe:
     runs-on: windows-11-arm
-    timeout-minutes: 30
+    timeout-minutes: 40
+    env:
+      VIS_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v6
+        with:
+          repository: Blockether/vis
+          ref: vis1
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Probe from arm64 Python
+      - name: Stage the locked runtime packages as bin/release does
         shell: bash
         run: |
-          python -c "import platform,sys,shutil;print(platform.machine(),sys.version,shutil.which('bash'))"
-          rustc -vV | grep host
-          python - <<'PY'
-          import shutil, subprocess as sp
-          bash = shutil.which("bash")
-          for cmd in ["echo hi", "awk 'BEGIN{print 1}'", "mktemp -d", "curl --version | head -1", "tar --version | head -1", "find . -maxdepth 0 -type l -print0 | wc -c", "cargo --version", "bash -x ./build-package windows-arm64 /d/a/out 2>&1 | tail -40"]:
-              r = sp.run([bash, "-c", "set -o pipefail; " + cmd])
-              print(f"[{cmd}] -> {r.returncode:#x}", flush=True)
+          mkdir -p target/probe
+          SHELLOPTS=xtrace python - <<'PY'
+          import runpy, pathlib
+          r = runpy.run_path("bin/release")
+          work = pathlib.Path("target/probe").resolve()
+          print(r["bundle_runtimes"]("aarch64-pc-windows-msvc", work), flush=True)
           PY
