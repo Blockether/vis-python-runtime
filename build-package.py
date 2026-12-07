@@ -126,12 +126,13 @@ def compile_bytecode(package, windows):
 
     The worker scratch is new for each session, and a cold compile of the startup
     imports took about 290 ms of a 330 ms hello. Unchecked hash bytecode does not
-    depend on file times, and the package store checks the package digest.
+    depend on file times, and the package store checks the package digest. Skip
+    the parts that a session does not import, such as pip, to keep the digest small.
     """
     python = package / ("native/python/python.exe" if windows else "native/python/bin/python3.14")
     subprocess.run([str(python), "-I", "-m", "compileall", "-q", "-j", "0",
                     "--invalidation-mode", "unchecked-hash",
-                    "-x", r"[/\\](test|tests|idlelib|turtledemo|__phello__)[/\\]",
+                    "-x", r"[/\\](test|tests|idlelib|turtledemo|tkinter|ensurepip|pydoc_data|site-packages|__phello__)[/\\]",
                     str(package)], check=True)
 
 
