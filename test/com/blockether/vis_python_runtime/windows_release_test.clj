@@ -94,7 +94,8 @@
 (defn- active-job
   "The active job `name` of a workflow, up to the next top-level job or comment."
   [source name]
-  (some->> (str/split source #"(?m)^(?=  [a-z][a-z0-9-]*:$|  #)")
+  ;; A Windows checkout can have CRLF line ends.
+  (some->> (str/split (str/replace source "\r\n" "\n") #"(?m)^(?=  [a-z][a-z0-9-]*:$|  #)")
            (filter #(str/starts-with? % (str "  " name ":\n")))
            first))
 
