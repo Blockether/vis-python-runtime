@@ -13,8 +13,7 @@
 
 (def lib 'com.blockether/vis-python-runtime)
 
-(def native-platforms
-  #{"linux-x64" "linux-arm64" "darwin-arm64" "windows-x64" "windows-arm64"})
+(def native-platforms #{"linux-x64" "linux-arm64" "darwin-arm64" "windows-x64" "windows-arm64"})
 
 (def native-libs
   {"linux-x64" ["libvispython.so"]

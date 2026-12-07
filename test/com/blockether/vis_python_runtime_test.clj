@@ -24,8 +24,7 @@
     (is (thrown? VisPythonException (runtime/platform "Mac OS" "x86_64"))
         "macOS builds are arm64 only"))
   (testing "the running JVM resolves to something we build for"
-    (is (contains? #{"darwin-arm64" "linux-arm64" "linux-x64" "windows-arm64"
-                     "windows-x64"}
+    (is (contains? #{"darwin-arm64" "linux-arm64" "linux-x64" "windows-arm64" "windows-x64"}
                    (runtime/platform)))))
 
 (deftest library-name-test
