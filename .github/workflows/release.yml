@@ -40,6 +40,7 @@ jobs:
       sha: ${{ steps.check.outputs.sha }}
       needed: ${{ steps.check.outputs.needed }}
       windows-arm64: ${{ steps.check.outputs.windows-arm64 }}
+      windows-x64: ${{ steps.check.outputs.windows-x64 }}
     steps:
       - uses: actions/checkout@v6
       - id: check
@@ -50,10 +51,12 @@ jobs:
           sha="$(git ls-remote origin "refs/tags/$RELEASE_TAG" "refs/tags/$RELEASE_TAG^{}" | tail -n1 | cut -f1)"
           test -n "$sha" || { echo "No tag $RELEASE_TAG." >&2; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          # Only tags from 0.5.65 have a windows-arm64 archive.
-          if scripts/release-complete.sh --expected "$RELEASE_TAG" | grep -q -- -windows-arm64-; then
-            echo "windows-arm64=true" >> "$GITHUB_OUTPUT"
-          fi
+          # Older tags have no Windows archives. release-complete.sh knows the first tag of each.
+          for platform in windows-arm64 windows-x64; do
+            if scripts/release-complete.sh --expected "$RELEASE_TAG" | grep -q -- "-$platform-"; then
+              echo "$platform=true" >> "$GITHUB_OUTPUT"
+            fi
+          done
           rc=0; scripts/release-complete.sh "$RELEASE_TAG" || rc=$?
           case "$rc" in
             0) echo "needed=false" >> "$GITHUB_OUTPUT"; echo "$RELEASE_TAG is complete." ;;
@@ -225,56 +228,65 @@ jobs:
           path: target/vis-python-runtime-windows-arm64-*.tar.gz
           if-no-files-found: error
 
-  # Windows: no release archive. Remove the comment marks below to build one.
-#   windows:
-#     name: package windows-x64
-#     runs-on: windows-2022
-#     timeout-minutes: 40
-#     defaults:
-#       run:
-#         shell: pwsh
-#     steps:
-#       - uses: actions/checkout@v6
-#       - name: Verify tag matches VIS_PYTHON_VERSION
-#         run: |
-#           if ("v$((Get-Content VIS_PYTHON_VERSION -Raw).Trim())" -ne $env:RELEASE_TAG) {
-#             throw 'Release tag does not match VIS_PYTHON_VERSION'
-#           }
-#       - name: Configure MSVC for x64
-#         run: ./scripts/setup-msvc.ps1
-#       - uses: ./.github/actions/setup-graalvm-25
-#       - uses: DeLaGuardo/setup-clojure@13.6.1
-#         with:
-#           cli: latest
-#       - name: Build the Windows runtime libraries
-#         run: ./native/vispython/build.ps1
-#       - name: Compile the Java API
-#         run: clojure -T:build javac
-#       - name: Build the Windows native worker
-#         run: clojure -T:build worker-image
-#       - name: Test the Windows runtime
-#         run: ./scripts/test-windows.ps1
-#       - name: Package the Windows runtime
-#         run: clojure -T:build platform-archive :platform windows-x64
-#       - name: Verify the extracted Windows archive
-#         run: ./scripts/verify-platform-archive.ps1
-#       - name: Test the extracted Windows runtime
-#         run: |
-#           $env:VIS_PYTHON_NATIVE_PATH = (Resolve-Path 'target/archive-check-windows-x64').Path
-#           ./scripts/test-windows.ps1
-#       - uses: actions/upload-artifact@v6
-#         with:
-#           name: windows-x64
-#           path: target/vis-python-runtime-windows-x64-*.tar.gz
-#           if-no-files-found: error
+  # Native Windows x64. GraalVM CE builds the native worker image here.
+  windows-x64:
+    name: package windows-x64
+    needs: check
+    if: needs.check.outputs.needed == 'true' && needs.check.outputs.windows-x64 == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+      - name: Verify tag matches VIS_PYTHON_VERSION
+        run: |
+          if ("v$((Get-Content VIS_PYTHON_VERSION -Raw).Trim())" -ne $env:RELEASE_TAG) {
+            throw 'Release tag does not match VIS_PYTHON_VERSION'
+          }
+      - name: Configure MSVC for x64
+        run: ./scripts/setup-msvc.ps1
+      - uses: ./.github/actions/setup-graalvm-25
+      - uses: DeLaGuardo/setup-clojure@13.6.1
+        with:
+          cli: latest
+      - name: Install the x64 Rust toolchain
+        run: ./scripts/setup-rust.ps1
+      - name: Build the Windows runtime libraries
+        run: ./native/vispython/build.ps1
+      - name: Compile the Java API
+        run: clojure -T:build javac
+      - name: Build the Windows native worker
+        run: clojure -T:build worker-image
+      - name: Test the Windows runtime
+        run: ./scripts/test-windows.ps1
+      - name: Package the Windows runtime
+        run: clojure -T:build platform-archive :platform windows-x64
+      - name: Verify the extracted Windows archive
+        run: ./scripts/verify-platform-archive.ps1 -Platform windows-x64
+      - name: Test the extracted Windows runtime
+        run: |
+          $env:VIS_PYTHON_NATIVE_PATH = (Resolve-Path 'target/archive-check-windows-x64').Path
+          ./scripts/test-windows.ps1
+      - name: Build and test the session package
+        run: ./scripts/test-windows-package.ps1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-x64
+          path: target/vis-python-runtime-windows-x64-*.tar.gz
+          if-no-files-found: error
 
   release:
     name: publish GitHub Release assets
-    needs: [check, native, jar, windows-arm64]
-    # A tag before 0.5.65 skips windows-arm64. Do not skip the release for it.
+    needs: [check, native, jar, windows-arm64, windows-x64]
+    # An older tag skips a Windows job. Do not skip the release for it.
     if: >-
       ${{ !cancelled() && needs.native.result == 'success' && needs.jar.result == 'success' &&
-      (needs.windows-arm64.result == 'success' || needs.windows-arm64.result == 'skipped') }}
+      (needs.windows-arm64.result == 'success' || needs.windows-arm64.result == 'skipped') &&
+      (needs.windows-x64.result == 'success' || needs.windows-x64.result == 'skipped') }}
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
@@ -319,7 +331,7 @@ jobs:
   # builds. A cancelled run is not a failed build.
   record-failure:
     name: record the failed build
-    needs: [check, native, jar, windows-arm64, release]
+    needs: [check, native, jar, windows-arm64, windows-x64, release]
     if: ${{ !cancelled() && failure() && needs.check.outputs.needed == 'true' }}
     runs-on: ubuntu-24.04
     steps:

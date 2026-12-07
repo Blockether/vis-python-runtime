@@ -87,17 +87,16 @@ clojure -T:build javac
 clojure -T:build worker-image
 ./scripts/test-windows.ps1
 clojure -T:build platform-archive :platform windows-x64
-./scripts/verify-platform-archive.ps1
+./scripts/verify-platform-archive.ps1 -Platform windows-x64
 ```
 
 The local archive contains `vispython.dll`, `vis-python-worker.exe`, a complete
 `python/` tree, and `python/Scripts/uv.exe`. The Windows build uses checked-in
 SHA-256 pins for CPython and uv. The GraalVM CE setup action checks its download
 against a SHA-256 pin. Build with MSVC. MinGW and POSIX emulation are not part of
-the build. Run Windows x64 tests locally; CI has no active Windows x64 job.
-
-Windows x64 has no release archive. These instructions cover the Python
-runtime, not the Vis gateway, terminal, or workspace features on Windows.
+the build. CI and releases build `windows-x64` on the `windows-2025` runner and
+also build and run the Vis session package there. The first release archive is
+0.5.67.
 
 ## Windows arm64
 

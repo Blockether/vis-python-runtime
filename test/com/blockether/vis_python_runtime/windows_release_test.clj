@@ -1,6 +1,6 @@
 (ns com.blockether.vis-python-runtime.windows-release-test
-  "CI and releases build windows-arm64. The windows-x64 recipe remains available, but CI and
-   releases exclude it."
+  "CI and releases build windows-x64 and windows-arm64. Vis ships the session package of
+   both on Windows."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]])
@@ -32,65 +32,6 @@
       (is (= 1 (count libraries)))
       (is (str/starts-with? (first libraries) "libvispython.")))))
 
-(deftest windows-build-and-release-gates-test
-  (doseq [path
-          [".github/workflows/ci.yml" ".github/workflows/release.yml"]
-
-          :let [source
-                (slurp path)
-
-                active
-                (str/join "\n"
-                          (remove #(str/starts-with? (str/trim %) "#") (str/split-lines source)))
-
-                workflow
-                (str/replace source #"(?m)^# " "")]]
-
-    (is (not (re-find #"(?m)^  windows:" active))
-        (str path ": Windows remains disabled until platform support is complete"))
-    (is (not (str/includes? active "runs-on: windows-2022")) path)
-    (is (str/includes? workflow "runs-on: windows-2022") path)
-    ;; CI 104381155286 reported the old action's deprecated Node 20 runtime.
-    (is (not (str/includes? workflow "ilammy/msvc-dev-cmd"))
-        (str path ": no deprecated Node setup action"))
-    (let [setup
-          (str/index-of workflow "./scripts/setup-msvc.ps1")
-
-          native-build
-          (str/index-of workflow "./native/vispython/build.ps1")]
-
-      (is (and setup native-build (< setup native-build))
-          (str path ": configure MSVC before native compilation")))
-    (doseq [command ["./native/vispython/build.ps1" "clojure -T:build worker-image"
-                     "./scripts/verify-platform-archive.ps1" "target/archive-check-windows-x64"
-                     "./scripts/test-windows.ps1"]]
-      (is (str/includes? workflow command) (str path ": " command)))
-    ;; CI 34870999620 had no downloadable Windows job log after cancellation.
-    ;; Separate steps expose the active phase even when the runner stops reporting.
-    (doseq [command ["./native/vispython/build.ps1" "clojure -T:build javac"
-                     "clojure -T:build worker-image" "./scripts/test-windows.ps1"
-                     "clojure -T:build platform-archive :platform windows-x64"
-                     "./scripts/verify-platform-archive.ps1"]]
-      (is (re-find (re-pattern (str "(?m)^      - name: [^\n]+\n        run: "
-                                    (java.util.regex.Pattern/quote command)
-                                    "$"))
-                   workflow)
-          (str path ": independently observable phase for " command)))
-    (is (= 4 (count (re-seq #"\./scripts/test-windows\.ps1" workflow)))
-        (str path ": execute before and after archive extraction, on x64 and arm64"))
-    (is
-      (re-find
-        #"(?s)\$env:VIS_PYTHON_NATIVE_PATH = \(Resolve-Path 'target/archive-check-windows-x64'\)\.Path\s+\./scripts/test-windows\.ps1"
-        workflow)
-      (str path ": rerun with the extracted native libraries"))
-    (is (str/includes? workflow "clojure -X:docs") path)
-    (is (str/includes? workflow "clojure -M:docs:test -d doc -n runtime-docs-test") path)
-    (is (str/includes? workflow "target/vis-python-runtime-api-docs-*.zip") path)
-    (is (str/includes? workflow "target/vis-python-runtime-*-javadoc.jar") path))
-  (is (str/includes? (slurp ".github/workflows/release.yml")
-                     "needs: [check, native, jar, windows-arm64]")
-      "publication waits for supported platforms and API documentation, not windows-x64"))
-
 (defn- active-job
   "The active job `name` of a workflow, up to the next top-level job or comment."
   [source name]
@@ -99,20 +40,32 @@
            (filter #(str/starts-with? % (str "  " name ":\n")))
            first))
 
-(deftest windows-arm64-build-and-release-test
+(def ^:private windows-jobs
+  {"windows-x64" {:runner "windows-2025" :worker? true}
+   "windows-arm64" {:runner "windows-11-arm" :worker? false}})
+
+(deftest windows-build-and-release-test
   (doseq [path
           [".github/workflows/ci.yml" ".github/workflows/release.yml"]
 
-          :let [job
-                (active-job (slurp path) "windows-arm64")]]
+          [platform {:keys [runner worker?]}]
+          windows-jobs
 
-    (is (some? job) (str path ": an active windows-arm64 job"))
+          :let [job
+                (active-job (slurp path) platform)]]
+
+    (is (some? job) (str path ": an active " platform " job"))
     (when job
-      (is (str/includes? job "runs-on: windows-11-arm") path)
-      ;; GraalVM CE has no Windows arm64 build. A stock arm64 JDK runs the tests.
-      (is (not (str/includes? job "setup-graalvm")) path)
-      (is (not (str/includes? job "worker-image")) path)
-      (is (str/includes? job "architecture: aarch64") path)
+      (is (str/includes? job (str "runs-on: " runner)) path)
+      ;; CI 104381155286 reported the old action's deprecated Node 20 runtime.
+      (is (not (str/includes? job "ilammy/msvc-dev-cmd"))
+          (str path ": no deprecated Node setup action"))
+      (if worker?
+        (is (str/includes? job "./.github/actions/setup-graalvm-25") path)
+        ;; GraalVM CE has no Windows arm64 build. A stock arm64 JDK runs the tests.
+        (do (is (not (str/includes? job "setup-graalvm")) path)
+            (is (str/includes? job "architecture: aarch64") path)))
+      (is (= worker? (str/includes? job "clojure -T:build worker-image")) path)
       (let [setup
             (str/index-of job "./scripts/setup-msvc.ps1")
 
@@ -121,23 +74,37 @@
 
         (is (and setup native-build (< setup native-build))
             (str path ": configure MSVC before native compilation")))
+      ;; CI 34870999620 had no downloadable Windows job log after cancellation.
+      ;; Separate steps expose the active phase even when the runner stops reporting.
       (doseq [command ["./scripts/setup-rust.ps1" "./native/vispython/build.ps1"
                        "clojure -T:build javac" "./scripts/test-windows.ps1"
-                       "clojure -T:build platform-archive :platform windows-arm64"
-                       "./scripts/verify-platform-archive.ps1 -Platform windows-arm64"
+                       (str "clojure -T:build platform-archive :platform " platform)
+                       (str "./scripts/verify-platform-archive.ps1 -Platform " platform)
                        "./scripts/test-windows-package.ps1"]]
         (is (re-find (re-pattern (str "(?m)^      - name: [^\n]+\n        run: "
                                       (java.util.regex.Pattern/quote command)
                                       "$"))
                      job)
             (str path ": independently observable phase for " command)))
-      (is
-        (re-find
-          #"(?s)\$env:VIS_PYTHON_NATIVE_PATH = \(Resolve-Path 'target/archive-check-windows-arm64'\)\.Path\s+\./scripts/test-windows\.ps1"
-          job)
-        (str path ": rerun with the extracted native libraries"))))
-  (is (str/includes? (active-job (slurp ".github/workflows/release.yml") "windows-arm64")
-                     "path: target/vis-python-runtime-windows-arm64-*.tar.gz")))
+      (is (= 2 (count (re-seq #"\./scripts/test-windows\.ps1" job)))
+          (str path ": execute before and after archive extraction"))
+      (is (re-find (re-pattern
+                     (str
+                       "(?s)\\$env:VIS_PYTHON_NATIVE_PATH = \\(Resolve-Path 'target/archive-check-"
+                       platform
+                       "'\\)\\.Path\\s+\\./scripts/test-windows\\.ps1"))
+                   job)
+          (str path ": rerun with the extracted native libraries"))))
+  (doseq [platform (keys windows-jobs)]
+    (is (str/includes? (active-job (slurp ".github/workflows/release.yml") platform)
+                       (str "path: target/vis-python-runtime-" platform "-*.tar.gz"))))
+  (let [workflow (slurp ".github/workflows/release.yml")]
+    (is (str/includes? workflow "needs: [check, native, jar, windows-arm64, windows-x64]")
+        "publication waits for each platform")
+    (is (str/includes? workflow "clojure -X:docs"))
+    (is (str/includes? workflow "clojure -M:docs:test -d doc -n runtime-docs-test"))
+    (is (str/includes? workflow "target/vis-python-runtime-api-docs-*.zip"))
+    (is (str/includes? workflow "target/vis-python-runtime-*-javadoc.jar"))))
 
 (deftest windows-build-inputs-are-pinned-test
   (doseq [[path name] [[".cpython-version" "CPYTHON_SHA256_WINDOWS_X64"]
