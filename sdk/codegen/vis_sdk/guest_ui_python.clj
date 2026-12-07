@@ -9,7 +9,7 @@
 (defn- schema-document
   [name]
   (with-open [reader (io/reader (io/file *vis-source*
-                                         "packages/vis-contract/resources/vis-contract/schema"
+                                         "contract/schema"
                                          (str name ".json")))]
     (json/read-json reader)))
 
@@ -26,8 +26,9 @@
 
 (defn builder-notes
   []
-  (with-open [reader (io/reader (io/file *vis-source* "resources/vis-guest/python.json"))]
-    (get (json/read-json reader) "builder_notes")))
+  ;; The notes are Python text, so this repository owns them, not Vis.
+  (with-open [reader (io/reader (io/file "sdk/codegen/builder-notes.json"))]
+    (json/read-json reader)))
 
 (defn- documented-builders
   []

@@ -1654,13 +1654,13 @@ class GatewayMetrics(TypedDict):
     turn_concurrency_limit: int
     replay_events_retained: int
     env_cache_size: int
-    jvm_heap_used_bytes: int
+    heap_used_bytes: int
     process_rss_bytes: int
-    jvm_heap_committed_bytes: int
-    jvm_heap_max_bytes: int
-    jvm_gc_count_total: int
-    jvm_gc_time_ms_total: int
-    jvm_thread_count: int
+    heap_committed_bytes: int
+    heap_max_bytes: int
+    gc_count_total: int
+    gc_time_ms_total: int
+    thread_count: int
     gateway_client_leases: int
     gateway_sse_clients: int
     gateway_client_registrations_total: int
@@ -2923,13 +2923,41 @@ class SessionInspectCoverage(TypedDict):
     is_complete: bool
 
 
+class SessionInspectLogsItem(TypedDict):
+    log: str
+    kind: Literal["shell", "routing"]
+    bytes: int
+    modified_at: int
+
+
+class SessionInspectLog(TypedDict):
+    """One page of text of one log file. `offset` and `next_offset` count bytes."""
+
+    log: str
+    kind: Literal["shell", "routing"]
+    bytes: int
+    modified_at: int
+    offset: int
+    next_offset: int | None
+    text: str
+
+
 class SessionInspect(TypedDict):
     """The session view returned by the extension inspection call."""
 
     op: Literal["read_session"]
     schema_version: int
     scope: Literal["session"]
-    view: Literal["index", "blocks", "diagnosis", "usage", "council", "events", "full"]
+    view: Literal[
+        "index",
+        "blocks",
+        "diagnosis",
+        "usage",
+        "council",
+        "events",
+        "full",
+        "logs",
+    ]
     session_id: str
     session: SessionInspectSession
     selected_turn: NotRequired[int]
@@ -2949,6 +2977,9 @@ class SessionInspect(TypedDict):
     coverage: NotRequired[SessionInspectCoverage]
     turn_retries: NotRequired[dict[str, JSONValue]]
     session_forks: NotRequired[list[dict[str, JSONValue]]]
+    logs: NotRequired[list[SessionInspectLogsItem]]
+    total: NotRequired[int]
+    log: NotRequired[SessionInspectLog]
 
 
 class CouncilBinding(TypedDict):
@@ -3351,6 +3382,7 @@ SessionEventType: TypeAlias = Literal[
     "session.status",
     "session.team_updated",
     "session.title_updated",
+    "session.vc",
     "settings.changed",
     "speech.committed",
     "speech.invalidated",
@@ -3759,6 +3791,34 @@ class SessionUsage(TypedDict):
     usage: SessionUsageUsage | None
 
 
+class SessionVc(TypedDict):
+    """The cached version-control state of a session, and the payload of session.vc.
+    The gateway answers at once and never waits for a version-control process. repo,
+    branch and the counts are absent until the first status read ends. computed_at
+    is the wall time in milliseconds of that read. stale is true when the work tree
+    changed after computed_at. computing is true while a status read runs or waits
+    to run.
+    """
+
+    kind: str
+    repo: NotRequired[str]
+    branch: NotRequired[str]
+    modified: NotRequired[int]
+    created: NotRequired[int]
+    deleted: NotRequired[int]
+    is_upstream: NotRequired[bool]
+    ahead: NotRequired[int]
+    behind: NotRequired[int]
+    computed_at: int | None
+    stale: bool
+    computing: bool
+
+
+class SessionWorkspaceBranches(TypedDict):
+    branch: str | None
+    branches: list[str]
+
+
 class ViewRequests(TypedDict):
     requests: list[dict[str, JSONValue]]
 
@@ -3925,11 +3985,6 @@ class VoiceLiveSnapshot(TypedDict):
 
     state: VoiceState
     receipts: list[VoiceLiveReceipt]
-
-
-class SessionWorkspaceBranches(TypedDict):
-    branch: str | None
-    branches: list[str]
 
 
 class SessionArchive(TypedDict):
@@ -5046,6 +5101,25 @@ class SessionTitleUpdatedData(TypedDict):
     ts: int
 
 
+class SessionVcData(TypedDict):
+    """The `data` of an event of type `session.vc`."""
+
+    kind: str
+    repo: NotRequired[str]
+    branch: NotRequired[str]
+    modified: NotRequired[int]
+    created: NotRequired[int]
+    deleted: NotRequired[int]
+    is_upstream: NotRequired[bool]
+    ahead: NotRequired[int]
+    behind: NotRequired[int]
+    computed_at: int | None
+    stale: bool
+    computing: bool
+    schema: int
+    ts: int
+
+
 class SettingsTarget(TypedDict):
     scope: ToggleScope
     target_id: NotRequired[str]
@@ -5536,6 +5610,9 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/turns/:tid/attachments/:aid/link": "TurnAttachmentLink",
     "GET /v1/sessions/:sid/turns/:tid/trace": "TurnTrace",
     "GET /v1/sessions/:sid/usage": "SessionUsage",
+    "GET /v1/sessions/:sid/vc": "SessionVc",
+    "GET /v1/sessions/:sid/vc/branch": "SessionWorkspace",
+    "GET /v1/sessions/:sid/vc/branches": "SessionWorkspaceBranches",
     "GET /v1/sessions/:sid/views/input": "ViewRequests",
     "GET /v1/sessions/:sid/views/input/:view-id": "SdkInputWait",
     "GET /v1/sessions/:sid/views/live": "AppList",
@@ -5896,6 +5973,13 @@ if TYPE_CHECKING:
         seq: int
         data: SessionTitleUpdatedData
 
+    class SessionVcEvent(Event):
+        """An event of type `session.vc`."""
+
+        type: Literal["session.vc"]
+        seq: int
+        data: SessionVcData
+
     class SettingsChangedEvent(Event):
         """An event of type `settings.changed`."""
 
@@ -6138,6 +6222,7 @@ if TYPE_CHECKING:
         | SessionStatusEvent
         | SessionTeamUpdatedEvent
         | SessionTitleUpdatedEvent
+        | SessionVcEvent
         | SettingsChangedEvent
         | SpeechCommittedEvent
         | SpeechInvalidatedEvent

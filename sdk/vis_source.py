@@ -6,7 +6,9 @@ import subprocess
 from pathlib import Path
 
 LOCK = Path(__file__).with_name("vis.lock")
-CONTRACT = "packages/vis-contract/resources/vis-contract"
+CONTRACT = "contract"
+# The wheel bundles these parts of the contract. It does not bundle the engine resources.
+CONTRACT_PARTS = ("schema", "fixtures", "oauth")
 
 
 def checkout(target: Path, *, contracts_only: bool = False) -> Path:
@@ -21,7 +23,7 @@ def checkout(target: Path, *, contracts_only: bool = False) -> Path:
     target.mkdir(parents=True, exist_ok=True)
     git("init", "--quiet")
     if contracts_only:
-        git("sparse-checkout", "set", CONTRACT)
+        git("sparse-checkout", "set", *(f"{CONTRACT}/{part}" for part in CONTRACT_PARTS))
     git("fetch", "--quiet", "--depth=1", url, revision)
     git("checkout", "--quiet", "--detach", revision)
     return target

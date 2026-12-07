@@ -24,7 +24,7 @@ from jsonschema import Draft202012Validator
 SDK_ROOT = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("VIS_SDK_TEST_INPUTS", SDK_ROOT.parent / "target/vis-sdk-inputs"))
 SDK = "blockether.vis"
-CONTRACTS = ROOT / "packages/vis-contract/resources/vis-contract/schema"
+CONTRACTS = ROOT / "contract/schema"
 PACKAGE = SDK_ROOT / "src/blockether/vis"
 RULES = tuple(range(1, 12))
 PATH_FIELD = re.compile(r"(?:^|/)(?:[:*])([^/]+)")
@@ -44,9 +44,6 @@ REMOVED_DOC_NAMES = re.compile(
     r"(?:ShellFuture|GatewayClient|HttpLocalEngineClient|StdioEngineClient)\b)"
 )
 # The first-party repositories, each a directory under the home directory.
-# `.github/workflows/extension-publish.yml` publishes the same set; `FIRST_PARTY`
-# there repeats this list because a workflow cannot read this file and a script
-# cannot read a heredoc. `test_check_sdk.py` fails when the two lists drift.
 SIBLINGS = (
     "vis-graphify",
     "vis-music",

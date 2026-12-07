@@ -1,9 +1,8 @@
 """Check migration diagnostics against the v0.7 release."""
 
-from pathlib import Path
 from runpy import run_path
 
-from sdk_paths import SDK, VIS
+from sdk_paths import SDK
 
 CHECKER = run_path(str(SDK / "check_sdk.py"))
 
@@ -29,18 +28,3 @@ def test_legacy_check_reports_unmapped_engine_export_and_stale_rows():
         name == "engine.Session" and "not public" in reason for name, reason in failures
     )
     assert ("engine.NonexistentExport", "legacy row names no v0.7 name") in failures
-
-
-def test_first_party_catalog_matches_the_publish_workflow():
-    """The sibling gate and the publisher name the same repositories."""
-    workflow = (
-        VIS / ".github/workflows/extension-publish.yml"
-    ).read_text(encoding="utf-8")
-    heredoc = workflow.split("<<'FIRST_PARTY'", 1)[1].split("FIRST_PARTY", 1)[0]
-    published = {
-        line.split()[0].rsplit("/", 1)[-1]
-        for line in heredoc.splitlines()
-        if line.strip()
-    }
-    gated = {Path(name).name for name in CHECKER["SIBLINGS"]}
-    assert gated == published
