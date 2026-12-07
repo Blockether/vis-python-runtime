@@ -36,8 +36,8 @@ foreach ($name in @('PYTHON', 'VIS_PYTHON_PACKAGE_NATIVE_TREE', 'JAVA_HOME', 'VI
 Push-Location $repo
 try {
     & cargo test --locked --manifest-path native/session-worker/Cargo.toml
-    # Stage the package with the bundled interpreter and no JDK.
-    $env:PYTHON = ConvertTo-Posix (Join-Path $tree 'python/python.exe')
+    # Stage the package as Vis does: no PYTHON, so the package interpreter, and no JDK.
+    $env:PYTHON = $null
     $env:VIS_PYTHON_PACKAGE_NATIVE_TREE = ConvertTo-Posix $tree
     $env:JAVA_HOME = '/nonexistent'
     & $bash ./build-package $target.Platform (ConvertTo-Posix $package)

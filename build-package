@@ -66,7 +66,10 @@ cp LICENSE "$package/"
 
 cargo build --manifest-path native/session-worker/Cargo.toml --locked --release --target "$rust_target" --target-dir native/session-worker/target
 cp -p "native/session-worker/target/$rust_target/release/$worker" "$package/"
-"${PYTHON:-python3}" -I scripts/stage-session-data.py --guest-sources "$package"
+# Windows has no python3 command. Use the interpreter of the package there.
+python="${PYTHON:-python3}"
+if [[ "$platform" == windows-* && -z "${PYTHON:-}" ]]; then python="$package/native/python/python.exe"; fi
+"$python" -I scripts/stage-session-data.py --guest-sources "$package"
 [[ -x "$package/$worker" ]] || fail "The package has no session worker"
 bad="$(find "$package" ! -type f ! -type d -print -quit)"
 [[ -z "$bad" ]] || fail "The package contains a link or a special file: $bad"
