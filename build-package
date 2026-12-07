@@ -64,7 +64,12 @@ done
 cp -p "$native_tree/$library" "$package/native/"
 cp LICENSE "$package/"
 
-cargo build --manifest-path native/session-worker/Cargo.toml --locked --release --target "$rust_target" --target-dir native/session-worker/target
+cargo_path="$PATH"
+if [[ "$platform" == windows-* ]]; then
+  # The link of Git Bash in /usr/bin hides the MSVC linker. Cargo needs no shell tools.
+  cargo_path="$(tr ':' '\n' <<<"$PATH" | grep -v -x -E '/usr/bin|/bin' | paste -s -d: -)"
+fi
+PATH="$cargo_path" cargo build --manifest-path native/session-worker/Cargo.toml --locked --release --target "$rust_target" --target-dir native/session-worker/target
 cp -p "native/session-worker/target/$rust_target/release/$worker" "$package/"
 # Windows has no python3 command. Use the interpreter of the package there.
 python="${PYTHON:-python3}"
