@@ -22,6 +22,14 @@
     ]
   },
   "platforms": {
+    "windows-arm64": {"commands": {
+      "session": ["vis-python-session.exe", "${control_socket}", "${scratch_dir}", "${runtime_dir}"],
+      "package": ["native/python/python.exe", "-I", "-B", "${runtime_dir}/vis_extension_peer.py"],
+      "extension": [
+        "native/python/python.exe", "-I", "-B", "${runtime_dir}/vis_extension_peer.py",
+        "worker", "${control_socket}"
+      ]
+    }},
     "windows-x64": {"commands": {
       "session": ["vis-python-session.exe", "${control_socket}", "${scratch_dir}", "${runtime_dir}"],
       "package": ["native/python/python.exe", "-I", "-B", "${runtime_dir}/vis_extension_peer.py"],
