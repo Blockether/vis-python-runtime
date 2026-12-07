@@ -320,8 +320,11 @@ print(asyncio.run(main()))")
 
 (harness/defbuilt-test
   host-waits-share-a-bridge-poll-test
-  (let [answer (block (tools)
-                      "import asyncio
+  (let
+    [answer
+     (block
+       (tools)
+       "import asyncio
 from collections import Counter
 
 async def measure(count):
@@ -348,8 +351,11 @@ print('bounded')")]
   blocking-concurrent-wait-registers-and-leaves-test
   ;; Regression, user report: a blocking `concurrent.futures.wait` on a host Task sent no
   ;; token, so the host kept the clock of the block running and stopped the block.
-  (let [answer (block (tools)
-                      "from concurrent.futures import wait
+  (let
+    [answer
+     (block
+       (tools)
+       "from concurrent.futures import wait
 calls = []
 def bridge(op, *args):
     if op == '_task_await_batch':
@@ -374,7 +380,9 @@ print('registered')")]
   concurrent-wait-follows-the-session-of-the-block-test
   ;; The first session of a process kept its `concurrent.futures.wait`. A Task of a later
   ;; session then failed with `AttributeError: _condition`.
-  (let [code "from concurrent.futures import wait
+  (let
+    [code
+     "from concurrent.futures import wait
 globals()['__vis_task_rpc__'] = lambda op, *args: [{'state': 'running'} for _ in args[0]]
 task = __vis_task_handle__({'id': 'slow', 'name': 'slow'})
 assert wait([task], timeout=0) == (set(), {task})
@@ -386,8 +394,11 @@ print('own')"]
 
 (harness/defbuilt-test
   cancel-direct-await-requests-owned-task-interrupt-test
-  (let [answer (block (tools)
-                      "import asyncio
+  (let
+    [answer
+     (block
+       (tools)
+       "import asyncio
 calls = []
 def bridge(op, *args):
     calls.append(op)
@@ -416,8 +427,11 @@ print('interrupted')")]
 
 (harness/defbuilt-test
   host-observers-use-the-same-exception-and-ownership-rules-test
-  (let [answer (block (tools)
-                      "import asyncio
+  (let
+    [answer
+     (block
+       (tools)
+       "import asyncio
 calls = []
 def bridge(op, *args):
     calls.append(op)
@@ -934,9 +948,9 @@ except ValueError as exc:
   (testing "nested tool namespaces are navigable, readable, and pruned leaf-first"
     (let [session
           (harness/tool-session {"tracker.vis.find_issue" (fn [[query]]
-                                                                  (str "found:" query))
+                                                            (str "found:" query))
                                  "tracker.vis.create_issue" (fn [[title]]
-                                                                    (str "created:" title))})
+                                                              (str "created:" title))})
 
           answer
           (block session

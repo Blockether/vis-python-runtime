@@ -339,7 +339,8 @@
                  (value! worker
                          "bind_data"
                          "slots"
-                         (let [row {"name" "project_root_path" "path" (str root) "mode" "read-only"}]
+                         (let [row
+                               {"name" "project_root_path" "path" (str root) "mode" "read-only"}]
                            {"session_context" {"session" {"root" (str root)
                                                           "vc" {"kind" "git"}
                                                           "access" {"filesystem_roots" [row]}}
@@ -349,13 +350,14 @@
                          "eval"
                          "block" "context"
                          "source"
-                         (str "assert isinstance(project_root_path, Path)\n"
-                              "assert session.root == str(project_root_path)\n"
-                              "assert session.vc.kind == 'git'\n"
-                              "assert session.access.filesystem_roots[0].name == 'project_root_path'\n"
-                              "try:\n  session.vc['kind'] = 'none'\n"
-                              "except TypeError:\n  pass\n"
-                              "else:\n  raise AssertionError('The session view accepted a write.')")
+                         (str
+                           "assert isinstance(project_root_path, Path)\n"
+                           "assert session.root == str(project_root_path)\n"
+                           "assert session.vc.kind == 'git'\n"
+                           "assert session.access.filesystem_roots[0].name == 'project_root_path'\n"
+                           "try:\n  session.vc['kind'] = 'none'\n"
+                           "except TypeError:\n  pass\n"
+                           "else:\n  raise AssertionError('The session view accepted a write.')")
                          "limits" {})))
           (is (= {"stdout" "" "settled" true}
                  (value! worker

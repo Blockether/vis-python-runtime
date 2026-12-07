@@ -95,27 +95,35 @@
 
 (harness/defbuilt-test
   interrupted-oversized-host-reply-is-not-reused-test
-  (let [calls (atom 0)
-        waiting (promise)
-        release (promise)
-        session (harness/tool-session {"big" (fn [_]
-                                               (if (= 1 (swap! calls inc))
-                                                 (do (deliver waiting (runtime/thread-ident))
-                                                     @release
-                                                     (str/join (repeat 200000 "x")))
-                                                 "fresh"))})
-        reply (future (runtime/with-call
-                        "same-block"
-                        #(block session (str "try:\n"
-                                             "    await big()\n"
-                                             "except KeyboardInterrupt:\n"
-                                             "    print('interrupted')\n"
-                                             "print((await big())[:5])"))))]
-    (try
-      (let [ident (deref waiting 5000 nil)]
-        (is (some? ident) "the first host call reached its latch")
-        (when ident (is (true? (runtime/interrupt-thread! ident)))))
-      (finally (deliver release true)))
+  (let [calls
+        (atom 0)
+
+        waiting
+        (promise)
+
+        release
+        (promise)
+
+        session
+        (harness/tool-session {"big" (fn [_]
+                                       (if (= 1 (swap! calls inc))
+                                         (do (deliver waiting (runtime/thread-ident))
+                                             @release
+                                             (str/join (repeat 200000 "x")))
+                                         "fresh"))})
+
+        reply
+        (future (runtime/with-call "same-block"
+                                   #(block session
+                                           (str "try:\n"
+                                                "    await big()\n" "except KeyboardInterrupt:\n"
+                                                "    print('interrupted')\n"
+                                                "print((await big())[:5])"))))]
+
+    (try (let [ident (deref waiting 5000 nil)]
+           (is (some? ident) "the first host call reached its latch")
+           (when ident (is (true? (runtime/interrupt-thread! ident)))))
+         (finally (deliver release true)))
     (is (= {:stdout "interrupted\nfresh\n" :error nil} (deref reply 5000 ::timeout)))
     (is (= 2 @calls))))
 
@@ -179,21 +187,25 @@
                                   (is (= [["whose" one] ["whose" two]] @seen))))
                               (finally (harness/bind-tools! {"echo" echo})))))
 
-(harness/defbuilt-test host-pool-keeps-call-scope-test
-                       (let [session (harness/block-session)
-                             code (str "from _vis_host import par, call\n"
-                                       "par([lambda: call('whose', '{}'), "
-                                       "lambda: call('whose', '{}')])")
-                             run #(harness/ev session code)]
-                         (try (runtime/bind-host-with-call!
-                                (fn [caller call-id tool _payload]
-                                  (json/write-str [caller call-id tool])))
-                              (let [scoped (runtime/with-call "gather-1" run)]
-                                (is (= (repeat 2 [session "gather-1" "whose"])
-                                       (map json/read-str scoped))))
-                              (is (= (repeat 2 [session nil "whose"])
-                                     (map json/read-str (run))))
-                              (finally (harness/bind-tools! {})))))
+(harness/defbuilt-test
+  host-pool-keeps-call-scope-test
+  (let [session
+        (harness/block-session)
+
+        code
+        (str "from _vis_host import par, call\n"
+             "par([lambda: call('whose', '{}'), "
+             "lambda: call('whose', '{}')])")
+
+        run
+        #(harness/ev session code)]
+
+    (try (runtime/bind-host-with-call! (fn [caller call-id tool _payload]
+                                         (json/write-str [caller call-id tool])))
+         (let [scoped (runtime/with-call "gather-1" run)]
+           (is (= (repeat 2 [session "gather-1" "whose"]) (map json/read-str scoped))))
+         (is (= (repeat 2 [session nil "whose"]) (map json/read-str (run))))
+         (finally (harness/bind-tools! {})))))
 
 (harness/defbuilt-test
   gathered-host-tools-keep-session-and-options-test

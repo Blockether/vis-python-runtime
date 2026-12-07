@@ -8,9 +8,7 @@
 
 (defn- schema-document
   [name]
-  (with-open [reader (io/reader (io/file *vis-source*
-                                         "contract/schema"
-                                         (str name ".json")))]
+  (with-open [reader (io/reader (io/file *vis-source* "contract/schema" (str name ".json")))]
     (json/read-json reader)))
 
 (defn- definitions [] (get (schema-document "view") "$defs"))
