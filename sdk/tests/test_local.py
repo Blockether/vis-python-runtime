@@ -608,6 +608,44 @@ def test_threads_sharing_an_engine_each_get_their_own_reply(tmp_path):
     assert wrong == []
 
 
+def test_a_waiting_thread_gets_the_next_turn_on_the_pipe(tmp_path):
+    import json
+    import sys
+    import threading
+    import time
+
+    hello = json.dumps({"protocol": _PROTOCOL})
+    code = (
+        "import base64, json, sys\n"
+        f"print({hello!r}, flush=True)\n"
+        "for line in sys.stdin:\n"
+        "    route = json.loads(line)['route']\n"
+        "    answer = {'client_id': 'lease'} if route == '/v1/clients' else {'id': route.rsplit('/', 1)[-1]}\n"
+        "    content = base64.b64encode(json.dumps(answer).encode()).decode()\n"
+        "    print(json.dumps({'status': 200, 'headers': {}, 'content': content}), flush=True)\n"
+    )
+    with Client.stdio(executable=[sys.executable, "-c", code], root=tmp_path) as engine:
+        assert engine.routes.get_session("first")["id"] == "first"
+        # A long poll for an input answer holds the pipe, then asks for it again at once.
+        pipe = engine._backend._engine._exchange
+        replies = []
+        assert pipe.acquire(timeout=5)
+        try:
+            waiter = threading.Thread(
+                target=lambda: replies.append(engine.routes.get_session("quick")["id"])
+            )
+            waiter.start()
+            time.sleep(0.3)
+            pipe.release()
+            took_back = pipe.acquire(blocking=False)
+            if took_back:
+                pipe.release()
+        finally:
+            waiter.join(10)
+    assert not took_back, "the polling thread took the pipe before the waiting thread"
+    assert replies == ["quick"]
+
+
 def test_first_session_may_take_the_startup_deadline(tmp_path):
     import json
     import sys

@@ -263,6 +263,62 @@ class _AsyncPipe:
                 promise.set_exception(self._failure)
 
 
+class _PipeTurns:
+    """A reentrant lock that gives the pipe to waiting threads in arrival order.
+
+    A thread that releases the pipe and asks for it again goes after the threads
+    that already wait. With a plain lock, a thread that polls in a loop can take
+    the pipe again before a waiting thread wakes.
+    """
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._owner: int | None = None
+        self._depth = 0
+        self._waiting: deque[tuple[int, threading.Event]] = deque()
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        me = threading.get_ident()
+        with self._guard:
+            if self._owner == me:
+                self._depth += 1
+                return True
+            if self._owner is None and not self._waiting:
+                self._owner, self._depth = me, 1
+                return True
+            if not blocking:
+                return False
+            turn = (me, threading.Event())
+            self._waiting.append(turn)
+        turn[1].wait(None if timeout < 0 else timeout)
+        with self._guard:
+            # A release gives ownership before it sets the event.
+            if self._owner == me:
+                return True
+            self._waiting.remove(turn)
+            return False
+
+    def release(self) -> None:
+        with self._guard:
+            if self._owner != threading.get_ident():
+                raise RuntimeError("cannot release a pipe turn that is not owned")
+            self._depth -= 1
+            if self._depth:
+                return
+            if self._waiting:
+                self._owner, event = self._waiting.popleft()
+                self._depth = 1
+                event.set()
+            else:
+                self._owner = None
+
+    def __enter__(self) -> bool:
+        return self.acquire()
+
+    def __exit__(self, *_: object) -> None:
+        self.release()
+
+
 class _StdioProcess:
     """Own the process, serial frame exchange, and temporary files."""
 
@@ -301,7 +357,8 @@ class _StdioProcess:
         self._cleanup_complete = False
         self._reaper = None
         # The stdio frames carry no request ids, so only one exchange can be in flight.
-        self._exchange = threading.RLock()
+        # Threads take turns in order, so a polling thread cannot keep the pipe.
+        self._exchange = _PipeTurns()
 
     def _session_options(self, project: str | os.PathLike[str] = ".") -> SessionOptions:
         """Resolve an existing local directory before the caller changes directory."""
@@ -345,6 +402,9 @@ class _StdioProcess:
         failure or close, create a new one. A startup failure cleans up the process and
         temporary database before the error propagates.
         """
+        if self._process is not None and not self._closed:
+            # A started engine needs no turn here; each request takes one turn in `_open`.
+            return self
         with self._exchange:
             return self._connect()
 

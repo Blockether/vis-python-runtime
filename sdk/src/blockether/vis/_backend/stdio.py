@@ -47,6 +47,9 @@ class StdioBackend(RouteBackend):
     def connect(self) -> Self:
         """Start the process and register a lease that lives with the parent PID."""
         engine = self._engine
+        if engine._lease is not None and not engine._closed:
+            # Do not take a pipe turn for a client that already has its lease.
+            return self
         with engine._exchange:
             engine.connect()
             if engine._lease is None:
