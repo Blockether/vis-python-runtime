@@ -25,7 +25,6 @@ LOCK = ROOT / "package/session/native.lock"
 RELEASES = "https://github.com/Blockether/vis-python-runtime/releases/download"
 PLATFORMS = {
     "macos-arm64": ("darwin-arm64", "libvispython.dylib", "aarch64-apple-darwin"),
-    "macos-x64": ("darwin-x64", "libvispython.dylib", "x86_64-apple-darwin"),
     "linux-arm64": ("linux-arm64", "libvispython.so", "aarch64-unknown-linux-gnu"),
     "linux-x64": ("linux-x64", "libvispython.so", "x86_64-unknown-linux-gnu"),
     "windows-x64": ("windows-x64", "vispython.dll", "x86_64-pc-windows-msvc"),

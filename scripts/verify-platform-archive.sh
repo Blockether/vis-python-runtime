@@ -10,15 +10,11 @@ unpacked="$repo/target/archive-check-$platform"
 
 case "$platform" in
   linux-x64|linux-arm64) python_lib=libvispython.so ;;
-  darwin-arm64|darwin-x64) python_lib=libvispython.dylib ;;
+  darwin-arm64) python_lib=libvispython.dylib ;;
   *) echo "unsupported platform: $platform" >&2; exit 2 ;;
 esac
-# The worker image ships wherever GraalVM CE builds: everywhere but darwin-x64
-# (build.clj `worker-platforms`).
-case "$platform" in
-  darwin-x64) worker="" ;;
-  *) worker=vis-python-worker ;;
-esac
+# Each Unix archive has the worker image (build.clj `worker-platforms`).
+worker=vis-python-worker
 
 test -f "$archive"
 rm -rf "$unpacked"

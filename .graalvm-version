@@ -10,8 +10,7 @@
 # together and is proven by a green `clojure -T:build worker-image` first.
 #
 # Read by .github/actions/setup-graalvm-25 (shell) and build.clj (regex) —
-# keep it plain KEY="value". There is NO macos-x64 (Intel) community build:
-# `worker-platforms` in build.clj excludes darwin-x64 for that reason.
+# keep it plain KEY="value".
 
 GRAAL_EDITION="GraalVM CE"
 GRAAL_VERSION="25.3.4.1"

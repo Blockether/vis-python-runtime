@@ -14,20 +14,19 @@
 (def lib 'com.blockether/vis-python-runtime)
 
 (def native-platforms
-  #{"linux-x64" "linux-arm64" "darwin-arm64" "darwin-x64" "windows-x64" "windows-arm64"})
+  #{"linux-x64" "linux-arm64" "darwin-arm64" "windows-x64" "windows-arm64"})
 
 (def native-libs
   {"linux-x64" ["libvispython.so"]
    "linux-arm64" ["libvispython.so"]
    "darwin-arm64" ["libvispython.dylib"]
-   "darwin-x64" ["libvispython.dylib"]
    "windows-x64" ["vispython.dll"]
    "windows-arm64" ["vispython.dll"]})
 
 (def worker-platforms
   "Platforms whose archive carries `vis-python-worker`, the interpreter worker
    compiled to a native image (`worker-image`). GraalVM CE publishes no
-   darwin-x64 or windows-arm64 build, so those archives ship without one and a
+   windows-arm64 build, so that archive ships without one and a
    host there runs `com.blockether.vispython.Worker` on its own JVM instead."
   #{"linux-x64" "linux-arm64" "darwin-arm64" "windows-x64"})
 

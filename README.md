@@ -5,8 +5,8 @@ bundles its own interpreter. [Vis](https://github.com/Blockether/vis) uses it.
 
 **Released platforms:** Linux x64 and arm64, macOS arm64, and Windows x64 and
 arm64. Use JDK 22 or newer. Builds and release tests use JDK 25. Linux requires
-glibc 2.35 or newer. Releases before 0.5.67 have no Windows x64 archive. 0.5.67
-is the last release with a macOS x64 archive.
+glibc 2.35 or newer. Releases before 0.5.67 have no Windows x64 archive. There is
+no Intel macOS archive.
 
 ## Start here
 

@@ -100,7 +100,13 @@ public final class Native {
    * build, because a guessed tag resolves an artifact that cannot exist.
    */
   public static String platform(String osName, String osArch) {
-    return osTag(osName) + "-" + archTag(osArch);
+    String tag = osTag(osName) + "-" + archTag(osArch);
+    if (tag.startsWith("darwin-") && !tag.equals("darwin-arm64")) {
+      // macOS builds are arm64 only. There is no Intel macOS artifact.
+      throw new VisPythonException("Unsupported architecture for macOS: " + osArch,
+          Map.of("os-name", String.valueOf(osName), "os-arch", String.valueOf(osArch)));
+    }
+    return tag;
   }
 
   public static String platform() {

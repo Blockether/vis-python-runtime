@@ -17,8 +17,8 @@ archive for your operating system and CPU. Download these assets from the same
   includes a search box.
 
 Released platform tags are `linux-x64`, `linux-arm64`, `darwin-arm64`,
-`windows-x64`, and `windows-arm64`. Releases up to 0.5.67 also have `darwin-x64`.
-The `darwin-x64` and `windows-arm64` archives have no native worker. Linux requires glibc 2.35 or newer. On WSL2,
+`windows-x64`, and `windows-arm64`. There is no Intel macOS archive.
+The `windows-arm64` archive has no native worker. Linux requires glibc 2.35 or newer. On WSL2,
 use the matching Linux archive. On Windows on Arm, keep `vispython.dll` and the
 `python/` tree together.
 

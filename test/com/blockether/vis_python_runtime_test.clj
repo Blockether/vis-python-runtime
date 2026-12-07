@@ -14,16 +14,17 @@
 (deftest platform-test
   (testing "os and architecture spellings we actually meet"
     (is (= "darwin-arm64" (runtime/platform "Mac OS X" "aarch64")))
-    (is (= "darwin-x64" (runtime/platform "Mac OS X" "x86_64")))
     (is (= "linux-arm64" (runtime/platform "Linux" "arm64")))
     (is (= "linux-x64" (runtime/platform "Linux" "amd64")))
     (is (= "windows-x64" (runtime/platform "Windows 11" "amd64")))
     (is (= "windows-arm64" (runtime/platform "Windows 11" "aarch64"))))
   (testing "an unbuilt target is a refusal, never a guessed tag"
     (is (thrown? VisPythonException (runtime/platform "SunOS" "amd64")))
-    (is (thrown? VisPythonException (runtime/platform "Linux" "riscv64"))))
+    (is (thrown? VisPythonException (runtime/platform "Linux" "riscv64")))
+    (is (thrown? VisPythonException (runtime/platform "Mac OS" "x86_64"))
+        "macOS builds are arm64 only"))
   (testing "the running JVM resolves to something we build for"
-    (is (contains? #{"darwin-arm64" "darwin-x64" "linux-arm64" "linux-x64" "windows-arm64"
+    (is (contains? #{"darwin-arm64" "linux-arm64" "linux-x64" "windows-arm64"
                      "windows-x64"}
                    (runtime/platform)))))
 

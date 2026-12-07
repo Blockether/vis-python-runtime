@@ -33,7 +33,7 @@ export PATH="$scratch/bin:$PATH" FAKE_RELEASES="$scratch/releases" GH_REPO=test/
 
 publish() {
   local v="${1#v}"
-  printf '%s\n' vis-python-runtime-{linux-x64,linux-arm64,darwin-arm64,darwin-x64}-"$v".tar.gz \
+  printf '%s\n' vis-python-runtime-{linux-x64,linux-arm64,darwin-arm64}-"$v".tar.gz \
     vis-python-runtime.jar vis-python-runtime-api-docs-"$v".zip vis-python-runtime-"$v"-javadoc.jar > "$scratch/releases/$1"
 }
 setup() {
@@ -73,8 +73,7 @@ expected_names() { "${script%/*}/release-complete.sh" --expected "$1" | tr '\n' 
 [[ "$(expected_names v0.5.100)" == *vis-python-runtime-windows-arm64-0.5.100.tar.gz* ]] || fail "versions compare by number"
 [[ "$(expected_names v0.5.66)" != *windows-x64* ]] || fail "a release before 0.5.67 must not need a windows-x64 archive"
 [[ "$(expected_names v0.5.67)" == *vis-python-runtime-windows-x64-0.5.67.tar.gz* ]] || fail "0.5.67 must need a windows-x64 archive"
-[[ "$(expected_names v0.5.67)" == *vis-python-runtime-darwin-x64-0.5.67.tar.gz* ]] || fail "0.5.67 must need a darwin-x64 archive"
-[[ "$(expected_names v0.5.68)" != *darwin-x64* ]] || fail "a release after 0.5.67 must not need a darwin-x64 archive"
+[[ "$(expected_names v0.5.68)" != *darwin-x* ]] || fail "no release needs an Intel macOS archive"
 failed_build v0.1.0; failed_build v0.1.0
 plan 0 "tag=v0.1.0" "two failed builds must allow another attempt"
 failed_build v0.1.0

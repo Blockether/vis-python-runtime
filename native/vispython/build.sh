@@ -27,7 +27,9 @@ case "$(uname -m)" in
   *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
 esac
 if [ "$os" = darwin ]; then
-  [ "$arch" = x64 ] && cc_arch=(-arch x86_64) || cc_arch=(-arch arm64)
+  # macOS builds are arm64 only.
+  [ "$arch" = arm64 ] || { echo "unsupported macOS architecture: $(uname -m)" >&2; exit 1; }
+  cc_arch=(-arch arm64)
 else
   cc_arch=()
 fi
@@ -54,7 +56,6 @@ source "$repo/.cpython-version"
 
 case "$os-$arch" in
   darwin-arm64) triple=aarch64-apple-darwin ;;
-  darwin-x64)   triple=x86_64-apple-darwin ;;
   linux-arm64)  triple=aarch64-unknown-linux-gnu ;;
   linux-x64)    triple=x86_64-unknown-linux-gnu ;;
   *) echo "no upstream CPython build for $os-$arch" >&2; exit 1 ;;
@@ -84,7 +85,6 @@ else
 fi
 case "$os-$arch" in
   darwin-arm64) uv_sha="$UV_SHA256_DARWIN_ARM64" ;;
-  darwin-x64) uv_sha="$UV_SHA256_DARWIN_X64" ;;
   linux-arm64) uv_sha="$UV_SHA256_LINUX_ARM64" ;;
   linux-x64) uv_sha="$UV_SHA256_LINUX_X64" ;;
 esac
