@@ -161,3 +161,31 @@
             session
             "import os, pathlib, subprocess, sys, tempfile, vis_runtime\nwith tempfile.TemporaryDirectory(prefix='vis-module-cache-') as folder:\n    pathlib.Path(folder, 'optimization_probe.py').write_text('\"module docs\"\\nvalue = __debug__')\n    env = dict(os.environ, PYTHONPATH=os.pathsep.join([folder, str(pathlib.Path(vis_runtime.__file__).parent)]))\n    probe = 'import sys; sys.pycache_prefix=' + repr(folder) + '; import vis_runtime; n={}; exec(vis_runtime.module_code(\"optimization_probe\"), n); print(n[\"value\"], n.get(\"__doc__\"))'\n    result = []\n    for flags in ([], ['-O'], ['-OO'], []):\n        child = subprocess.run([sys.executable, *flags, '-c', probe], env=env, capture_output=True, text=True, timeout=15)\n        assert child.returncode == 0, child.stderr\n        result.append(child.stdout.strip())\nresult\n")))
       (finally (runtime/close-session! session)))))
+
+(defbuilt-test
+  shipped-module-code-needs-no-compile-test
+  (runtime/initialize!)
+  (let [owner "shipped-module-owner"]
+    (runtime/trust! owner)
+    (runtime/exec!
+      owner
+      (str "import vis_runtime, sys, tempfile, os\n"
+           "from unittest.mock import patch\n" "built = tempfile.mkdtemp()\n"
+           "with open(os.path.join(built, 'shipped_probe.py'), 'w') as f:\n"
+           "    f.write('def answer():\\n    return 42\\n')\n"
+           "vis_runtime.ship_code(built)\n"
+           "# Install the package at another path, as the package store does.\n"
+           "home = tempfile.mkdtemp()\n" "os.rename(built, os.path.join(home, 'installed'))\n"
+           "installed = os.path.join(home, 'installed')\n" "sys.path.insert(0, installed)\n"))
+    (try
+      ;; A new worker loads the code that the build made, and compiles nothing.
+      (is (= [42 true]
+             (ev owner
+                 (str "def refuse(*args):\n"
+                      "    raise AssertionError('The worker compiled a shipped module.')\n"
+                      "with patch.object(vis_runtime, '_compile_module', refuse):\n"
+                      "    code = vis_runtime.module_code('shipped_probe')\n"
+                      "space = {}\n" "exec(code, space)\n"
+                      "[space['answer'](), space['answer'].__code__.co_filename == "
+                      "os.path.join(installed, 'shipped_probe.py')]"))))
+      (finally (runtime/exec! owner "sys.path.remove(installed)\nNone")))))

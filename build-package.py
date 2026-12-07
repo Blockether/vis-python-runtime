@@ -134,6 +134,12 @@ def compile_bytecode(package, windows):
                     "--invalidation-mode", "unchecked-hash",
                     "-x", r"[/\\](test|tests|idlelib|turtledemo|tkinter|ensurepip|pydoc_data|site-packages|__phello__)[/\\]",
                     str(package)], check=True)
+    # The sandbox modules run through a source rewrite, so the import bytecode does not
+    # cover them. Keep their compiled code beside them (vis_runtime.ship_code).
+    sources = package / "vis-python"
+    subprocess.run([str(python), "-I", "-c",
+                    "import sys; sys.path.insert(0, sys.argv[1]); import vis_runtime; "
+                    "vis_runtime.ship_code(sys.argv[1])", str(sources)], check=True)
 
 
 def build(platform, output, archive):

@@ -450,6 +450,62 @@ def _transform_stamp():
         return None
 
 
+# The package build keeps the compiled sandbox modules here, beside their sources.
+SHIPPED_CODE = "__vis_code__"
+
+
+def _code_name(module, source):
+    """The file name of compiled `module`. It does not depend on the install path."""
+    stamp = _transform_stamp()
+    if stamp is None:
+        return None
+    key = importlib.util.source_hash(source + b"\0" + stamp).hex()
+    tag = (sys.implementation.cache_tag or "python") + f"-opt{sys.flags.optimize}"
+    return f"{module}.{tag}.{key}.bin"
+
+
+def _shipped_code(module, origin, source):
+    """The compiled `module` that the package build made, or None.
+
+    A new worker has a new scratch directory, so the cache under it is always
+    empty: without this file each worker compiled the runtime again (about
+    100 ms). The package store checks the file with the rest of the package.
+    """
+    name = _code_name(module, source)
+    if name is None:
+        return None
+    code = vis_code._load(os.path.join(os.path.dirname(origin), SHIPPED_CODE, name))
+    if code is not None:
+        import _imp
+
+        # The build compiled the file at another path. Tracebacks name this one.
+        _imp._fix_co_filename(code, origin)
+    return code
+
+
+def _compile_module(module, origin, source):
+    tree = ast.parse(source.decode("utf-8"), origin)
+    if module == SANDBOX_MODULE:
+        _pin_builtin_reads(tree)
+    return compile(tree, origin, "exec")
+
+
+def ship_code(directory):
+    """Compile each module in `directory` into its shipped code folder. For the package build."""
+    folder = os.path.join(directory, SHIPPED_CODE)
+    os.makedirs(folder, exist_ok=True)
+    for entry in sorted(os.listdir(directory)):
+        if not entry.endswith(".py"):
+            continue
+        module, origin = entry[:-3], os.path.join(directory, entry)
+        with open(origin, "rb") as handle:
+            source = handle.read()
+        name = _code_name(module, source)
+        if name is not None:
+            with open(os.path.join(folder, name), "wb") as handle:
+                handle.write(__import__("marshal").dumps(_compile_module(module, origin, source)))
+
+
 def _code_cache_path(module, origin, source):
     """Where the compiled `module` from `source` at `origin` is kept, or None.
 
@@ -503,13 +559,12 @@ def module_code(module):
             )
         with open(origin, "rb") as handle:
             source = handle.read()
-        path = _code_cache_path(module, origin, source)
-        code = None if path is None else vis_code._load(path)
+        code = _shipped_code(module, origin, source)
+        path = None if code is not None else _code_cache_path(module, origin, source)
+        if code is None and path is not None:
+            code = vis_code._load(path)
         if code is None:
-            tree = ast.parse(source.decode("utf-8"), origin)
-            if module == SANDBOX_MODULE:
-                _pin_builtin_reads(tree)
-            code = compile(tree, origin, "exec")
+            code = _compile_module(module, origin, source)
             if path is not None:
                 _write_cached_code(path, code)
         _MODULE_CODE[module] = code
