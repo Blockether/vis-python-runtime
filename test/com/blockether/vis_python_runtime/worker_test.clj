@@ -318,9 +318,12 @@
 
             (is (= (get prompts "core") (get fallback "core") (get off "core") (get on "core")))
             (is (= (str/trimr (get prompts "capabilities")) (get fallback "capabilities")))
-            (is (str/includes? (get off "capabilities") "`bash` is not bound"))
-            (is (str/includes? (get on "capabilities") "`attach`, `show_attachment`"))
-            (is (str/includes? (get on "capabilities") "Use the sandbox `bash` verb.")))
+            ;; The worker names the shell verb `powershell` on native Windows.
+            (let [verb (if windows? "powershell" "bash")]
+              (is (str/includes? (get off "capabilities") (str "`" verb "` is not bound")))
+              (is (str/includes? (get on "capabilities") "`attach`, `show_attachment`"))
+              (is (str/includes? (get on "capabilities")
+                                 (str "Use the sandbox `" verb "` verb.")))))
           (is (= "unsupported_op" (get-in (request! worker "exec") ["error" "code"])))
           (is (= {}
                  (value! worker
