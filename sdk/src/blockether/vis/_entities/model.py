@@ -29,9 +29,15 @@ class Model(Entity):
     provider_limits: ProviderReport = field(
         "limits", "The limits report of this provider."
     )
-    is_reasoning: bool = field("is_reasoning", "Whether this model supports reasoning.")
-    is_tool_call: bool = field("is_tool_call", "Whether this model can call tools.")
-    is_image_input: bool = field("is_image_input", "Whether this model accepts images.")
+    is_reasoning_supported: bool = field(
+        "is_reasoning_supported", "Whether this model supports reasoning."
+    )
+    is_tools_supported: bool = field(
+        "is_tools_supported", "Whether this model can call tools."
+    )
+    is_vision_supported: bool = field(
+        "is_vision_supported", "Whether this model accepts images."
+    )
     is_default: bool = field("is_default", "Whether this is the default model.")
     modalities: dict[str, builtins.list[str]] = field(
         "modalities", "The input and output types of this model."

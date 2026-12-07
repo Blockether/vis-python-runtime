@@ -3682,8 +3682,20 @@ class TranscriptForm(TypedDict):
     display_language: NotRequired[RuntimeDisplayLanguage]
 
 
+class TraceRun(TypedDict):
+    """The run of a step. The gateway puts the steps of a turn into runs
+    (contract/fixtures/trace-runs.json). A client puts adjacent steps with the same
+    head together. A step without run is a run of its own.
+    """
+
+    head: int
+    kind: Literal["steps", "error"]
+    error: NotRequired[dict[str, JSONValue]]
+
+
 class TranscriptIteration(TypedDict):
     forms: NotRequired[list[TranscriptForm]]
+    run: NotRequired[TraceRun]
 
 
 class TranscriptTurnsItem(TypedDict):
@@ -4597,6 +4609,7 @@ class BlockActivityData(TypedDict):
     created_at: NotRequired[int]
     form_index: int
     iteration: NotRequired[int]
+    run: NotRequired[TraceRun]
     schema: int
     ts: int
 
@@ -4628,6 +4641,7 @@ class BlockOutputData(TypedDict):
     stdout: NotRequired[str]
     error: NotRequired[str]
     duration_ms: NotRequired[int]
+    run: NotRequired[TraceRun]
     schema: int
     ts: int
 
@@ -4655,6 +4669,7 @@ class BlockPreviewData(TypedDict):
     llm_model: NotRequired[str]
     is_timeout: NotRequired[bool]
     is_repaired: NotRequired[bool]
+    run: NotRequired[TraceRun]
     schema: int
     ts: int
 
@@ -4682,6 +4697,7 @@ class BlockStartedData(TypedDict):
     llm_model: NotRequired[str]
     is_timeout: NotRequired[bool]
     is_repaired: NotRequired[bool]
+    run: NotRequired[TraceRun]
     schema: int
     ts: int
 
@@ -4693,6 +4709,7 @@ class ContentBlockCompletedData(TypedDict):
     created_at: NotRequired[int]
     block_id: str
     iteration: NotRequired[int]
+    run: NotRequired[TraceRun]
     schema: int
     ts: int
 
@@ -4707,6 +4724,7 @@ class ContentBlockDeltaData(TypedDict):
     text: str
     offset: int
     iteration: NotRequired[int]
+    run: NotRequired[TraceRun]
     schema: int
     ts: int
 
@@ -4814,6 +4832,7 @@ class ContentBlockStartedData(TypedDict):
     created_at: NotRequired[int]
     block: ContentBlock
     iteration: NotRequired[int]
+    run: NotRequired[TraceRun]
     schema: int
     ts: int
 
@@ -4859,6 +4878,7 @@ class IterationCompletedData(TypedDict):
     attachments: NotRequired[list[dict[str, JSONValue]]]
     iteration: NotRequired[int]
     presentation_content: NotRequired[ContentContent]
+    run: NotRequired[TraceRun]
     schema: int
     ts: int
 
@@ -4873,6 +4893,7 @@ class IterationErrorData(TypedDict):
     error_data: NotRequired[dict[str, JSONValue]]
     provider_error_data: NotRequired[dict[str, JSONValue]]
     iteration: NotRequired[int]
+    run: NotRequired[TraceRun]
     schema: int
     ts: int
 
@@ -5270,6 +5291,7 @@ class TurnInputData(TypedDict):
     created_at: NotRequired[int]
     iteration: NotRequired[int]
     messages: list[TurnInputDataMessagesItem]
+    run: NotRequired[TraceRun]
     schema: int
     ts: int
 
@@ -5313,6 +5335,7 @@ class TurnProgressData(TypedDict):
     deadline_action: NotRequired[Literal["retry", "timeout"]]
     transcription: NotRequired[TurnProgressDataTranscription]
     extension_wait: NotRequired[TurnProgressDataExtensionWait]
+    run: NotRequired[TraceRun]
     schema: int
     ts: int
 

@@ -27,10 +27,10 @@ class Model:
     label: str
     pricing: dict[str, Any] | None
     billing: str
-    is_reasoning: bool
+    is_reasoning_supported: bool
     reasoning_options: tuple[str, ...]
-    is_tool_call: bool
-    is_image_input: bool
+    is_tools_supported: bool
+    is_vision_supported: bool
     modalities: dict[str, list[str]]
     is_available: bool
     is_default: bool

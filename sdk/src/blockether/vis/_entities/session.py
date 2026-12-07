@@ -381,11 +381,17 @@ class Session(Entity):
         turn: int | None = None,
         iteration: int | None = None,
         block: int | None = None,
+        log: str | None = None,
         offset: int | None = None,
         limit: int | None = None,
         search: str | None = None,
     ) -> SessionInspect:
-        """Inspect a part of the session history."""
+        """Inspect a part of the session history.
+
+        `view="logs"` lists the log files of the session. Add `log` with a name
+        from that list to read one log file. With `log`, `offset` and `limit`
+        count bytes, not rows.
+        """
         ...
 
     @operation("Session.model", kind="method", result=_model)

@@ -588,7 +588,7 @@ def test_real_async_cancel_and_close(tmp_path, monkeypatch, transport) -> None:
                                 "name": "sdk-test",
                                 "context": 32000,
                                 "output_limit": 4096,
-                                "is_tool_calls_supported": True,
+                                "is_tools_supported": True,
                             }
                         ],
                     }

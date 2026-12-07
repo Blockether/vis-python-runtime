@@ -101,7 +101,7 @@ def test_real_local_engine(owned_workers, tmp_path, monkeypatch):
                                 "name": "lifecycle-model",
                                 "context": 32000,
                                 "output_limit": 4096,
-                                "is_tool_calls_supported": True,
+                                "is_tools_supported": True,
                             }
                         ],
                     }

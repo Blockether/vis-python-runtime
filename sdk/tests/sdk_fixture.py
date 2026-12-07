@@ -60,7 +60,7 @@ ext = Extension("sdk-provider", description="Typed provider integration")
 
 
 def enrich(provider, router_opts):
-    return [ProviderModel(m["name"], context=200000, is_tool_calls_supported=True)
+    return [ProviderModel(m["name"], context=200000, is_tools_supported=True)
             for m in provider["models"]]
 
 

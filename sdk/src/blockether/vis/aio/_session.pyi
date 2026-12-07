@@ -104,6 +104,7 @@ class Session(Entity):
         turn: int | None = ...,
         iteration: int | None = ...,
         block: int | None = ...,
+        log: str | None = ...,
         offset: int | None = ...,
         limit: int | None = ...,
         search: str | None = ...,

@@ -35,6 +35,7 @@ def test_answers_the_host_read_as_one_string_keyed_dict():
             limit=3,
             search="typo",
         )
+        session.inspect(view="logs", log="shell-1.log", offset=10, limit=20)
     route = f"/v1/sessions/{data['session']['id']}/inspect"
     assert requests == [
         (route, {"view": ["index"]}),
@@ -48,6 +49,15 @@ def test_answers_the_host_read_as_one_string_keyed_dict():
                 "offset": ["2"],
                 "limit": ["3"],
                 "search": ["typo"],
+            },
+        ),
+        (
+            route,
+            {
+                "view": ["logs"],
+                "log": ["shell-1.log"],
+                "offset": ["10"],
+                "limit": ["20"],
             },
         ),
     ]
