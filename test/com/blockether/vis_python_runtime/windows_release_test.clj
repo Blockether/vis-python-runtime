@@ -24,8 +24,11 @@
     (is (not (contains? (get definitions 'worker-platforms) "windows-arm64"))
         "GraalVM CE has no windows-arm64 build"))
   (testing "Unix archives also keep only the Python library"
-    (doseq [[platform libraries] (get (build-definitions) 'native-libs)
+    (doseq [[platform libraries]
+            (get (build-definitions) 'native-libs)
+
             :when (not (str/starts-with? platform "windows-"))]
+
       (is (= 1 (count libraries)))
       (is (str/starts-with? (first libraries) "libvispython.")))))
 
@@ -59,14 +62,13 @@
       (is (and setup native-build (< setup native-build))
           (str path ": configure MSVC before native compilation")))
     (doseq [command ["./native/vispython/build.ps1" "clojure -T:build worker-image"
-                     "./scripts/verify-platform-archive.ps1"
-                     "target/archive-check-windows-x64" "./scripts/test-windows.ps1"]]
+                     "./scripts/verify-platform-archive.ps1" "target/archive-check-windows-x64"
+                     "./scripts/test-windows.ps1"]]
       (is (str/includes? workflow command) (str path ": " command)))
     ;; CI 34870999620 had no downloadable Windows job log after cancellation.
     ;; Separate steps expose the active phase even when the runner stops reporting.
     (doseq [command ["./native/vispython/build.ps1" "clojure -T:build javac"
-                     "clojure -T:build worker-image"
-                     "./scripts/test-windows.ps1"
+                     "clojure -T:build worker-image" "./scripts/test-windows.ps1"
                      "clojure -T:build platform-archive :platform windows-x64"
                      "./scripts/verify-platform-archive.ps1"]]
       (is (re-find (re-pattern (str "(?m)^      - name: [^\n]+\n        run: "
@@ -97,8 +99,12 @@
            first))
 
 (deftest windows-arm64-build-and-release-test
-  (doseq [path [".github/workflows/ci.yml" ".github/workflows/release.yml"]
-          :let [job (active-job (slurp path) "windows-arm64")]]
+  (doseq [path
+          [".github/workflows/ci.yml" ".github/workflows/release.yml"]
+
+          :let [job
+                (active-job (slurp path) "windows-arm64")]]
+
     (is (some? job) (str path ": an active windows-arm64 job"))
     (when job
       (is (str/includes? job "runs-on: windows-11-arm") path)
@@ -106,8 +112,12 @@
       (is (not (str/includes? job "setup-graalvm")) path)
       (is (not (str/includes? job "worker-image")) path)
       (is (str/includes? job "architecture: aarch64") path)
-      (let [setup (str/index-of job "./scripts/setup-msvc.ps1")
-            native-build (str/index-of job "./native/vispython/build.ps1")]
+      (let [setup
+            (str/index-of job "./scripts/setup-msvc.ps1")
+
+            native-build
+            (str/index-of job "./native/vispython/build.ps1")]
+
         (is (and setup native-build (< setup native-build))
             (str path ": configure MSVC before native compilation")))
       (doseq [command ["./scripts/setup-rust.ps1" "./native/vispython/build.ps1"
