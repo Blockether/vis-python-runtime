@@ -1,0 +1,57 @@
+name: probe native build
+on: pull_request
+jobs:
+  build-package:
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Build the windows-arm64 package 20 times from arm64 Python
+        shell: pwsh
+        run: |
+          python -c "import platform; print(platform.machine())"
+          $codes = @()
+          foreach ($i in 1..20) {
+            $out = Join-Path $env:RUNNER_TEMP "package-$i"
+            python build-package.py windows-arm64 $out
+            $codes += $LASTEXITCODE
+            if ($LASTEXITCODE -eq 0 -and -not (Test-Path (Join-Path $out 'vis-python-session.exe'))) { throw "run $i made no worker" }
+            Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
+          }
+          "exit codes: $($codes -join ' ')"
+          if ($codes | Where-Object { $_ -ne 0 }) { throw 'a run failed' }
+  bin-release:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    env:
+      VIS_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: Blockether/vis
+          ref: probe/native-build-package
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Stage the runtime packages 5 times as bin/release does
+        shell: bash
+        env:
+          PIN: ${{ github.event.pull_request.head.sha }}
+        run: |
+          sed -i "s|vis-python-runtime [0-9a-f]\{40\}|vis-python-runtime $PIN|" contract/engine/runtimes.lock
+          cat contract/engine/runtimes.lock
+          python - <<'PY'
+          import runpy, pathlib, tempfile
+          r = runpy.run_path("bin/release")
+          codes = []
+          for i in range(5):
+              work = pathlib.Path(tempfile.mkdtemp(dir="."))
+              installed, unavailable = r["bundle_runtimes"]("aarch64-pc-windows-msvc", work.resolve())
+              print(i, installed, flush=True)
+              codes.append(len(installed))
+          assert all(codes), codes
+          print("staged:", codes, flush=True)
+          PY
