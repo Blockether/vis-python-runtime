@@ -1,6 +1,8 @@
 # Published archive version, then native platform and SHA-256.
+# A third field gives a later archive version for one platform.
 0.5.44
 darwin-arm64 c412607741fea55abc4b66245c44d0f3c773aa491467e0b05efa8ad4a971fcaa
 darwin-x64 69970055b651bb91f12432b3b4620e0c779541e3b140d00f4ef19d8cae8807e6
 linux-arm64 4fa9f6d6fee07fe7cb16df6f355e01554945a0700052b5be354f7d7b0410a61b
 linux-x64 74d4f8827f8b696884766620e4a5fa28dd1f204e4076652318a59661e337db4f
+windows-arm64 f7d9463137c70a7fd0cda80b628b78b52fe4d9667ff2b8293e468cb5d14fc01e 0.5.65
