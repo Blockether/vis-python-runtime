@@ -354,7 +354,7 @@ def _attachment_verbs(
         as with `View.open`. `on_reload(app)` runs after a reload of the extension
         disconnected the app: it opens the app with its key again. It is a function at
         module level, because Vis finds it by its name in the new code. `app` has
-        `key`, `view_id`, `session_id`, `workspace_root` and `project_root`.
+        `key`, `view_id`, `session_id`, `session_root` and `project_root`.
         """
         is_app = isinstance(source, Mapping) and (
             source.get("placement") == "attachment"

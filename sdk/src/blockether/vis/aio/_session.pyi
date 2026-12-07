@@ -19,7 +19,6 @@ from blockether.vis._entities.session import SessionMatch
 from blockether.vis._entities.session import SessionOptions
 from blockether.vis._entities.session import SessionOrigin
 from blockether.vis._entities.session import SessionTeam
-from blockether.vis._entities.session import SessionWorkspace
 from blockether.vis._entities.session import TurnCancel
 from blockether.vis._entities.session import TurnCouncil
 from blockether.vis._entities.session import TurnRecord
@@ -161,6 +160,8 @@ class Session(Entity):
         key: str | None = ...,
         timeout: float | None = ...,
     ) -> Session: ...
+    @property
+    def root(self) -> str | None: ...
     async def run(
         self,
         request: str,
@@ -214,5 +215,3 @@ class Session(Entity):
     def was_failed(self) -> bool | None: ...
     @property
     def was_interrupted(self) -> bool | None: ...
-    @property
-    def workspace(self) -> SessionWorkspace | None: ...

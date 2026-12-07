@@ -22,8 +22,8 @@ from blockether.vis._binding import Binding
 from blockether.vis._wire import to_wire
 
 _CONTEXT = {
-    "context.workspace_root": "workspace-root",
-    "context.workspace_files": "workspace-files",
+    "context.session_root": "session-root",
+    "context.vc_files": "vc-files",
     "context.project_root": "project-root",
     "context.call_env": "hook-env",
     "context.provider": "context-provider",

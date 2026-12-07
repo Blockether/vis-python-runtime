@@ -1621,7 +1621,7 @@ class Automation:
             automation, so its run history stays when the extension loads again.
         run: The function that a run calls. It receives a dict with `automation`
             (`id`, `name`, `key`), `run` (`id`, `trigger_kind`, `request`),
-            `session_id`, `workspace_root` and `project_root`. It returns None for
+            `session_id`, `session_root` and `project_root`. It returns None for
             a silent run, a text, `vis.slash.ok(...)` or `vis.slash.error(...)`. An exception
             fails the run.
         triggers: One to eight `cron`, `every` or `once` triggers, as the
@@ -1741,7 +1741,7 @@ class Keybinding:
             action binding without a group stays in the group of its verb.
         run: A function that the gateway calls when the person presses the key.
             It adds no turn to the transcript. It receives a dict with `key`,
-            `group`, `channel`, `session_id`, `workspace_root` and `project_root`.
+            `group`, `channel`, `session_id`, `session_root` and `project_root`.
             It returns None, a text, `vis.slash.ok(...)` or `vis.slash.error(...)`, and the TUI
             shows the title. Call `vis.notify.info(...)` in it to tell every client of
             the session.
@@ -1835,7 +1835,7 @@ class SessionApp:
         key: A short nonblank name of the app, unique in the extension.
         title: The title that the session shows.
         open: A function at module level. It receives a dict with `key`,
-            `view_id`, `session_id`, `workspace_root` and `project_root`.
+            `view_id`, `session_id`, `session_root` and `project_root`.
         icon: An app icon name, as for `View.open(...)`.
         surfaces: Where the app shows, as for `View.open(...)`. Give the
             same value to the real app. The `key` names the settings of the
@@ -2015,7 +2015,7 @@ class NetworkFilter:
 class Grant:
     """Filesystem access that this extension's own jailed child processes need.
 
-    A toolchain often lives outside the workspace: a JDK, a package cache or a
+    A toolchain often lives outside the session root: a JDK, a package cache or a
     launcher. Declare each path once. The host checks every grant at registration.
     It adds the grant only to the children that this extension starts with `Bash(..., is_jailed=True)`. The
     model's `bash` tool never receives it, and the jail deny rules still win.

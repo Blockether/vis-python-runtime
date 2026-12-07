@@ -29,11 +29,12 @@ from test_client import compatible, endpoint
 def _respond(method: str, path: str, body: bytes) -> tuple[Any, ...]:
     if answer := compatible(method, path, body):
         return answer
-    if path.endswith("/workspace"):
-        return 200, {"workspace": {"root": "/" + path.split("/")[3]}}
     if path.endswith("/fs/actions/read"):
         return 403, {"error": {"type": "fs-denied", "message": "never display this"}}
-    return 200, {"id": path.rsplit("/", 1)[1]}
+    sid = path.rsplit("/", 1)[1]
+    if path == f"/v1/sessions/{sid}":
+        return 200, {"id": sid, "root": "/" + sid}
+    return 200, {"id": sid}
 
 
 def test_binding_restores_the_outer_session_and_rejects_foreign_entities() -> None:
@@ -41,14 +42,14 @@ def test_binding_restores_the_outer_session_and_rejects_foreign_entities() -> No
         Session.get("one")
     with endpoint(_respond) as (url, seen), Client.gateway(url) as one:
         with pytest.raises(errors.NoSession):
-            context.workspace_root()
+            context.session_root()
         with pytest.raises(errors.NoCall):
             hooks.block("outside a callback")
         first = Session.get("one")
         with one.bind(session=first):
-            assert context.workspace_root().name == "one"
+            assert context.session_root().name == "one"
             with pytest.raises(LookupError), one.bind(session="two"):
-                assert context.workspace_root().name == "two"
+                assert context.session_root().name == "two"
                 raise LookupError
             assert Session.current().id == "one"
             with Client.gateway(url) as two:

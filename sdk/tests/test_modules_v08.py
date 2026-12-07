@@ -37,7 +37,7 @@ def test_state_is_owned_by_the_bound_name() -> None:
         assert not state.keys()
 
 
-def test_session_workspace_round_trip_and_isolation() -> None:
+def test_session_root_round_trip_and_isolation() -> None:
     with testing.LocalBackend() as backend, backend.bind(session_id="one"):
         assert fs.mkdir("docs")
         path = Path("docs") / "letter"
@@ -46,8 +46,8 @@ def test_session_workspace_round_trip_and_isolation() -> None:
         assert fs.read(path) == "é!".encode()
         assert fs.read_text(path) == "é!"
         assert fs.list("docs") == ["letter"]
-        assert context.workspace_files() == [path]
-        assert context.workspace_root().is_relative_to(backend.root)
+        assert context.vc_files() == [path]
+        assert context.session_root().is_relative_to(backend.root)
         assert fs.copy(path, "second") == 3
         fs.move("second", "third")
         meta = fs.stat("third")

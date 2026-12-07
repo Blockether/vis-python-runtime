@@ -933,34 +933,34 @@ except ValueError as exc:
   recursive-dotted-tool-namespace-test
   (testing "nested tool namespaces are navigable, readable, and pruned leaf-first"
     (let [session
-          (harness/tool-session {"uberworkspace.vis.find_issue" (fn [[query]]
+          (harness/tool-session {"tracker.vis.find_issue" (fn [[query]]
                                                                   (str "found:" query))
-                                 "uberworkspace.vis.create_issue" (fn [[title]]
+                                 "tracker.vis.create_issue" (fn [[title]]
                                                                     (str "created:" title))})
 
           answer
           (block session
-                 (str "print(repr(uberworkspace))
+                 (str "print(repr(tracker))
 "
-                      "print(repr(uberworkspace.vis))
+                      "print(repr(tracker.vis))
 "
-                      "print(dir(uberworkspace), dir(uberworkspace.vis))
+                      "print(dir(tracker), dir(tracker.vis))
 "
-                      "print(await uberworkspace.vis.find_issue('needle'))"))]
+                      "print(await tracker.vis.find_issue('needle'))"))]
 
       (is (nil? (:error answer)))
-      (is (= (str "<vis namespace 'uberworkspace': vis>
+      (is (= (str "<vis namespace 'tracker': vis>
 "
-                  "<vis namespace 'uberworkspace.vis': create_issue, find_issue>
+                  "<vis namespace 'tracker.vis': create_issue, find_issue>
 "
                   "['vis'] ['create_issue', 'find_issue']
 "
                   "found:needle")
              (out answer)))
-      (runtime/exec! session "__vis_remove_dotted_tool__('uberworkspace.vis.find_issue')")
-      (is (= "['create_issue']" (runtime/eval-str session "str(dir(uberworkspace.vis))")))
-      (runtime/exec! session "__vis_remove_dotted_tool__('uberworkspace.vis.create_issue')")
-      (is (= "False" (runtime/eval-str session "str('uberworkspace' in globals())")))))
+      (runtime/exec! session "__vis_remove_dotted_tool__('tracker.vis.find_issue')")
+      (is (= "['create_issue']" (runtime/eval-str session "str(dir(tracker.vis))")))
+      (runtime/exec! session "__vis_remove_dotted_tool__('tracker.vis.create_issue')")
+      (is (= "False" (runtime/eval-str session "str('tracker' in globals())")))))
   (testing "a leaf and a namespace cannot occupy the same public path"
     (let [session (harness/tool-session {"tree.branch" (fn [_]
                                                          true)})]

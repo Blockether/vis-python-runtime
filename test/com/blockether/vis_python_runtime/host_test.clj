@@ -162,7 +162,7 @@
 (harness/defbuilt-test host-tool-names-its-session-test
                        ;; One interpreter holds many sessions and the door is ONE function, so the
                        ;; envelope has to say which session called: a host binding `shell` for two
-                       ;; workspaces binds two different functions under one name.
+                       ;; sessions binds two different functions under one name.
                        (let [seen (atom [])]
                          (try (runtime/bind-host! (fn [session nm _payload]
                                                     (swap! seen conj [nm session])

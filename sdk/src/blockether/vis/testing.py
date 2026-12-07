@@ -288,18 +288,18 @@ class LocalBackend:
             listener.send(_json(signal))
         return len(listeners)
 
-    def _workspace(self, session_id: str) -> Path:
+    def _session_root(self, session_id: str) -> Path:
         from hashlib import sha256
 
-        root = self.root / "workspace" / sha256(session_id.encode()).hexdigest()
+        root = self.root / "sessions" / sha256(session_id.encode()).hexdigest()
         root.mkdir(parents=True, exist_ok=True)
         return root
 
     def _path(self, session_id: str, value: str | os.PathLike[str]) -> Path:
-        root = self._workspace(session_id)
+        root = self._session_root(session_id)
         path = (root / value).resolve()
         if not path.is_relative_to(root):
-            raise errors.PermissionDenied("path is outside the local session workspace")
+            raise errors.PermissionDenied("path is outside the local session root")
         return path
 
     def _fs(self, op: str, args: Args, session_id: str) -> Any:
@@ -619,7 +619,7 @@ class LocalBackend:
                 with _binding.bind(binding):
                     try:
                         root = (
-                            self._workspace(recorder._session)
+                            self._session_root(recorder._session)
                             if recorder._session
                             else self.root
                         )
@@ -628,7 +628,7 @@ class LocalBackend:
                                 "view_id": recorder.view_id,
                                 "key": recorder._open_view()["key"],
                                 "session_id": recorder._session,
-                                "workspace_root": str(root),
+                                "session_root": str(root),
                                 "project_root": str(root),
                             }
                         )
@@ -1072,14 +1072,14 @@ class LocalBackend:
             raise errors.VisTimeout("timed out waiting for the local shell") from error
 
     def _local(self, op: str, args: Args, binding: Binding) -> Any:
-        if op in ("context.workspace_root", "context.project_root"):
+        if op in ("context.session_root", "context.project_root"):
             return (
                 self.root
                 if binding.session_id is None
-                else self._workspace(binding.session_id)
+                else self._session_root(binding.session_id)
             )
-        if op == "context.workspace_files":
-            root = self._local("context.workspace_root", {}, binding)
+        if op == "context.vc_files":
+            root = self._local("context.session_root", {}, binding)
             return sorted(p.relative_to(root) for p in root.rglob("*") if p.is_file())
         if op == "context.env":
             return os.getenv(args["name"], args["default"])

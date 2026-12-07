@@ -1035,17 +1035,17 @@ def test_session_create_sends_gateway_project_options():
         assert (method, path) == ("POST", "/v1/sessions")
         options = json.loads(body)
         _contracts.validate("gateway", "session_create_request", options)
-        assert options == {"root": "/workspace", "channel": "app"}
+        assert options == {"root": "/project", "channel": "app"}
         return 201, {"id": "created"}
 
     async def create_async(url):
         async with AsyncClient.gateway(url):
-            options = await aio.Session.options("/workspace")
+            options = await aio.Session.options("/project")
             assert (await aio.Session.create(**options)).id == "created"
 
     with endpoint(respond) as (url, _):
         with Client.gateway(url):
-            assert Session.create(**Session.options("/workspace")).id == "created"
+            assert Session.create(**Session.options("/project")).id == "created"
         asyncio.run(create_async(url))
 
 

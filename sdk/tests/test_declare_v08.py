@@ -79,14 +79,14 @@ from blockether.vis import Council, aio, context, types
 
 
 def sync(council: Council) -> None:
-    assert_type(context.workspace_root(), Path)
+    assert_type(context.session_root(), Path)
     assert_type(council.get(1), types.CouncilEntry)
     assert_type(council.threads().entries[0], types.CouncilThread)
     council.get("wrong")  # error
 
 
 async def async_(council: aio.Council, session: aio.Session) -> None:
-    assert_type(await aio.context.workspace_root(), Path)
+    assert_type(await aio.context.session_root(), Path)
     assert_type(await council.wake("ping"), types.CouncilEntry)
     assert_type((await council.read()).entries[0], types.CouncilEntry)
     assert_type(session.events(), AsyncIterator[types.Event])

@@ -50,7 +50,7 @@ _TURN = {
     ],
 }
 _CREATE_OPTIONS = {
-    "root": "/workspace",
+    "root": "/project",
     "title": "Session name",
     "idempotency_key": "retry-key",
     "is_child": False,

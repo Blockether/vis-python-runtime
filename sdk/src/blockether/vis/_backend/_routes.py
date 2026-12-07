@@ -583,16 +583,16 @@ def _signal(event: Any) -> Any:
     return event
 
 
-_WORKSPACE_OPS = {
-    "context.workspace_root",
+_ROOT_OPS = {
+    "context.session_root",
     "context.project_root",
-    "context.workspace_files",
+    "context.vc_files",
 }
 _ACTIVITY_ROUTE = "/v1/sessions/:sid/client-calls/:call_id/activity"
 
 
-def _workspace(op_id: str, root: str, local: bool) -> Any:
-    if op_id != "context.workspace_files":
+def _session_root(op_id: str, root: str, local: bool) -> Any:
+    if op_id != "context.vc_files":
         return root
     if not local:
         return None
@@ -614,6 +614,13 @@ def _workspace(op_id: str, root: str, local: bool) -> Any:
     except (subprocess.CalledProcessError, FileNotFoundError):
         return None
     return [Path(os.fsdecode(item)) for item in files.split(b"\0") if item]
+
+
+def _root_field(op: str, raw: Any) -> str:
+    root = _response_field(op, raw, "root")
+    if not isinstance(root, str):
+        raise errors.ProtocolError(f"{op}: invalid response field root")
+    return root
 
 
 def _view_rows(op: str, raw: object, key: str) -> list[object]:
@@ -2029,14 +2036,12 @@ class RouteBackend:
         if op_id == "Attachment.publish":
             route, metadata, attachments = _attachment_request(args, binding)
             return _published(route, self._request(*route, None), metadata, attachments)
-        if op_id in _WORKSPACE_OPS:
+        if op_id in _ROOT_OPS:
             sid = _binding.session_id(binding)
-            root = self._request(
-                "GET", "/v1/sessions/:sid/workspace", {"sid": sid}, {}, None, None
+            row = self._request(
+                "GET", "/v1/sessions/:sid", {"sid": sid}, {}, None, None
             )
-            return _workspace(
-                op_id, _response_field(op_id, root, "workspace")["root"], self.is_local
-            )
+            return _session_root(op_id, _root_field(op_id, row), self.is_local)
         if op_id == "activity.publish":
             call = _binding.call(binding)
             return (
@@ -2065,16 +2070,13 @@ class RouteBackend:
             return _published(
                 route, await self._arequest(*route, None), metadata, attachments
             )
-        if op_id in _WORKSPACE_OPS:
+        if op_id in _ROOT_OPS:
             sid = _binding.session_id(binding)
-            root = await self._arequest(
-                "GET", "/v1/sessions/:sid/workspace", {"sid": sid}, {}, None, None
+            row = await self._arequest(
+                "GET", "/v1/sessions/:sid", {"sid": sid}, {}, None, None
             )
             return await asyncio.to_thread(
-                _workspace,
-                op_id,
-                _response_field(op_id, root, "workspace")["root"],
-                self.is_local,
+                _session_root, op_id, _root_field(op_id, row), self.is_local
             )
         if op_id == "activity.publish":
             call = _binding.call(binding)

@@ -1,4 +1,4 @@
-"""Read facts about the current workspace and call."""
+"""Read facts about the current session and call."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ from blockether.vis._ops import operation
 __all__ = [
     "routes",
     "run_in_thread",
-    "workspace_root",
-    "workspace_files",
+    "session_root",
+    "vc_files",
     "project_root",
     "env",
     "call_env",
@@ -74,18 +74,18 @@ async def _async_run_in_thread(fn: Callable[[*_Args], _R], *args: *_Args) -> _R:
     return await asyncio.to_thread(fn, *args)
 
 
-@operation("context.workspace_root", result=lambda raw, _: Path(raw))
-def workspace_root() -> Path:
-    """Return the active workspace root."""
+@operation("context.session_root", result=lambda raw, _: Path(raw))
+def session_root() -> Path:
+    """Return the root of the active session."""
     ...
 
 
 @operation(
-    "context.workspace_files",
+    "context.vc_files",
     result=lambda raw, _: None if raw is None else [Path(p) for p in raw],
 )
-def workspace_files() -> list[Path] | None:
-    """List the workspace files known to Git."""
+def vc_files() -> list[Path] | None:
+    """List the files under the session root that Git knows."""
     ...
 
 

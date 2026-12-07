@@ -18,12 +18,12 @@ class Host(Protocol):
         """Check a JSON frame against a shared contract."""
         ...
 
-    def workspace_root(self) -> str:
-        """Read the active session working copy, or the outside process directory."""
+    def session_root(self) -> str:
+        """Read the root of the active session, or the outside process directory."""
         ...
 
     def project_root(self) -> str:
-        """Read this extension's project in the session working copy, or the outside process directory."""
+        """Read this extension's project under the session root, or the outside process directory."""
         ...
 
     def python_environment(self) -> str:
@@ -38,8 +38,8 @@ class Host(Protocol):
         """Read where this Vis keeps its Python: launcher, executables and shared packages."""
         ...
 
-    def workspace_files(self) -> list[str] | None:
-        """List the files that Git sees in the working copy, or None without Git."""
+    def vc_files(self) -> list[str] | None:
+        """List the files that Git sees under the session root, or None without Git."""
         ...
 
     def setting_declarations(
@@ -119,7 +119,7 @@ class Host(Protocol):
         ...
 
     def jailed_shell(self, options: Mapping[str, Any]) -> Mapping[str, Any]:
-        """Run one shell operation inside the workspace jail."""
+        """Run one shell operation inside the session jail."""
         ...
 
     def shell_task(

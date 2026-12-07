@@ -1,4 +1,4 @@
-"""Read and change files in a session workspace."""
+"""Read and change files under a session root."""
 
 from __future__ import annotations
 

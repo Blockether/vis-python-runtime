@@ -1483,7 +1483,7 @@ class Routes:
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
     ) -> _Exchange[_types.FilePreview]:
-        """GET /v1/sessions/:sid/fs/file — preview one workspace file by its kind."""
+        """GET /v1/sessions/:sid/fs/file — preview one file under the session root by its kind."""
         response = yield _request(
             "GET",
             "/v1/sessions/:sid/fs/file",
@@ -2515,82 +2515,6 @@ class Routes:
             path={"sid": session_id, "job-id": job_id},
             query=query,
             timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
-    def get_session_workspace(
-        self,
-        session_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.SessionWorkspace]:
-        """GET /v1/sessions/:sid/workspace — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/sessions/:sid/workspace",
-            path={"sid": session_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
-    def patch_session_workspace_branch(
-        self,
-        session_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-        body: JSONValue = None,
-    ) -> _Exchange[_types.SessionWorkspaceBranches]:
-        """PATCH /v1/sessions/:sid/workspace/branch — json response."""
-        response = yield _request(
-            "PATCH",
-            "/v1/sessions/:sid/workspace/branch",
-            path={"sid": session_id},
-            query=query,
-            timeout=timeout,
-            body=body,
-        )
-        return response.json()
-
-    @_sync_route
-    def get_session_workspace_branches(
-        self,
-        session_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.SessionWorkspaceBranches]:
-        """GET /v1/sessions/:sid/workspace/branches — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/sessions/:sid/workspace/branches",
-            path={"sid": session_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
-    def patch_session_workspace_root(
-        self,
-        session_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-        body: JSONValue = None,
-    ) -> _Exchange[_types.SessionWorkspace]:
-        """PATCH /v1/sessions/:sid/workspace/root — json response."""
-        response = yield _request(
-            "PATCH",
-            "/v1/sessions/:sid/workspace/root",
-            path={"sid": session_id},
-            query=query,
-            timeout=timeout,
-            body=body,
         )
         return response.json()
 

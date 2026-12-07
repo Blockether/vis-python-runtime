@@ -678,7 +678,7 @@ def test_sync_corrupt_release_record_uses_the_live_catalog(
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize("scope", ["workspace/.vis/extensions", "home/.vis/extensions"])
+@pytest.mark.parametrize("scope", ["project/.vis/extensions", "home/.vis/extensions"])
 def test_installed_sources_use_name_and_version_without_staging_layers(
     releases, tmp_path, scope
 ):
@@ -698,16 +698,16 @@ def test_installed_sources_use_name_and_version_without_staging_layers(
 
 def test_installer_state_is_ignored_without_hiding_authored_scripts(releases, tmp_path):
     _, _, _ = releases
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    subprocess.run(["git", "init", str(workspace)], check=True, capture_output=True)
-    target = workspace / ".vis/extensions"
+    project = tmp_path / "project"
+    project.mkdir()
+    subprocess.run(["git", "init", str(project)], check=True, capture_output=True)
+    target = project / ".vis/extensions"
     package.install(
         REPOSITORY, target, trust=True, subdirectory="plugins/greeting", save=True
     )
     (target / "custom.py").write_text("# Authored extension\n")
     status = subprocess.run(
-        ["git", "-C", str(workspace), "status", "--porcelain", "--untracked-files=all"],
+        ["git", "-C", str(project), "status", "--porcelain", "--untracked-files=all"],
         check=True,
         capture_output=True,
         text=True,

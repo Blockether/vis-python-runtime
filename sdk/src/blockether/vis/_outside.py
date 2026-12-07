@@ -132,12 +132,12 @@ def tool_call_provider() -> None:
 # -- Where the outside host keeps things --------------------------------------
 
 
-def workspace_root() -> str:
+def session_root() -> str:
     """Use the current process directory when no Vis session owns this call."""
     return str(Path.cwd())
 
 
-def workspace_files() -> list[str] | None:
+def vc_files() -> list[str] | None:
     """List the files that Git sees under the process directory, or None."""
     root = Path.cwd()
     try:
@@ -1935,15 +1935,15 @@ def contract_problems(name: str, definition: str | None, value: str) -> list[str
 
 _IMPLEMENTATIONS = {
     "contract_problems": contract_problems,
-    "workspace_root": workspace_root,
-    "project_root": workspace_root,
+    "session_root": session_root,
+    "project_root": session_root,
     "python_environment": python_environment,
     "python_dependency_sync": python_dependency_sync,
     "python_runtime": python_runtime,
-    "workspace_files": workspace_files,
+    "vc_files": vc_files,
     "setting_declarations": setting_declarations,
     "setting": setting,
-    "setting_root": workspace_root,
+    "setting_root": session_root,
     "state_get": state_get,
     "state_put": state_put,
     "state_del": state_del,

@@ -94,11 +94,11 @@ def _observed(task, timeout):
     return task.result()
 
 
-def test_workspace_root_tracks_outside_process_directory(tmp_path, monkeypatch):
+def test_session_root_tracks_outside_process_directory(tmp_path, monkeypatch):
     # Regression, #280: the public SDK must supply the same working root to extensions.
     monkeypatch.chdir(tmp_path)
-    assert vis.context.workspace_root() == tmp_path
-    assert isinstance(vis.context.workspace_root(), Path)
+    assert vis.context.session_root() == tmp_path
+    assert isinstance(vis.context.session_root(), Path)
 
 
 def test_project_root_tracks_outside_process_directory(tmp_path, monkeypatch):

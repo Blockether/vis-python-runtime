@@ -27,7 +27,6 @@ from blockether.vis.types import (
     SessionMatch,
     SessionOrigin,
     SessionTeam,
-    SessionWorkspace,
     TurnCancel,
     TurnCouncil,
     TurnRecord,
@@ -146,9 +145,7 @@ class Session(Entity):
     model_pref: None | AgentsModelPair = field(
         "model_pref", "The session model pref.", None
     )
-    workspace: SessionWorkspace | None = field(
-        "workspace", "The session workspace.", None
-    )
+    root: str | None = field("root", "The session root directory.", None)
     modified_at: int | None = field("modified_at", "The session modified at.", None)
     running_request: str | None = field(
         "running_request", "The session running request.", None
@@ -230,7 +227,7 @@ class Session(Entity):
         runtime_id: str | None = None,
         timeout: float | None = None,
     ) -> Session:
-        """Make a session with the specified model, group, and workspace.
+        """Make a session with the specified model, group, and root.
 
         Omit `runtime_id` to use the runtime configured on the gateway.
         The runtime does not change after creation.

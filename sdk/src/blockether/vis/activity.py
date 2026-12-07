@@ -514,7 +514,7 @@ class ActivityDiff(ActivityCode):
 class ActivityTable(_ActivityBlock):
     """A rectangular table. Input lists are snapshotted as tuples.
 
-    ``paths`` is optional and, when given, holds one workspace path per row so
+    ``paths`` is optional and, when given, holds one path under the session root per row so
     clients can open that row's file. Use an empty string for a row without one.
     """
 

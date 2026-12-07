@@ -2173,9 +2173,9 @@ class Project(TypedDict):
     color: NotRequired[str | None]
     position: NotRequired[int]
     session_count: NotRequired[int]
-    workspace_root: NotRequired[str | None]
     created_at: int
     archived_at: NotRequired[int | None]
+    root: NotRequired[str | None]
 
 
 class SessionGroupRecord(TypedDict):
@@ -2297,11 +2297,6 @@ class SessionAgent(TypedDict):
     budget_notice: NotRequired[str]
 
 
-class SessionWorkspace(TypedDict):
-    root: str
-    label: str | None
-
-
 class TurnCouncilEntry(TypedDict):
     """One Council entry that a turn took."""
 
@@ -2415,10 +2410,10 @@ class SessionMatch(TypedDict):
 
 class SessionResume(TypedDict):
     cursor: int
-    workspace: dict[str, JSONValue] | None
     queued_turns: list[dict[str, JSONValue]]
     queue_paused: JSONValue
     running_client_id: str | None
+    root: JSONValue
 
 
 class SessionRecord(TypedDict):
@@ -2456,7 +2451,6 @@ class SessionRecord(TypedDict):
     agent: SessionAgent
     server_time_ms: int
     model_pref: NotRequired[None | AgentsModelPair]
-    workspace: NotRequired[SessionWorkspace]
     modified_at: NotRequired[int]
     running_request: NotRequired[str]
     running_request_kind: NotRequired[str]
@@ -2470,6 +2464,7 @@ class SessionRecord(TypedDict):
     is_unread: NotRequired[bool]
     match: NotRequired[SessionMatch]
     resume: NotRequired[SessionResume]
+    root: NotRequired[str]
 
 
 class SessionRead(TypedDict):
@@ -2698,7 +2693,7 @@ class SessionList(TypedDict):
 
 class SessionCreatedResume(TypedDict):
     cursor: int
-    workspace: dict[str, JSONValue] | None
+    root: JSONValue
 
 
 class SessionCreated(TypedDict):
@@ -2712,7 +2707,6 @@ class SessionCreated(TypedDict):
     title: str | None
     goal: None | SessionGoal
     external_id: str | None
-    workspace_id: str | None
     group_id: str | None
     origin: SessionOrigin
     resume: NotRequired[SessionCreatedResume]
@@ -3814,7 +3808,7 @@ class SessionVc(TypedDict):
     computing: bool
 
 
-class SessionWorkspaceBranches(TypedDict):
+class SessionVcBranches(TypedDict):
     branch: str | None
     branches: list[str]
 
@@ -5611,8 +5605,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/turns/:tid/trace": "TurnTrace",
     "GET /v1/sessions/:sid/usage": "SessionUsage",
     "GET /v1/sessions/:sid/vc": "SessionVc",
-    "GET /v1/sessions/:sid/vc/branch": "SessionWorkspace",
-    "GET /v1/sessions/:sid/vc/branches": "SessionWorkspaceBranches",
+    "GET /v1/sessions/:sid/vc/branches": "SessionVcBranches",
     "GET /v1/sessions/:sid/views/input": "ViewRequests",
     "GET /v1/sessions/:sid/views/input/:view-id": "SdkInputWait",
     "GET /v1/sessions/:sid/views/live": "AppList",
@@ -5624,8 +5617,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/voice/jobs/:job-id": "VoiceJob",
     "GET /v1/sessions/:sid/voice/jobs/:job-id/events": "JobEventPayload",
     "GET /v1/sessions/:sid/voice/live/:vid": "VoiceLiveSnapshot",
-    "GET /v1/sessions/:sid/workspace": "SessionWorkspace",
-    "GET /v1/sessions/:sid/workspace/branches": "SessionWorkspaceBranches",
     "GET /v1/sessions/actions/search": "SessionSearch",
     "GET /v1/settings": "Settings",
     "GET /v1/settings/:id": "Setting",
@@ -5649,9 +5640,8 @@ RESPONSE_TYPES: dict[str, str] = {
     "PATCH /v1/sessions/:sid": "SessionRecord",
     "PATCH /v1/sessions/:sid/model": "SessionModelRecord",
     "PATCH /v1/sessions/:sid/turns/:tid": "TurnRecord",
+    "PATCH /v1/sessions/:sid/vc/branch": "SessionVcBranches",
     "PATCH /v1/sessions/:sid/views/live/:view-id": "SdkViewStatus",
-    "PATCH /v1/sessions/:sid/workspace/branch": "SessionWorkspaceBranches",
-    "PATCH /v1/sessions/:sid/workspace/root": "SessionWorkspace",
     "PATCH /v1/settings": "Settings",
     "PATCH /v1/speech/voices/:voice-id": "SpeechVoice",
     "POST /v1/admin/drain": "GatewayDrain",

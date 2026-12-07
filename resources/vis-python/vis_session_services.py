@@ -111,7 +111,7 @@ def wrap(namespace, row, invoke):
             return sdk.attach(source, {**options, **aliases})
         encoded = _attachment_value(source)
         if isinstance(encoded, dict) and len(encoded["base64"]) > 1_048_576:
-            raise ValueError("attach: the package wire limit was exceeded. Attach a workspace file by path.")
+            raise ValueError("attach: the package wire limit was exceeded. Attach a file under the session root by path.")
         result = reply(encoded, options={**options, **aliases})
         if result["__vis_print__"] is not None:
             print(result["__vis_print__"])
