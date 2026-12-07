@@ -230,18 +230,24 @@
     (is (str/includes? (slurp ".github/workflows/release.yml")
                        "path: target/vis-python-runtime.jar"))))
 
-(deftest workflows-use-hosted-macos-test
-  (doseq [path
-          [".github/workflows/ci.yml" ".github/workflows/release.yml"]
+(defn- job-text
+  "The text of the job that builds macOS: no cache may be saved on the local Mac."
+  [body]
+  (let [start (or (str/index-of body "\n  darwin:") (str/index-of body "\n  native:"))]
+    (subs body start (str/index-of body "\n\n  " (inc start)))))
 
-          :let [body
-                (slurp path)]]
-
-    (is (str/includes? body "macos-26") path)
-    (is (not (str/includes? body "vis-macos-arm64")) path)
-    (is (not (str/includes? body "self-hosted")) path)
-    (is (not (str/includes? body "inputs.runner")) path))
-  (is (not (str/includes? (slurp ".github/workflows/ci.yml") "head.repo.full_name"))))
+(deftest workflows-build-macos-on-the-local-mac-test
+  (testing "every macOS job runs on the local Mac in its own folders"
+    (doseq [path [".github/workflows/ci.yml" ".github/workflows/release.yml"]
+            :let [body (slurp path)]]
+      (is (str/includes? body "[self-hosted, macOS, ARM64, vis-macos-arm64]") path)
+      (is (not (str/includes? body "macos-26")) path)
+      (is (str/includes? body "echo \"HOME=$base/home\"") path)
+      (is (str/includes? body "echo \"TMPDIR=$base/tmp\"") path)
+      (is (not (str/includes? (job-text body) "cache")) path)))
+  (testing "a pull request from a fork never runs on the local Mac"
+    (is (str/includes? (slurp ".github/workflows/ci.yml")
+                       "github.event.pull_request.head.repo.full_name == github.repository"))))
 
 (deftest linux-builds-target-ubuntu-22-test
   ;; Ubuntu 22.04 users could not load libvispython built against glibc 2.38+.

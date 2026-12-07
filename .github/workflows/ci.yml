@@ -58,15 +58,33 @@ jobs:
 
   darwin:
     name: build + test ${{ matrix.platform }}
-    runs-on: macos-26
+    # The local Mac runs only code from this repository, never from a fork.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, ARM64, vis-macos-arm64]
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Vis dropped Intel macOS. 0.5.67 is the last darwin-x64 archive.
+          # macOS builds are arm64 only.
           - { platform: darwin-arm64, worker: true, jdk-arch: aarch64, rust-target: aarch64-apple-darwin, prefix: "" }
     steps:
       - uses: actions/checkout@v6
+      - name: Give the job its own home and temp folder on the local Mac
+        if: runner.environment == 'self-hosted'
+        run: |
+          # The runner is shared. Each job gets new folders, and only the Rust
+          # toolchain comes from the home of the runner user.
+          base="$RUNNER_TEMP/job-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-${{ matrix.platform }}"
+          rm -rf "$base" && mkdir -p "$base/home" "$base/tmp"
+          {
+            echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
+            echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
+            echo "HOME=$base/home"
+            echo "TMPDIR=$base/tmp"
+            echo "JOB_BASE=$base"
+          } >> "$GITHUB_ENV"
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/setup-graalvm-25
         if: matrix.worker
       - uses: actions/setup-java@v5
@@ -91,6 +109,9 @@ jobs:
           ${{ matrix.prefix }} clojure -M:test
           ${{ matrix.prefix }} clojure -T:build platform-archive :platform '${{ matrix.platform }}'
           ${{ matrix.prefix }} scripts/verify-platform-archive.sh '${{ matrix.platform }}'
+      - name: Remove the job folders on the local Mac
+        if: always() && runner.environment == 'self-hosted' && env.JOB_BASE != ''
+        run: rm -rf "$JOB_BASE"
 
   # Native Windows on Arm. GraalVM CE has no windows-arm64 build, so this archive
   # has no native worker image and the tests run the JVM worker on a stock JDK.
