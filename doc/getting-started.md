@@ -16,9 +16,9 @@ archive for your operating system and CPU. Download these assets from the same
   and a runnable Java example. Extract it. Open `index.html`. The Java reference
   includes a search box.
 
-Released platform tags are `linux-x64`, `linux-arm64`, `darwin-x64`,
-`darwin-arm64`, `windows-x64`, and `windows-arm64`. The `darwin-x64` and `windows-arm64`
-archives have no native worker. Linux requires glibc 2.35 or newer. On WSL2,
+Released platform tags are `linux-x64`, `linux-arm64`, `darwin-arm64`,
+`windows-x64`, and `windows-arm64`. Releases up to 0.5.67 also have `darwin-x64`.
+The `darwin-x64` and `windows-arm64` archives have no native worker. Linux requires glibc 2.35 or newer. On WSL2,
 use the matching Linux archive. On Windows on Arm, keep `vispython.dll` and the
 `python/` tree together.
 

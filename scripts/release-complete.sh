@@ -8,9 +8,12 @@ set -uo pipefail
 # The first release with each Windows archive. Older tags do not have one.
 windows_arm64=0.5.65
 windows_x64=0.5.67
+# The last release with a darwin-x64 archive. Vis dropped Intel macOS.
+darwin_x64_last=0.5.67
 since() { [[ "$(printf '%s\n' "$1" "$2" | sort -V | tail -n1)" == "$2" ]]; }
 expected() {
-  local platforms=(linux-x64 linux-arm64 darwin-arm64 darwin-x64)
+  local platforms=(linux-x64 linux-arm64 darwin-arm64)
+  if since "$1" "$darwin_x64_last"; then platforms+=(darwin-x64); fi
   if since "$windows_arm64" "$1"; then platforms+=(windows-arm64); fi
   if since "$windows_x64" "$1"; then platforms+=(windows-x64); fi
   printf 'vis-python-runtime-%s-'"$1"'.tar.gz\n' "${platforms[@]}"

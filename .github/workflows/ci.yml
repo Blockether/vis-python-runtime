@@ -63,15 +63,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # No GraalVM CE for darwin-x64: that archive ships without a worker image
-          # (build.clj `worker-platforms`) and is built on a stock JDK under Rosetta.
+          # Vis dropped Intel macOS. 0.5.67 is the last darwin-x64 archive.
           - { platform: darwin-arm64, worker: true, jdk-arch: aarch64, rust-target: aarch64-apple-darwin, prefix: "" }
-          - { platform: darwin-x64, worker: false, jdk-arch: x64, rust-target: x86_64-apple-darwin, prefix: "/usr/bin/arch -x86_64" }
     steps:
       - uses: actions/checkout@v6
-      - name: Verify Rosetta for the x64 build
-        if: matrix.platform == 'darwin-x64'
-        run: /usr/bin/arch -x86_64 /usr/bin/uname -m | grep -qx x86_64
       - uses: ./.github/actions/setup-graalvm-25
         if: matrix.worker
       - uses: actions/setup-java@v5
