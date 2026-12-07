@@ -1,6 +1,6 @@
 /* Windows implementation details for the single vispython translation unit.
  * The C ABI and interpreter policy are shared with POSIX; only OS primitives live here.
- * Windows x64 uses the system CRT and kernel32, not a bundled pthread implementation.
+ * Windows x64 and arm64 use the system CRT and kernel32, not a bundled pthread implementation.
  */
 #ifndef VISPYTHON_WINDOWS_H
 #define VISPYTHON_WINDOWS_H
@@ -87,7 +87,7 @@ static void pthread_once(pthread_once_t *once, void (*function)(void))
 
 static void pthread_key_create(pthread_key_t *key, void (*destructor)(void *))
 {
-    /* On x64 Windows the callback and C calling conventions are identical. */
+    /* On x64 and arm64 Windows the callback and C calling conventions are identical. */
     *key = FlsAlloc((PFLS_CALLBACK_FUNCTION)destructor);
     if (*key == FLS_OUT_OF_INDEXES) abort();
 }

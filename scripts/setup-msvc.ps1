@@ -10,21 +10,30 @@ if ([string]::IsNullOrWhiteSpace($EnvironmentFile) -or
     throw 'An absolute GitHub environment file path is required.'
 }
 
+# Use the native toolchain of the host: x64 on x64, arm64 on arm64.
+$architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+$toolchain = switch ($architecture) {
+    'X64' { @{ Arch = 'x64'; Component = 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64' } }
+    'Arm64' { @{ Arch = 'arm64'; Component = 'Microsoft.VisualStudio.Component.VC.Tools.ARM64' } }
+    default { throw "Unsupported Windows architecture: $architecture" }
+}
+$arch = $toolchain.Arch
+
 $before = [System.Environment]::GetEnvironmentVariables('Process')
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
 $installations = @(& $vswhere -latest -products '*' `
-    -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
+    -requires $toolchain.Component -property installationPath)
 if ($LASTEXITCODE -ne 0 -or $installations.Count -ne 1 -or
         [string]::IsNullOrWhiteSpace($installations[0])) {
-    throw 'Visual Studio with the x64 C++ toolchain was not found.'
+    throw "Visual Studio with the $arch C++ toolchain was not found."
 }
 
 $installation = $installations[0].Trim()
 Import-Module (Join-Path $installation 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
 Enter-VsDevShell -VsInstallPath $installation -SkipAutomaticLocation `
-    -DevCmdArguments '-arch=x64 -host_arch=x64'
-if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64' -or $env:VSCMD_ARG_HOST_ARCH -ne 'x64') {
-    throw 'Visual Studio did not activate the requested x64 toolchain.'
+    -DevCmdArguments "-arch=$arch -host_arch=$arch"
+if ($env:VSCMD_ARG_TGT_ARCH -ne $arch -or $env:VSCMD_ARG_HOST_ARCH -ne $arch) {
+    throw "Visual Studio did not activate the requested $arch toolchain."
 }
 foreach ($tool in @('cl.exe', 'link.exe')) {
     $command = Get-Command $tool -CommandType Application
@@ -43,4 +52,4 @@ foreach ($entry in [System.Environment]::GetEnvironmentVariables('Process').GetE
     $changes.Add("$($entry.Key)=$($entry.Value)")
 }
 [System.IO.File]::AppendAllLines($EnvironmentFile, $changes, [System.Text.UTF8Encoding]::new($false))
-Write-Output 'Configured the MSVC x64 build environment.'
+Write-Output "Configured the MSVC $arch build environment."

@@ -13,29 +13,33 @@
 
 (def lib 'com.blockether/vis-python-runtime)
 
-(def native-platforms #{"linux-x64" "linux-arm64" "darwin-arm64" "darwin-x64" "windows-x64"})
+(def native-platforms
+  #{"linux-x64" "linux-arm64" "darwin-arm64" "darwin-x64" "windows-x64" "windows-arm64"})
 
 (def native-libs
   {"linux-x64" ["libvispython.so"]
    "linux-arm64" ["libvispython.so"]
    "darwin-arm64" ["libvispython.dylib"]
    "darwin-x64" ["libvispython.dylib"]
-   "windows-x64" ["vispython.dll"]})
+   "windows-x64" ["vispython.dll"]
+   "windows-arm64" ["vispython.dll"]})
 
 (def worker-platforms
   "Platforms whose archive carries `vis-python-worker`, the interpreter worker
    compiled to a native image (`worker-image`). GraalVM CE publishes no
-   darwin-x64 build, so that archive ships without one and a host there runs
-   `com.blockether.vispython.Worker` on its own JVM instead."
+   darwin-x64 or windows-arm64 build, so those archives ship without one and a
+   host there runs `com.blockether.vispython.Worker` on its own JVM instead."
   #{"linux-x64" "linux-arm64" "darwin-arm64" "windows-x64"})
+
+(defn- windows-platform? [platform] (str/starts-with? platform "windows-"))
 
 (defn- worker-executable
   [platform]
-  (if (= platform "windows-x64") "vis-python-worker.exe" "vis-python-worker"))
+  (if (windows-platform? platform) "vis-python-worker.exe" "vis-python-worker"))
 
 (defn- uv-executable
   [platform]
-  (if (= platform "windows-x64") "python/Scripts/uv.exe" "python/bin/uv"))
+  (if (windows-platform? platform) "python/Scripts/uv.exe" "python/bin/uv"))
 
 (def version
   "The repo-root VIS_PYTHON_VERSION file, verbatim — the single version source,
@@ -219,12 +223,12 @@
         (when home
           (io/file home
                    "bin"
-                   (if (= (host-platform) "windows-x64") "native-image.cmd" "native-image")))
+                   (if (windows-platform? (host-platform)) "native-image.cmd" "native-image")))
 
         command
         (if (and launcher (.isFile launcher))
           (.getAbsolutePath launcher)
-          (if (= (host-platform) "windows-x64") "native-image.cmd" "native-image"))
+          (if (windows-platform? (host-platform)) "native-image.cmd" "native-image"))
 
         want
         (get @graal-pin "GRAAL_VERSION")

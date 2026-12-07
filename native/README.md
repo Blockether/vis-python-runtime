@@ -94,8 +94,29 @@ The local archive contains `vispython.dll`, `vis-python-worker.exe`, a complete
 `python/` tree, and `python/Scripts/uv.exe`. The Windows build uses checked-in
 SHA-256 pins for CPython and uv. The GraalVM CE setup action checks its download
 against a SHA-256 pin. Build with MSVC. MinGW and POSIX emulation are not part of
-the build. Run Windows tests locally; CI has no active Windows job.
+the build. Run Windows x64 tests locally; CI has no active Windows x64 job.
 
-Windows has no release archive. The source build targets x64 only. These
-instructions cover the Python runtime, not the Vis gateway, terminal, or
-workspace features on Windows.
+Windows x64 has no release archive. These instructions cover the Python
+runtime, not the Vis gateway, terminal, or workspace features on Windows.
+
+## Windows arm64
+
+CI and releases build `windows-arm64` natively on the `windows-11-arm` runner.
+The same `build.ps1` selects the arm64 CPython and uv archives from their SHA-256
+pins. Use an arm64 JDK 25 and a Visual Studio arm64 Native Tools environment
+(`scripts/setup-msvc.ps1` selects the toolchain of the host). GraalVM CE has no
+Windows arm64 build, so this archive has no `vis-python-worker.exe`. A host runs
+`com.blockether.vispython.Worker` on its own JVM instead.
+
+```powershell
+./native/vispython/build.ps1
+clojure -T:build javac
+./scripts/test-windows.ps1
+clojure -T:build platform-archive :platform windows-arm64
+./scripts/verify-platform-archive.ps1 -Platform windows-arm64
+./scripts/test-windows-package.ps1
+```
+
+`verify-platform-archive.ps1` checks that each executable file is an ARM64 image.
+`test-windows-package.ps1` builds the Vis session package and runs its session
+worker.

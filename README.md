@@ -3,10 +3,10 @@
 Run CPython from Java or Clojure, including native Python packages. The runtime
 bundles its own interpreter. [Vis](https://github.com/Blockether/vis) uses it.
 
-**Released platforms:** Linux x64 and arm64, and macOS x64 and arm64.
-Use JDK 22 or newer. Builds and release tests use JDK 25. Linux requires
+**Released platforms:** Linux x64 and arm64, macOS x64 and arm64, and Windows
+arm64. Use JDK 22 or newer. Builds and release tests use JDK 25. Linux requires
 glibc 2.35 or newer. On Windows x64, [build from source](native/README.md#windows-x64).
-CI does not build Windows. Releases have no Windows archive.
+CI and releases do not build Windows x64.
 
 ## Start here
 

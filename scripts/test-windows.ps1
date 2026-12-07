@@ -8,14 +8,23 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (-not $IsWindows) { throw 'Windows runtime execution tests require Windows.' }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+$platform = switch ($architecture) {
+    'X64' { 'windows-x64' }
+    'Arm64' { 'windows-arm64' }
+    default { throw "Unsupported Windows architecture: $architecture" }
+}
 $runtime = if ($env:VIS_PYTHON_NATIVE_PATH) {
     if (Test-Path -LiteralPath $env:VIS_PYTHON_NATIVE_PATH -PathType Leaf) {
         Split-Path $env:VIS_PYTHON_NATIVE_PATH
     }
     else { $env:VIS_PYTHON_NATIVE_PATH }
 }
-else { Join-Path $repo 'generated/prebuilds/windows-x64' }
-foreach ($name in @('vispython.dll', 'vis-python-worker.exe', 'python/python.exe')) {
+else { Join-Path $repo "generated/prebuilds/$platform" }
+# GraalVM CE has no windows-arm64 build, so that runtime has no native worker image.
+$required = @('vispython.dll', 'python/python.exe')
+if ($platform -eq 'windows-x64') { $required += 'vis-python-worker.exe' }
+foreach ($name in $required) {
     if (-not (Test-Path -LiteralPath (Join-Path $runtime $name) -PathType Leaf)) {
         throw "Windows execution cannot be skipped: missing $name in $runtime"
     }

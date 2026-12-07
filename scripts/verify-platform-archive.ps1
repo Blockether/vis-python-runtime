@@ -1,7 +1,7 @@
 #requires -Version 7.3
 # Execute the complete extracted Windows artifact without borrowing host Python.
 [CmdletBinding()]
-param([ValidateSet('windows-x64')][string] $Platform = 'windows-x64')
+param([ValidateSet('windows-x64', 'windows-arm64')][string] $Platform = 'windows-x64')
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -15,11 +15,28 @@ if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw "Missing $arc
 if (Test-Path -LiteralPath $unpacked) { Remove-Item -LiteralPath $unpacked -Recurse -Force }
 $null = New-Item -ItemType Directory -Path $unpacked
 & tar.exe -xzf $archive -C $unpacked
-foreach ($relative in @('vispython.dll', 'vis-python-worker.exe', 'python/python.exe',
-        'python/python314.dll', 'python/Lib/os.py', 'python/Scripts/uv.exe',
-        'licenses/uv-LICENSE-MIT', 'licenses/uv-LICENSE-APACHE')) {
+# GraalVM CE has no windows-arm64 build, so that archive has no native worker image.
+$hasWorker = $Platform -eq 'windows-x64'
+$required = @('vispython.dll', 'python/python.exe',
+    'python/python314.dll', 'python/Lib/os.py', 'python/Scripts/uv.exe',
+    'licenses/uv-LICENSE-MIT', 'licenses/uv-LICENSE-APACHE')
+if ($hasWorker) { $required += 'vis-python-worker.exe' }
+elseif (Test-Path -LiteralPath (Join-Path $unpacked 'vis-python-worker.exe')) {
+    throw "Unexpected native worker image in the $Platform runtime"
+}
+foreach ($relative in $required) {
     if (-not (Test-Path -LiteralPath (Join-Path $unpacked $relative) -PathType Leaf)) {
         throw "Incomplete Windows runtime: $relative"
+    }
+}
+# Each executable file must be native code for the platform, not an emulated image.
+$machine = if ($Platform -eq 'windows-arm64') { 0xAA64 } else { 0x8664 }
+foreach ($relative in @('vispython.dll', 'python/python.exe', 'python/python314.dll', 'python/Scripts/uv.exe')) {
+    $bytes = [System.IO.File]::ReadAllBytes((Join-Path $unpacked $relative))
+    $header = [System.BitConverter]::ToInt32($bytes, 0x3C)
+    if ([System.BitConverter]::ToUInt32($bytes, $header) -ne 0x00004550 -or
+            [System.BitConverter]::ToUInt16($bytes, $header + 4) -ne $machine) {
+        throw "Not a $Platform image: $relative"
     }
 }
 foreach ($relative in @('visjail.dll', 'visjail-ui.exe')) {
@@ -47,8 +64,12 @@ try {
     & $uv @uvArguments sync --python $python --no-python-downloads
     & $uv @uvArguments sync --check
     & $uv @uvArguments run --no-sync python -I -c 'import pathlib, ssl, sqlite3, sys; assert sys.prefix != sys.base_prefix; assert pathlib.Path(sys.base_prefix).samefile(sys.argv[1]); print("bundled Windows uv + Python: ok")' (Join-Path $unpacked 'python')
-    $workerVersion = & (Join-Path $unpacked 'vis-python-worker.exe') --version
-    if ($workerVersion.Trim() -ne $version) { throw "Unexpected worker version: $workerVersion" }
+    & $python -I -c 'import sys, sysconfig; assert sysconfig.get_platform() == sys.argv[1], sysconfig.get_platform()' `
+        $(if ($Platform -eq 'windows-arm64') { 'win-arm64' } else { 'win-amd64' })
+    if ($hasWorker) {
+        $workerVersion = & (Join-Path $unpacked 'vis-python-worker.exe') --version
+        if ($workerVersion.Trim() -ne $version) { throw "Unexpected worker version: $workerVersion" }
+    }
 }
 finally {
     $env:PATH = $oldPath

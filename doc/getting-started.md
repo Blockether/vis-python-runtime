@@ -16,11 +16,13 @@ archive for your operating system and CPU. Download these assets from the same
   and a runnable Java example. Extract it. Open `index.html`. The Java reference
   includes a search box.
 
-Released platform tags are `linux-x64`, `linux-arm64`, `darwin-x64`, and
-`darwin-arm64`. The `darwin-x64` archive has no native worker. Linux requires
-glibc 2.35 or newer. On WSL2, use the matching Linux archive.
+Released platform tags are `linux-x64`, `linux-arm64`, `darwin-x64`,
+`darwin-arm64`, and `windows-arm64`. The `darwin-x64` and `windows-arm64`
+archives have no native worker. Linux requires glibc 2.35 or newer. On WSL2,
+use the matching Linux archive. On Windows on Arm, keep `vispython.dll` and the
+`python/` tree together.
 
-Windows: no release archive. For the Windows examples, build the runtime from
+Windows x64: no release archive. For the Windows examples, build the runtime from
 source on Windows 11 x64 or Windows Server 2022 x64. Keep `vispython.dll`, the
 native worker, and the `python/` tree together.
 Read [embedding and confinement](embedding.md) before running untrusted code.

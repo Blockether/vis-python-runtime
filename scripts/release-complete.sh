@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
-# Check that the GitHub Release of TAG is published and has all seven runtime
-# assets uploaded and not empty. Prints each missing asset name on stdout.
+# Check that the GitHub Release of TAG is published and has all runtime assets
+# uploaded and not empty. Prints each missing asset name on stdout.
 # Exit 0: complete. 1: not complete. 2: other error.
 # Needs gh with GH_TOKEN and GH_REPO. Usage: scripts/release-complete.sh vX.Y.Z
-# With --expected, print the seven asset names of the tag and stop.
+# With --expected, print the asset names of the tag and stop.
 set -uo pipefail
+# The first release with a windows-arm64 archive. Older tags do not have one.
+windows_arm64=0.5.65
 expected() {
-  printf '%s\n' vis-python-runtime-{linux-x64,linux-arm64,darwin-arm64,darwin-x64}-"$1".tar.gz \
-    vis-python-runtime.jar vis-python-runtime-api-docs-"$1".zip vis-python-runtime-"$1"-javadoc.jar
+  local platforms=(linux-x64 linux-arm64 darwin-arm64 darwin-x64)
+  if [[ "$(printf '%s\n' "$windows_arm64" "$1" | sort -V | tail -n1)" == "$1" ]]; then
+    platforms+=(windows-arm64)
+  fi
+  printf 'vis-python-runtime-%s-'"$1"'.tar.gz\n' "${platforms[@]}"
+  printf '%s\n' vis-python-runtime.jar vis-python-runtime-api-docs-"$1".zip vis-python-runtime-"$1"-javadoc.jar
 }
 if [[ "${1:-}" == --expected ]]; then
   expected "${2#v}"

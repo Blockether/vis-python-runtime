@@ -221,7 +221,7 @@
           windows? (str/starts-with? (Native/platform) "windows-")
           command (get-in manifest
                           (if windows?
-                            ["platforms" "windows-x64" "commands" "session"]
+                            ["platforms" (Native/platform) "commands" "session"]
                             ["commands" "session"]))]
 
       (is (not-any? #(or (= "jre" (.getName ^File %))

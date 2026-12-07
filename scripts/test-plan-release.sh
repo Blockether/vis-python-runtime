@@ -67,6 +67,10 @@ plan 0 "" "no change"
 rm "$scratch/releases/v0.1.0"; plan 0 "tag=v0.1.0" "a missing release must be built again"
 publish v0.1.0; sed -i.bak '$d' "$scratch/releases/v0.1.0"; plan 0 "tag=v0.1.0" "a missing asset must build the release again"
 [[ "$("${script%/*}/release-complete.sh" v0.1.0)" == vis-python-runtime-0.1.0-javadoc.jar ]] || fail "the check must name the missing asset"
+expected_names() { "${script%/*}/release-complete.sh" --expected "$1" | tr '\n' ' '; }
+[[ "$(expected_names v0.5.64)" != *windows-arm64* ]] || fail "a release before 0.5.65 must not need a windows-arm64 archive"
+[[ "$(expected_names v0.5.65)" == *vis-python-runtime-windows-arm64-0.5.65.tar.gz* ]] || fail "0.5.65 must need a windows-arm64 archive"
+[[ "$(expected_names v0.5.100)" == *vis-python-runtime-windows-arm64-0.5.100.tar.gz* ]] || fail "versions compare by number"
 failed_build v0.1.0; failed_build v0.1.0
 plan 0 "tag=v0.1.0" "two failed builds must allow another attempt"
 failed_build v0.1.0

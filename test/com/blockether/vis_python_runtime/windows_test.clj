@@ -75,8 +75,14 @@
     (#'worker-test/exercise! #'worker-test/jvm-argv)))
 
 (deftest windows-native-worker-protocol-test
-  (if-not (str/starts-with? (Native/platform) "windows-")
-    (println "SKIP Windows native worker: exercised on the Windows CI runner")
-    (let [argv (#'worker-test/image-argv)]
-      (is (some? argv) "Windows CI must build the native worker, never skip")
-      (when argv (#'worker-test/exercise! argv)))))
+  (cond (not (str/starts-with? (Native/platform) "windows-"))
+        (println "SKIP Windows native worker: exercised on the Windows CI runner")
+
+        ;; GraalVM CE has no windows-arm64 build. The JVM worker test above covers that platform.
+        (not= "windows-x64" (Native/platform))
+        (println "SKIP Windows native worker: no GraalVM CE build for" (Native/platform))
+
+        :else
+        (let [argv (#'worker-test/image-argv)]
+          (is (some? argv) "Windows CI must build the native worker, never skip")
+          (when argv (#'worker-test/exercise! argv)))))

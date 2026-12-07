@@ -39,6 +39,7 @@ jobs:
     outputs:
       sha: ${{ steps.check.outputs.sha }}
       needed: ${{ steps.check.outputs.needed }}
+      windows-arm64: ${{ steps.check.outputs.windows-arm64 }}
     steps:
       - uses: actions/checkout@v6
       - id: check
@@ -49,6 +50,10 @@ jobs:
           sha="$(git ls-remote origin "refs/tags/$RELEASE_TAG" "refs/tags/$RELEASE_TAG^{}" | tail -n1 | cut -f1)"
           test -n "$sha" || { echo "No tag $RELEASE_TAG." >&2; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          # Only tags from 0.5.65 have a windows-arm64 archive.
+          if scripts/release-complete.sh --expected "$RELEASE_TAG" | grep -q -- -windows-arm64-; then
+            echo "windows-arm64=true" >> "$GITHUB_OUTPUT"
+          fi
           rc=0; scripts/release-complete.sh "$RELEASE_TAG" || rc=$?
           case "$rc" in
             0) echo "needed=false" >> "$GITHUB_OUTPUT"; echo "$RELEASE_TAG is complete." ;;
@@ -166,6 +171,60 @@ jobs:
           path: target/vis-python-runtime.jar
           if-no-files-found: error
 
+  # Native Windows on Arm. GraalVM CE has no windows-arm64 build, so this archive
+  # has no native worker image and the tests run the JVM worker on a stock JDK.
+  windows-arm64:
+    name: package windows-arm64
+    needs: check
+    if: needs.check.outputs.needed == 'true' && needs.check.outputs.windows-arm64 == 'true'
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+      - name: Verify tag matches VIS_PYTHON_VERSION
+        run: |
+          if ("v$((Get-Content VIS_PYTHON_VERSION -Raw).Trim())" -ne $env:RELEASE_TAG) {
+            throw 'Release tag does not match VIS_PYTHON_VERSION'
+          }
+      - name: Configure MSVC for arm64
+        run: ./scripts/setup-msvc.ps1
+      - uses: actions/setup-java@v5
+        with:
+          distribution: microsoft
+          java-version: "25"
+          architecture: aarch64
+      - uses: DeLaGuardo/setup-clojure@13.6.1
+        with:
+          cli: latest
+      - name: Install the arm64 Rust toolchain
+        run: ./scripts/setup-rust.ps1
+      - name: Build the Windows runtime libraries
+        run: ./native/vispython/build.ps1
+      - name: Compile the Java API
+        run: clojure -T:build javac
+      - name: Test the Windows runtime
+        run: ./scripts/test-windows.ps1
+      - name: Package the Windows runtime
+        run: clojure -T:build platform-archive :platform windows-arm64
+      - name: Verify the extracted Windows archive
+        run: ./scripts/verify-platform-archive.ps1 -Platform windows-arm64
+      - name: Test the extracted Windows runtime
+        run: |
+          $env:VIS_PYTHON_NATIVE_PATH = (Resolve-Path 'target/archive-check-windows-arm64').Path
+          ./scripts/test-windows.ps1
+      - name: Build and test the session package
+        run: ./scripts/test-windows-package.ps1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-arm64
+          path: target/vis-python-runtime-windows-arm64-*.tar.gz
+          if-no-files-found: error
+
   # Windows: no release archive. Remove the comment marks below to build one.
 #   windows:
 #     name: package windows-x64
@@ -211,7 +270,11 @@ jobs:
 
   release:
     name: publish GitHub Release assets
-    needs: [check, native, jar]
+    needs: [check, native, jar, windows-arm64]
+    # A tag before 0.5.65 skips windows-arm64. Do not skip the release for it.
+    if: >-
+      ${{ !cancelled() && needs.native.result == 'success' && needs.jar.result == 'success' &&
+      (needs.windows-arm64.result == 'success' || needs.windows-arm64.result == 'skipped') }}
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
@@ -223,7 +286,7 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
-      - name: Verify the tag and the seven assets
+      - name: Verify the tag and the assets
         run: |
           test "$(git ls-remote origin "refs/tags/$RELEASE_TAG" "refs/tags/$RELEASE_TAG^{}" | tail -n1 | cut -f1)" = "${{ needs.check.outputs.sha }}"
           scripts/release-complete.sh --expected "$RELEASE_TAG" | sort > expected
@@ -256,7 +319,7 @@ jobs:
   # builds. A cancelled run is not a failed build.
   record-failure:
     name: record the failed build
-    needs: [check, native, jar, release]
+    needs: [check, native, jar, windows-arm64, release]
     if: ${{ !cancelled() && failure() && needs.check.outputs.needed == 'true' }}
     runs-on: ubuntu-24.04
     steps:
