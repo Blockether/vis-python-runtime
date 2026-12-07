@@ -86,3 +86,44 @@
     (is (harness/truthy session "'powershell' in globals() and 'bash' not in globals()"))
     (runtime/exec! session "_bindings.bind_tools(globals(), json.dumps([[], ['session.bash']]))")
     (is (false? (harness/ev session "'powershell' in globals()")))))
+
+(def ^:private fake-shell
+  "Package shell services over a fake host: each command exits at the first wait."
+  (str "import vis_session_shell as _shell\n"
+       "_calls = []\n" "def _snap(status, out):\n"
+       "    return {'display': 'shell run-1: ' + status,\n"
+       "            'snapshot': {'id': 'run-1', 'status': status, 'out': out,\n"
+       "                         'exit': None if status == 'running' else 0}}\n"
+       "def _start(options):\n"
+       "    _calls.append('start')\n"
+       "    return {'id': 'run-1', 'name': 'bash', 'token': len(_calls), **_snap('running', '')}\n"
+       "def _wait(refs, timeout):\n" "    _calls.append('wait')\n"
+       "    return {'done': [0], 'pending': [], 'finished': [_snap('exited', 'hi\\n')]}\n"
+       "_session_shell_wait = _wait\n"
+       "_session_shell_operation = lambda ref, operation, options: _snap('running', '')\n"
+       "bash = _shell._bindings(globals())[0](_start)\n"))
+
+(harness/defbuilt-test
+  bash-gives-the-result-at-the-top-level
+  (let [session (harness/block-session)]
+    (runtime/exec! session fake-shell)
+    (is (= {"out" "hi\n" "task" false "calls" ["start" "wait"]}
+           (harness/printed
+             (harness/block session
+                            (str "r = bash('echo hi')\n"
+                                 "print(json.dumps({'out': r.out, 'task': isinstance(r, HostTask),"
+                                 " 'calls': _calls}))")))))
+    (is (= "hi\n"
+           (harness/printed (harness/block session
+                                           (str "r = await bash('echo hi')\n"
+                                                "print(json.dumps(r.out))")))))
+    (is (= "hi\n"
+           (harness/printed (harness/block session
+                                           (str "def run():\n" "    r = bash('echo hi')\n"
+                                                "    return r.out\n" "print(json.dumps(run()))")))))
+    (is (= {"task" true "calls" ["start"]}
+           (harness/printed (harness/block session
+                                           (str "_calls.clear()\n"
+                                                "h = bash('sleep 9', background=True)\n"
+                                                "print(json.dumps({'task': isinstance(h, HostTask),"
+                                                " 'calls': _calls}))")))))))

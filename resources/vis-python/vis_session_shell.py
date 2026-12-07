@@ -15,6 +15,11 @@ def _seconds(value, *, required=False):
     return value
 
 
+# A wait for a foreground command asks the host again after this many seconds.
+# The block deadline and Stop still end the wait at once.
+_FOREGROUND_POLL = 30
+
+
 def _bindings(namespace):
     deferred = namespace["__vis_Call__"]
     handles = WeakValueDictionary()
@@ -69,7 +74,11 @@ def _bindings(namespace):
                 shells[index]._apply(info)
         return ({shells[i] for i in reply["done"]}, {shells[i] for i in reply["pending"]})
 
-    def open_shell(invoke, options, timeout):
+    def final(sh):
+        # A wait can see the exit without the last snapshot. Then read it once.
+        return sh.snapshot() if sh._snapshot.get("status") == "running" else sh._snapshot
+
+    def open_shell(invoke, options, timeout, foreground=False):
         row = invoke(options)
         if not isinstance(row, dict) or "token" not in row:
             return namespace["__vis_as_result__"](row)
@@ -79,16 +88,31 @@ def _bindings(namespace):
             sh = handles[key] = BashTask(row)
         else:
             sh._apply(row)
+        if foreground and timeout is None:
+            # A foreground command gives its result, not a handle that the model
+            # must wait for in a second block.
+            while not observe((sh,), _FOREGROUND_POLL)[0]:
+                pass
+            return final(sh)
         if timeout:
             done, _ = observe((sh,), timeout)
+            if done and foreground:
+                return final(sh)
             if not done:
                 sh._set_snapshot(sh.snapshot())
         return sh
 
     def bind_bash(invoke):
         def bash(command=None, opts=None, *, id=None, cwd=None, op=None, env=None, stdin=None,
-                 wait=None, timeout=None, **kwargs):
-            """Start a confined shell. Use wait=seconds to wait for its exit."""
+                 wait=None, timeout=None, background=False, **kwargs):
+            """Run a confined shell command. Return its result after it exits.
+
+            background=True returns a running handle at once: use wait(sh, timeout=seconds),
+            then read sh.exit and sh.out. wait=seconds limits the wait for the exit; when
+            the limit ends first, the call returns the running handle. op='attach' with
+            an id returns the handle of a live process."""
+            if not isinstance(background, bool):
+                raise TypeError("bash `background` must be a bool.")
             if isinstance(command, dict) and opts is None:
                 command, opts = None, command
             if opts is not None and not isinstance(opts, dict):
@@ -100,8 +124,10 @@ def _bindings(namespace):
                 cwd = fspath(cwd)
             named = dict(command=command, id=id, cwd=cwd, op=op, env=env, stdin=stdin, timeout=timeout)
             options.update((key, val) for key, val in named.items() if val is not None)
-            seconds = _seconds(options.pop("wait", wait))
-            return deferred(open_shell, (invoke, options, seconds), {}, "bash")
+            seconds = options.pop("wait", wait)
+            foreground = not background and "op" not in options
+            seconds = None if foreground and seconds is None else _seconds(seconds)
+            return deferred(open_shell, (invoke, options, seconds, foreground), {}, "bash")
         # The model verb is `powershell` on native Windows. The service stays `session.bash`.
         bash.__name__ = "powershell" if os_name == "nt" else "bash"
         return bash
