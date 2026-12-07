@@ -4,24 +4,31 @@ jobs:
   probe:
     runs-on: windows-11-arm
     timeout-minutes: 40
-    env:
-      VIS_BUILD_JOBS: 2
-      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v6
-        with:
-          repository: Blockether/vis
-          ref: vis1
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Stage the locked runtime packages as bin/release does
+      - name: Machine of the Git tools
+        shell: pwsh
+        run: |
+          foreach ($f in 'C:\Program Files\Git\usr\bin\bash.exe','C:\Program Files\Git\usr\bin\msys-2.0.dll','C:\Program Files\Git\bin\bash.exe','C:\Program Files\Git\mingw64\bin\curl.exe','C:\Program Files\Git\usr\bin\tar.exe') {
+            if (Test-Path $f) { $b=[IO.File]::ReadAllBytes($f); $h=[BitConverter]::ToInt32($b,0x3C); '{0} {1:X4}' -f $f,[BitConverter]::ToUInt16($b,$h+4) } else { "$f missing" }
+          }
+          git --version
+      - name: Repeat the download and extract steps from arm64 Python
         shell: bash
         run: |
-          mkdir -p target/probe
-          env SHELLOPTS=xtrace python - <<'PY'
-          import runpy, pathlib
-          r = runpy.run_path("bin/release")
-          work = pathlib.Path("target/probe").resolve()
-          print(r["bundle_runtimes"]("aarch64-pc-windows-msvc", work), flush=True)
+          python - <<'PY'
+          import shutil, subprocess as sp
+          bash = shutil.which("bash")
+          script = r'''set -euo pipefail
+          d="$(mktemp -d /d/a/x.XXXXXX)"; trap 'rm -rf -- "$d"' EXIT
+          curl --retry 3 -fsSL https://github.com/Blockether/vis-python-runtime/releases/download/v0.5.65/vis-python-runtime-windows-arm64-0.5.65.tar.gz -o "$d/a.tgz"
+          sha256sum "$d/a.tgz" | cut -d' ' -f1
+          mkdir "$d/n"; tar -xzf "$d/a.tgz" -C "$d/n"
+          n=0; while IFS= read -r -d '' l; do n=$((n+1)); done < <(find "$d/n/python" -type l -print0); echo links=$n
+          cp -pRL -- "$d/n/python" "$d/copy"; echo ok'''
+          codes = [sp.run([bash, "-c", script]).returncode for _ in range(8)]
+          print([hex(c) for c in codes], flush=True)
           PY
