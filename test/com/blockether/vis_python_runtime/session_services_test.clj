@@ -74,6 +74,47 @@
     (is (nil? (:error result)) (pr-str result))))
 
 (harness/defbuilt-test
+  a-namespaced-tool-binds-at-its-path-with-its-doc
+  (let [session
+        (harness/block-session)
+
+        result
+        (harness/block
+          session
+          (str "import inspect\nfrom unittest.mock import patch\nimport vis_session as _bindings\n"
+               "parameters = [dict(name='text', required=True, type='string'),\n"
+               "              dict(name='mark', required=False, default='!', aliases=['suffix'])]\n"
+               "row = dict(tool='py.shout_text', summary='Shout the text.\\nMore prose.',\n"
+               "           contract=dict(parameters=parameters, path=['py', 'shout_text']))\n"
+               "_bindings.bind_tools(globals(), json.dumps([[row], []]))\n"
+               "assert 'py_shout_text' not in globals()\n"
+               "assert str(inspect.signature(py.shout_text)) == \"(text, mark='!')\"\n"
+               "assert 'py' in _bindings.binding_names()\n"
+               "from vis_session_discovery import _facts\n"
+               "facts = _facts(globals(), full_page=False)\n"
+               "assert 'py.shout_text' in facts['names'], facts['names']\n"
+               "assert facts['docs']['py.shout_text'].startswith('Shout the text.')\n"
+               "assert facts['kinds']['py.shout_text'] == 'tool'\n" "sent = []\n"
+               "def invoke(target, payload):\n" "    sent.append((target, json.loads(payload)))\n"
+               "    return json.dumps({'value': 'HI?'})\n"
+               "with patch.object(_bindings, 'host_call', invoke):\n"
+               "    assert py.shout_text('hi', '?') == 'HI?'\n"
+               "    py.shout_text(text='hi', suffix='?')\n"
+               "    try: py.shout_text('a', 'b', 'c')\n" "    except TypeError: pass\n"
+               "    else: raise AssertionError('Too many positional arguments passed.')\n"
+               "    try: py.shout_text('a', text='b')\n"
+               "    except TypeError: pass\n"
+               "    else: raise AssertionError('A value named twice passed.')\n"
+               "assert sent == [('py.shout_text', dict(text='hi', mark='?')),\n"
+               "                ('py.shout_text', dict(text='hi', suffix='?'))], sent\n"
+               "flat = dict(tool='py.plain', summary='', contract=dict(parameters=[]))\n"
+               "_bindings.bind_tools(globals(), json.dumps([[flat], ['py.shout_text']]))\n"
+               "assert 'py' not in globals() and 'py_plain' in globals()\n"
+               "_bindings.bind_tools(globals(), json.dumps([[], ['py.plain']]))\n"))]
+
+    (is (nil? (:error result)) (pr-str result))))
+
+(harness/defbuilt-test
   the-shell-verb-is-powershell-on-windows
   (let [session (harness/block-session)]
     (runtime/exec! session

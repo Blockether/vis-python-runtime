@@ -46,10 +46,54 @@ def _local_name(tool_id):
     return name
 
 
+def _namespace_path(contract):
+    """The `[namespace, member]` path that the host gives a namespaced tool, or None."""
+    path = contract.get("path")
+    if type(path) is list and len(path) == 2 and all(type(part) is str for part in path):
+        return path
+    return None
+
+
 def _binding_path(row):
     tool_id = row["tool"]
-    parts = tool_id.split("/", 1) if row["contract"].get("declared_signature") else [tool_id]
+    contract = row["contract"]
+    if contract.get("declared_signature"):
+        parts = tool_id.split("/", 1)
+    else:
+        parts = _namespace_path(contract) or [tool_id]
     return tuple(_local_name(part) for part in parts)
+
+
+def _shown_signature(parameters):
+    """The signature that doc() shows for a namespaced tool. The host checks the arguments."""
+    shown, keyword_only = [], False
+    for row in parameters:
+        name = row.get("name")
+        if not isinstance(name, str) or not name.isidentifier() or keyword.iskeyword(name):
+            continue
+        if any(parameter.name == name for parameter in shown):
+            continue
+        default = inspect.Parameter.empty
+        if not row.get("required"):
+            default = row.get("default")
+        elif shown and shown[-1].default is not inspect.Parameter.empty:
+            keyword_only = True
+        kind = inspect.Parameter.KEYWORD_ONLY if keyword_only else inspect.Parameter.POSITIONAL_OR_KEYWORD
+        shown.append(inspect.Parameter(name, kind, default=default))
+    return inspect.Signature(shown)
+
+
+def _namespaced_payload(parameters, args, kwargs, name):
+    """Name the positional arguments in declared order. The host checks names, aliases and types."""
+    order = [p["name"] for p in parameters if p.get("kind") not in ("var_keyword", "var_positional")]
+    if len(args) > len(order):
+        raise TypeError(f"{name} takes at most {len(order)} positional arguments.")
+    payload = dict(zip(order, args))
+    twice = payload.keys() & kwargs.keys()
+    if twice:
+        raise TypeError(f"{name} got multiple values for {sorted(twice)[0]}.")
+    payload.update(kwargs)
+    return payload
 
 
 def _signature(contract):
@@ -69,6 +113,7 @@ def _wrapper(row):
     contract = row["contract"]
     signature = _signature(contract) if contract.get("declared_signature") else None
     parameters = contract.get("parameters", [])
+    namespaced = signature is None and _namespace_path(contract) is not None
     names = {p["name"] for p in parameters if p.get("kind") not in ("var_keyword", "var_positional")}
     required = tuple(p["name"] for p in parameters if p.get("required"))
     optional = names.difference(required)
@@ -79,6 +124,8 @@ def _wrapper(row):
             raise VisToolError("tool_not_bound: The tool is no longer bound.", {"code": "tool_not_bound"})
         if signature is not None:
             payload = dict(signature.bind(*args, **kwargs).arguments)
+        elif namespaced:
+            payload = _namespaced_payload(parameters, args, kwargs, call.__name__)
         else:
             if len(args) != len(required):
                 raise TypeError(f"{call.__name__} needs {len(required)} positional arguments.")
@@ -100,6 +147,8 @@ def _wrapper(row):
     call.__name__ = path[-1]
     if signature is not None:
         call.__signature__ = signature
+    elif namespaced:
+        call.__signature__ = _shown_signature(parameters)
     if public:
         call.contract = {**public, "name": ".".join(path)}
         if signature is not None:
