@@ -27,6 +27,40 @@
     (runtime/exec! session "_bindings.bind_tools(globals(), json.dumps([[], ['session.show']]))")))
 
 (harness/defbuilt-test
+  read-session-is-discoverable-and-uses-the-admitted-history-callback
+  (let [session (harness/block-session)
+        result (harness/block
+                 session
+                 (str "from unittest.mock import patch\n"
+                      "import vis_session as bindings\n"
+                      "from vis_session_discovery import _facts\n"
+                      "row = dict(tool='session.read_session', summary='Inspect a saved session.',"
+                      " contract=dict(parameters=[dict(name=k) for k in ('session_id','view','turn')]))\n"
+                      "bindings.bind_tools(globals(), json.dumps([[row], []]))\n"
+                      "facts = _facts(globals(), full_page=True)\n"
+                      "assert 'read_session' in facts['names']\n"
+                      "assert facts['sigs']['read_session'] == '(session_id=None, **options)'\n"
+                      "sent = []\n"
+                      "def invoke(target, payload):\n"
+                      "    assert target == 'session.read_session'\n"
+                      "    sent.append(json.loads(payload))\n"
+                      "    return json.dumps({'value': {'op': 'read_session', 'turn': {'position': 1}}})\n"
+                      "with patch.object(bindings, 'host_call', invoke):\n"
+                      "    assert read_session().turn.position == 1\n"
+                      "    read_session('child', turn=1)\n"
+                      "    read_session({'session_id': 'parent'}, view='logs')\n"
+                      "    read_session(session_id='sibling')\n"
+                      "assert sent == [{}, {'session_id':'child','turn':1},"
+                      " {'session_id':'parent','view':'logs'}, {'session_id':'sibling'}]\n"
+                      "cached = read_session\n"
+                      "bindings.bind_tools(globals(), json.dumps([[], ['session.read_session']]))\n"
+                      "assert 'read_session' not in globals()\n"
+                      "try: cached()\n"
+                      "except RuntimeError as err: assert err.vis_data['code'] == 'tool_not_bound'\n"
+                      "else: raise AssertionError('The removed history callback was still reachable.')\n"))]
+    (is (nil? (:error result)) (pr-str result))))
+
+(harness/defbuilt-test
   a-declared-group-uses-its-signature-and-records
   (let
     [session

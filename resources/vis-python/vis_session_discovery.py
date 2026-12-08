@@ -78,7 +78,7 @@ def _facts(namespace, *, full_page):
         facts["docs"][name] = tool.__doc__
         facts["kinds"][name] = "tool"
         facts["sigs"][name] = str(tool.__signature__)
-    facts["sigs"].update(shim_signatures(namespace, ("ls", "show", "edit", "attach", "list_attachments", "get_attachment", "read_attachment", "show_attachment")))
+    facts["sigs"].update(shim_signatures(namespace, ("read_session", "ls", "show", "edit", "attach", "list_attachments", "get_attachment", "read_attachment", "show_attachment")))
     facts["def_docs"] = _called(namespace, "__vis_def_docs__")
     if full_page:
         facts["def_calls"] = _called(namespace, "__vis_def_calls__")

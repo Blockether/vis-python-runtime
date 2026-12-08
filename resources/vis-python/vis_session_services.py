@@ -73,6 +73,13 @@ def wrap(namespace, row, invoke):
     def page(*args, **kwargs):
         return namespace["__vis_as_result__"](reply(*args, **kwargs))
 
+    def read_session(session_id=None, **options):
+        if isinstance(session_id, dict):
+            return page(**session_id, **options)
+        if session_id is not None:
+            options["session_id"] = session_id
+        return page(**options)
+
     def ls(paths=None, *args, **kwargs):
         if len(args) > 2:
             raise TypeError("ls takes at most three positional arguments.")
@@ -143,7 +150,7 @@ def wrap(namespace, row, invoke):
         return vis_session_discovery.bindings(namespace, None, reply)["apropos"]
 
     wrappers = {
-        "ls": ls, "show": show, "edit": edit, "grep": grep, "page": reply,
+        "read_session": read_session, "ls": ls, "show": show, "edit": edit, "grep": grep, "page": reply,
         "attach": attach, "list_attachments": list_attachments, "get_attachment": get_attachment,
         "read_attachment": read_attachment, "show_attachment": show_attachment,
     }
