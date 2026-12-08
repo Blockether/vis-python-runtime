@@ -4,6 +4,7 @@ import ast
 import io
 import tokenize
 
+import vis_error_hint
 from vis_session import binding_names
 
 
@@ -34,8 +35,10 @@ def _close_delimiters(source, error):
     return None
 
 
-def _problem(code, message, error=None):
-    fault = {"code": code, "message": message[:4096]}
+def _problem(code, message, error=None, source=None):
+    message = message[:4096]
+    hint = vis_error_hint.for_syntax(source, error) if source and error else None
+    fault = {"code": code, "message": f"{message}\n\n{hint}" if hint else message}
     if error is not None and error.lineno:
         fault["data"] = {"line": error.lineno}
         if error.offset and error.offset > 0:
@@ -82,4 +85,4 @@ def check(namespace, source, max_repair_bytes=1048576):
                 return result
             except SyntaxError:
                 pass
-        return _problem("syntax_error", error.msg, error)
+        return _problem("syntax_error", error.msg, error, source)

@@ -34,6 +34,7 @@ import types
 import warnings
 
 import vis_code
+import vis_error_hint
 
 #: Module that carries the sandbox runtime. Overridable so a port can point at
 #: the module in its new home without a code change.
@@ -1337,7 +1338,8 @@ def _capture_block(source, namespace, runner, is_sandbox=True):
     output = _CallOutput(
         session, stream, not is_sandbox or namespace.get("__vis_keep_stderr__")
     )
-    error = None
+    error = hint = syntax = None
+    hinted = False
     previous = getattr(_output, "call", None)
     _output.call = output
     try:
@@ -1354,10 +1356,36 @@ def _capture_block(source, namespace, runner, is_sandbox=True):
     except BaseException as exc:
         result = {}
         error = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+        syntax = exc if isinstance(exc, SyntaxError) else None
+        # A cancel or an interrupt is not the block's own fault: no hint.
+        hinted = isinstance(exc, Exception)
     finally:
         output.stream = None
         _output.call = previous
-    return {"stdout": stream.getvalue(), "error": error, **result}
+    if error is not None and is_sandbox and hinted:
+        # Outside the `except`: the position walk reads the stashed exception.
+        hint = _error_hint(source, namespace, syntax)
+    reply = {"stdout": stream.getvalue(), "error": error, **result}
+    if hint:
+        reply["error_hint"] = hint
+    return reply
+
+
+def _error_hint(source, namespace, syntax):
+    """The source line where a failed block stopped, with carets, or None.
+
+    A broken walk costs the hint, never the error.
+    """
+    try:
+        position = namespace["__vis_err_pos_now__"]()
+        if position is not None:
+            return vis_error_hint.for_position(source, position)
+        if syntax is not None:
+            # No block frame: the runtime's own compile of this block refused it.
+            return vis_error_hint.for_syntax(source, syntax)
+    except Exception:
+        pass
+    return None
 
 
 def run_block(source, namespace):

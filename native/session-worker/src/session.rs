@@ -266,8 +266,7 @@ impl Session {
                 "The block output exceeded the limit.",
             ));
         }
-        if let Some(error) = result["error"].as_str().filter(|s| !s.trim().is_empty()) {
-            let error: String = error.chars().take(4096).collect();
+        if let Some(error) = guest_error(&result) {
             return Ok(eval_error("guest_error", &error));
         }
         let mut settled = json!({"stdout": "", "settled": true});
@@ -613,6 +612,21 @@ unsafe extern "C" fn host_callback(
     bytes
 }
 
+/// The message of a failed block: the error, then the line where it stopped.
+/// The model reads only this text, so the line tells it which call failed.
+fn guest_error(result: &Value) -> Option<String> {
+    let error = result["error"].as_str().filter(|s| !s.trim().is_empty())?;
+    let mut message: String = error.chars().take(4096).collect();
+    if let Some(hint) = result["error_hint"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+    {
+        message.push_str("\n\n");
+        message.extend(hint.chars().take(4096));
+    }
+    Some(message)
+}
+
 fn format_source(source: &str) -> String {
     use ruff_python_formatter::{PyFormatOptions, format_module_source};
     // Formatting only changes display text. Syntax errors retain the original.
@@ -621,6 +635,44 @@ fn format_source(source: &str) -> String {
         .map(|formatted| formatted.into_code())
         .filter(|formatted| formatted.chars().count() <= 1024 * 1024)
         .unwrap_or_else(|| source.to_owned())
+}
+
+#[cfg(test)]
+mod guest_error_tests {
+    use super::guest_error;
+    use serde_json::json;
+
+    #[test]
+    fn puts_the_failing_line_after_the_error() {
+        let result = json!({"error": "ValueError: substring not found",
+                            "error_hint": "2: j = s.index('x')\n       ^^^^^^^^^^^^"});
+        assert_eq!(
+            guest_error(&result).as_deref(),
+            Some("ValueError: substring not found\n\n2: j = s.index('x')\n       ^^^^^^^^^^^^")
+        );
+    }
+
+    #[test]
+    fn keeps_an_error_without_a_hint_and_skips_a_success() {
+        assert_eq!(
+            guest_error(&json!({"error": "KeyError: 'a'"})).as_deref(),
+            Some("KeyError: 'a'")
+        );
+        assert_eq!(
+            guest_error(&json!({"error": "E", "error_hint": " "})).as_deref(),
+            Some("E")
+        );
+        assert_eq!(guest_error(&json!({"error": null})), None);
+        assert_eq!(guest_error(&json!({"error": "  "})), None);
+    }
+
+    #[test]
+    fn bounds_the_error_and_the_hint_apart() {
+        let long = "x".repeat(5000);
+        let message = guest_error(&json!({"error": long, "error_hint": "1: y"})).unwrap();
+        assert!(message.ends_with("\n\n1: y"));
+        assert_eq!(message.chars().count(), 4096 + 2 + 4);
+    }
 }
 
 #[cfg(test)]

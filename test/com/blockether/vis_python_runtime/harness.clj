@@ -68,7 +68,8 @@
    from the JSON the boundary answers."
   [session code]
   (let [answer (json/read-str (runtime/run-block session code))]
-    {:stdout (get answer "stdout") :error (get answer "error")}))
+    (cond-> {:stdout (get answer "stdout") :error (get answer "error")}
+      (contains? answer "error_hint") (assoc :error-hint (get answer "error_hint")))))
 
 (defn printed
   "The JSON value a block PRINTED. A block has ONE success channel — what it

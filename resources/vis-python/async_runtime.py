@@ -1657,6 +1657,9 @@ def __vis_err_pos_now__():
     g["__vis_err_obj__"] = None
     if e is None:
         return g.get("__vis_err_pos__")
+    # The runtime reads the position as soon as the block fails, so keep the
+    # host data that lives on the exception for a later `__vis_err_host_data__`.
+    g["__vis_err_data__"] = getattr(e, "vis_data", None)
     pos = __vis_error_pos__(e, g.get("__vis_err_block__"))
     g["__vis_err_pos__"] = pos
     return pos
@@ -1666,9 +1669,11 @@ def __vis_err_host_data__():
     # HOST-CALLED beside `__vis_err_pos_now__`: whatever the host attached to
     # the tool failure the block died of (`VisToolError.vis_data`), or None
     # when the block died of its own Python. It does NOT release the stashed
-    # exception — the position lookup owns that — so the two reads are order-free.
-    e = globals().get("__vis_err_obj__")
-    return getattr(e, "vis_data", None) if e is not None else None
+    # exception — the position lookup owns that, and keeps this data — so the
+    # two reads are order-free.
+    g = globals()
+    e = g.get("__vis_err_obj__")
+    return getattr(e, "vis_data", None) if e is not None else g.get("__vis_err_data__")
 
 
 def __vis_cancelled_type__():
@@ -6741,6 +6746,7 @@ def __vis_run_async__(src):
     g["__vis_err_obj__"] = (
         None  # the raised exception, stashed for that host-driven lookup
     )
+    g["__vis_err_data__"] = None  # its host data, kept when the lookup drops it
     __vis_file__ = __vis_register_source__(src)
     __vis_code__, assigned, __vis_prot__ = __vis_compile_block__(
         src, __vis_file__, __vis_ast__.parse(src), record_imports=True

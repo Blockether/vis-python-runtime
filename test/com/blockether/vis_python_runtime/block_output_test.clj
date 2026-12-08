@@ -32,7 +32,8 @@
                (str/index-of stdout "ZeroDivisionError")
                (str/index-of stdout "six")))))
     (testing "stderr written before a failure comes back with the error"
-      (is (= {:stdout "warned\n" :error "RuntimeError: after"}
+      (is (= {:stdout "warned\n" :error "RuntimeError: after"
+              :error-hint "3: raise RuntimeError('after')\n   ^^^^^^^^^^^^^^^^^^^^^^^^^^^"}
              (block
                session
                "import sys\nprint('warned', file=sys.stderr)\nraise RuntimeError('after')"))))))

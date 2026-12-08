@@ -27,6 +27,18 @@
     (is (= "syntax_error" (get-in (check session "print([1, 2)") ["problems" 0 "code"])))))
 
 (harness/defbuilt-test
+  syntax-problems-show-the-line
+  ;; The model reads only the message, so a refused block names its line.
+  (let [session (harness/block-session)
+        message #(get-in (check session %) ["problems" 0 "message"])]
+    (is (= "'[' was never closed\n\n1: x = [1, 2\n       ^" (message "x = [1, 2\ny = 3")))
+    (is (= "closing parenthesis ')' does not match opening parenthesis '['\n\n2: print([1, 2)\n              ^"
+           (message "x = 1\nprint([1, 2)")))
+    (is (= "unexpected indent\n\n2:     y = 2\n       ^" (message "x = 1\n    y = 2")))
+    (is (= "invalid character '—' (U+2014)\n\n1: x = 1 — 2\n         ^" (message "x = 1 — 2")))
+    (is (= "'break' outside loop\n\n1: break\n   ^" (message "break")))))
+
+(harness/defbuilt-test
   protects-bound-session-data
   (let [session (harness/block-session)]
     (runtime/exec! session "__import__('vis_session').bind_data(globals(), '{\"payload\": 7}')")

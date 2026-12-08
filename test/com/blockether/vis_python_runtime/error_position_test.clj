@@ -80,7 +80,8 @@
              [(err session "1 / 0") (err session "{}['nope']") (err session "1 + 'x'")])))
     (testing "what the block printed before it failed comes back with the error"
       (is (= {:stdout "before\n" :error "RuntimeError: after"}
-             (block session "print('before')\nraise RuntimeError('after')"))))))
+             (select-keys (block session "print('before')\nraise RuntimeError('after')")
+                          [:stdout :error]))))))
 
 (harness/defbuilt-test
   error-position-walk-test
@@ -198,10 +199,11 @@
                            ;; A traceback pins its frames, so the stash the guest side leaves behind
                            ;; would keep a whole failed block alive until the next failure replaced
                            ;; it. The host's read is what drops it.
+                           ;; The runtime reads the position for the error hint as soon as
+                           ;; the block fails, so nothing stays pinned after it.
                            (is (= "ValueError: pinned" (err session "raise ValueError('pinned')")))
-                           (is (false? (harness/ev session "__vis_err_obj__ is None")))
-                           (is (= [1 0 26 []] (position session)))
-                           (is (true? (harness/ev session "__vis_err_obj__ is None"))))
+                           (is (true? (harness/ev session "__vis_err_obj__ is None")))
+                           (is (= [1 0 26 []] (position session))))
                          (testing "asking a second time answers the same position, not nothing"
                            ;; The host may read it more than once (rendering, then logging); the
                            ;; computed position outlives the exception it came from.
@@ -270,13 +272,78 @@
       (is (= {"kind" "not-found" "path" "/nope"} (harness/ev session "__vis_err_host_data__()"))))
     (testing "the position points at the failing tool call in the block"
       (is (= [2 7 25 []] (position session))))
-    (testing "the host data must be read BEFORE the position, which releases the failure"
-      ;; NOT order-free, whatever `__vis_err_host_data__`'s comment says: the
-      ;; position read drops the stashed exception, and the data lives on that
-      ;; exception. A host that renders the caret first loses the tool's data.
+    (testing "the host data outlives the position read that releases the failure"
+      ;; The runtime reads the position for the error hint before any host read,
+      ;; so the data that lived on the exception is kept beside the position.
       (is (= "VisToolError: tool refused: no such path" (err session "await cat('/nope')")))
       (is (= [1 0 18 []] (position session)))
-      (is (nil? (harness/ev session "__vis_err_host_data__()"))))
+      (is (= {"kind" "not-found" "path" "/nope"} (harness/ev session "__vis_err_host_data__()"))))
     (testing "a block that died of its own Python has no host data"
       (is (= "ValueError: mine" (err session "raise ValueError('mine')")))
       (is (nil? (harness/ev session "__vis_err_host_data__()"))))))
+
+
+(defn- hint
+  "The hint a failing block answered beside its error, or nil."
+  [session code]
+  (:error-hint (block session code)))
+
+(harness/defbuilt-test
+  error-hint-test
+  ;; The model reads only the error text. A block that calls the same function
+  ;; twice cannot tell which call failed without the line, so the runtime
+  ;; renders the line with carets under the failing part, beside the error.
+  (let [session (harness/block-session)]
+    (testing "the hint names the failing call, not an earlier one of the same name"
+      (let [answer (block session "text = 'abc'\ni = text.index('a')\nj = text.index('zz')")]
+        (is (= "ValueError: substring not found" (:error answer)))
+        (is (= "3: j = text.index('zz')\n       ^^^^^^^^^^^^^^^^" (:error-hint answer)))))
+    (testing "a missing name points at the name"
+      (is (= "2: y = undefined_name + x\n       ^^^^^^^^^^^^^^"
+             (hint session "x = 1\ny = undefined_name + x"))))
+    (testing "the carets count characters, not UTF-8 bytes"
+      (is (= "1: s = 'żółw'; n = s.index('q')\n                   ^^^^^^^^^^^^"
+             (hint session "s = 'żółw'; n = s.index('q')"))))
+    (testing "a tab counts as one column"
+      (is (= "2:  return 1 / 0\n           ^^^^^"
+             (hint session "def f():\n\treturn 1 / 0\nf()"))))
+    (testing "a long line shows the part around the carets"
+      (let [text (hint session (str "x = [" (apply str (repeat 60 "1, ")) "]; y = x.index(7)"))
+            [shown carets] (str/split-lines text)]
+        (is (str/starts-with? shown "1: …"))
+        (is (str/includes? shown "x.index(7)"))
+        (is (= "x.index(7)" (subs shown (str/index-of carets "^") (inc (str/last-index-of carets "^")))))))
+    (testing "a helper from an earlier block shows the call and the helper frame"
+      (is (nil? (err session "def helper(s):\n    return s.index('q')")))
+      (is (= (str "2: helper('abc')\n   ^^^^^^^^^^^^^\n"
+                  "Helper frames from earlier blocks, outermost first:\n"
+                  "helper, line 2: return s.index('q')\n                       ^^^^^^^^^^^^")
+             (hint session "print('go')\nhelper('abc')"))))
+    (testing "an error in a nested call of the same block points at the deepest line"
+      (is (= "2:     return n / 0\n              ^^^^^"
+             (hint session "def boom(n):\n    return n / 0\n\nboom(3)"))))
+    (testing "code that the block ran with exec points at the exec call"
+      (is (= "1: exec('y = (')\n   ^^^^^^^^^^^^^" (hint session "exec('y = (')"))))
+    (testing "a syntax error of the block itself points at the opened bracket"
+      (is (= "1: x = (1\n       ^" (hint session "x = (1\n"))))
+    (testing "an error after output keeps the output and the hint"
+      (let [answer (block session "print('before')\nraise RuntimeError('after')")]
+        (is (= "before\n" (:stdout answer)))
+        (is (= "2: raise RuntimeError('after')\n   ^^^^^^^^^^^^^^^^^^^^^^^^^^^" (:error-hint answer)))))
+    (testing "an await that fails points at the await"
+      (is (= "2:     raise ValueError('x')\n       ^^^^^^^^^^^^^^^^^^^^^"
+             (hint session "async def fail():\n    raise ValueError('x')\nawait fail()"))))
+    (testing "a block that did not fail has no hint"
+      (is (nil? (:error-hint (block session "print('fine')")))))
+    (testing "a block that only failed in the walk keeps its error and has no hint"
+      (try (runtime/exec! session
+                          (str "__vis_saved_pos_now__ = __vis_err_pos_now__\n"
+                               "def __vis_broken_pos__():\n"
+                               "    raise RuntimeError('simulated fault')\n"
+                               "globals()['__vis_err_pos_now__'] = __vis_broken_pos__"))
+           (is (= {:stdout "" :error "ValueError: kept"} (block session "raise ValueError('kept')")))
+           (finally
+             (runtime/exec! session
+                            (str "globals()['__vis_err_pos_now__'] = __vis_saved_pos_now__\n"
+                                 "import builtins\n"
+                                 "builtins.__vis_err_pos_now__ = __vis_saved_pos_now__")))))))
