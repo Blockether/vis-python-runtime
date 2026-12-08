@@ -536,6 +536,33 @@
 
       (is (every? zero? (map #(if (number? %) % -1) codes)) (pr-str (frequencies codes))))))
 
+(harness/defbuilt-test
+  session-worker-imports-asyncio-after-hello-when-idle
+  ;; asyncio took about 15 ms of each hello. The hello does not import it now.
+  ;; The worker imports it when it waits for its first block.
+  (when-let [package (System/getenv "VIS_PYTHON_SESSION_PACKAGE")]
+    (let [root (io/file package)
+          windows? (str/starts-with? (Native/platform) "windows-")
+          exe (str (io/file root (if windows? "vis-python-session.exe" "vis-python-session")))
+          {:keys [^Process process ^SocketChannel channel ^File log] :as worker}
+          (start! (fn [socket scratch]
+                    [exe socket scratch (str root)])
+                  {"PYTHONPROFILEIMPORTTIME" "1"})
+          asyncio? #(boolean (re-find #"(?m)\|\s*asyncio$" (slurp log)))]
+
+      (try (value! worker "hello" "role" "session" "protocol_version" 1 "limits" {})
+           (is (not (asyncio?)) "The hello imported asyncio.")
+           (is (loop [n 0]
+                 (cond (asyncio?) true
+                       (< n 100) (do (Thread/sleep 20) (recur (inc n)))
+                       :else false))
+               "The idle worker did not import asyncio.")
+           (value! worker "stop")
+           (finally (.destroyForcibly process)
+                    (.close channel)
+                    (Files/deleteIfExists (Path/of (:socket-path worker) (make-array String 0)))
+                    (.delete log))))))
+
 (defn- read-message!
   [worker]
   (when-let [line (.readLine ^BufferedReader (:reader worker))]

@@ -137,6 +137,18 @@ impl Session {
         ))
     }
 
+    /// Do the first-block imports once, when the worker has started and waits.
+    pub fn warm(&self) {
+        if let Some(bridge) = self.bridge.get() {
+            // A failure here comes again at the first block, which reports it.
+            let _ = bridge.warm();
+        }
+    }
+
+    pub fn started(&self) -> bool {
+        self.bridge.get().is_some()
+    }
+
     pub fn dump_stacks(&self) -> Value {
         value(
             self.stack_sample
@@ -277,10 +289,10 @@ impl Session {
                 let thread = {
                     let mut state = self.lifecycle.lock().unwrap();
                     let Some(block) = state.active.as_mut().filter(|block| block.id == id) else {
-                        if attempt == 0 {
-                            if let Some(queued) = state.queued.get_mut(id) {
-                                *queued = true;
-                            }
+                        if attempt == 0
+                            && let Some(queued) = state.queued.get_mut(id)
+                        {
+                            *queued = true;
                         }
                         break;
                     };

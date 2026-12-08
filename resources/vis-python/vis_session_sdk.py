@@ -11,11 +11,9 @@ class SessionSDK:
     def __init__(self, namespace):
         from blockether.vis._binding import Binding
 
-        from vis_session_views import watch_type
-
         self.namespace = namespace
         self.binding = Binding(self, "host")
-        self.watch_type = watch_type(namespace)
+        self._watch_type = None
 
     @staticmethod
     def _invoke(service, *args, **kwargs):
@@ -73,7 +71,13 @@ class SessionSDK:
             "app_operation", view.id, "watch",
             options={"after": view._cursor, "after_seq": view._watch_seq},
         )
-        return self.watch_type(view, handle)
+        if self._watch_type is None:
+            # The watch Task type imports asyncio (about 15 ms). Make it at the first
+            # watch, so that a worker that runs no block does not pay for it.
+            from vis_session_views import watch_type
+
+            self._watch_type = watch_type(self.namespace)
+        return self._watch_type(view, handle)
 
     def media_fields(self, *args, **kwargs):
         from vis_session_views import media_fields

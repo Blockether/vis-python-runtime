@@ -203,6 +203,13 @@ impl Bridge {
         Ok(json!({"status": "written", "sample": sample}))
     }
 
+    /// Import the modules that each block needs (asyncio, about 15 ms) before the
+    /// first block arrives. The hello reply does not wait for this import.
+    pub fn warm(&self) -> Result<()> {
+        self.call("vispython_exec", &["__main__", "import asyncio", ""])?;
+        Ok(())
+    }
+
     pub fn exec(&self, code: &str) -> Result<()> {
         self.call("vispython_exec", &[SESSION, code, ""])?;
         Ok(())

@@ -7,8 +7,14 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::io::BufReader;
 use std::path::Path;
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, mpsc};
+use std::time::Duration;
 use std::{env, thread};
+
+/// The host sends its start requests (hello, tool bindings, state) one after the
+/// other. After this quiet time, the worker does the first-block imports.
+const WARM_AFTER: Duration = Duration::from_millis(10);
 
 fn serve() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
@@ -28,7 +34,24 @@ fn serve() -> Result<()> {
         .name("vis-runtime-session".into())
         .spawn(move || {
             let result = (|| {
-                for message in receive {
+                let mut cold = true;
+                loop {
+                    let message = if cold && lane.started() {
+                        match receive.recv_timeout(WARM_AFTER) {
+                            Ok(message) => message,
+                            Err(RecvTimeoutError::Timeout) => {
+                                cold = false;
+                                lane.warm();
+                                continue;
+                            }
+                            Err(RecvTimeoutError::Disconnected) => break,
+                        }
+                    } else {
+                        match receive.recv() {
+                            Ok(message) => message,
+                            Err(_) => break,
+                        }
+                    };
                     let stop = message["op"] == "stop";
                     lane.peer.answer(
                         &message,
