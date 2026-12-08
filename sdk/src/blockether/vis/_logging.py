@@ -19,6 +19,15 @@ class _VisHandler(logging.Handler):
         # Do not hold a process-wide lock while a package waits on the host.
         self.lock = None
 
+    def handle(self, record: logging.LogRecord) -> bool | logging.LogRecord:
+        # Python 3.13+ `Handler.handle` runs `with self.lock:`, and the lock is None.
+        result = self.filter(record)
+        if isinstance(result, logging.LogRecord):
+            record = result
+        if result:
+            self.emit(record)
+        return result
+
     def emit(self, record: logging.LogRecord) -> None:
         binding = current.get()
         if binding is None or binding.flavor != "host" or _delivering.get():
