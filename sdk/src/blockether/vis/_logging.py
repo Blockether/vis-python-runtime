@@ -15,6 +15,10 @@ _lock = Lock()
 
 
 class _VisHandler(logging.Handler):
+    def createLock(self) -> None:
+        # Do not hold a process-wide lock while a package waits on the host.
+        self.lock = None
+
     def emit(self, record: logging.LogRecord) -> None:
         binding = current.get()
         if binding is None or binding.flavor != "host" or _delivering.get():

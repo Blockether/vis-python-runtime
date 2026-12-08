@@ -21,6 +21,15 @@
     (is (zero? exit) err)
     (json/read-str out)))
 
+(defn- send-frame!
+  [^Writer output frame]
+  (.write output (str (json/write-str frame) "\n"))
+  (.flush output))
+
+(defn- read-frame!
+  [^BufferedReader input]
+  (json/read-str (.readLine input)))
+
 (defn- exchange!
   ([input output id request]
    (exchange! input
@@ -30,21 +39,17 @@
               (fn [frame]
                 (throw (ex-info "Unexpected host call" frame)))))
   ([^BufferedReader input ^Writer output id request host-call!]
-   (.write output (str (json/write-str (assoc request "id" id)) "\n"))
-   (.flush output)
+   (send-frame! output (assoc request "id" id))
    (loop []
 
-     (let [reply (json/read-str (.readLine input))]
+     (let [reply (read-frame! input)]
        (if (= "host_call" (get reply "op"))
-         (do (.write output
-                     (str (json/write-str {"id" (get reply "id")
-                                           "value" (host-call! (dissoc reply "id"))})
-                          "\n"))
-             (.flush output)
+         (do (send-frame! output {"id" (get reply "id")
+                                  "value" (host-call! (dissoc reply "id"))})
              (recur))
          (do (is (= id (get reply "id"))) reply))))))
 
-(defn- with-worker!
+(defn- with-worker-frames!
   [argv exercise!]
   (let [socket (str "/tmp/vis-ext-test-" (random-uuid))]
     (with-open [server (doto (ServerSocketChannel/open StandardProtocolFamily/UNIX)
@@ -55,6 +60,7 @@
                     "VIS_HOST_BUILD"
                     (json/write-str
                       {"version" "1.2.3" "revision" "test-sha" "sdk_version" "1.2.4.dev1"}))
+            _ (.put (.environment builder) "VIS_HOME" "process-home")
             child (.start builder)
             job (future
                   (with-open [^SocketChannel channel (.accept server)
@@ -64,14 +70,14 @@
                     (let [send! (partial exchange! in out)]
                       (is (= {"protocol_version" 1
                               "capabilities" ["call_owned_input" "call_owned_bus" "discover"
-                                              "input_validators" "view_events"]}
+                                              "input_validators" "view_events" "packages"]}
                              (get (send! 1
                                          {"op" "hello"
                                           "role" "extension"
                                           "protocol_version" 1
                                           "limits" {"settings" {"tls_strict" false}}})
                                   "value")))
-                      (exercise! send!)
+                      (exercise! send! (partial send-frame! out) (partial read-frame! in))
                       (is (= {"id" 9 "value" nil} (send! 9 {"op" "stop"}))))))]
 
         (try (is (not= ::timeout (deref job 10000 ::timeout)))
@@ -80,6 +86,10 @@
              (finally (when (.isAlive child) (.destroyForcibly child))
                       (future-cancel job)
                       (io/delete-file socket true)))))))
+
+(defn- with-worker!
+  [argv exercise!]
+  (with-worker-frames! argv (fn [send! _write! _read!] (exercise! send!))))
 
 (defn- plain-tool-test!
   [argv request]
@@ -95,6 +105,30 @@
         (is (= "extension-error"
                (get-in (send! 6 (assoc call "arguments" {"name" "Ada" "extra" 1}))
                        ["error" "code"])))))))
+
+(defn- shared-package-test!
+  [argv request entry]
+  (spit entry
+        (str "import os\n"
+             "def greet(person, /, *, suffix='!'):\n"
+             "    return [os.getpid(), os.environ['VIS_PACKAGE_LABEL'], person]\n"))
+  (with-worker-frames!
+    argv
+    (fn [send! write! read!]
+      (doseq [[id package] [[2 "a"] [3 "b"]]]
+        (is (= {"bound" ["greet"]}
+               (get (send! id (assoc request "op" "bind" "package" package
+                                    "environment" {"VIS_PACKAGE_LABEL" package})) "value"))))
+      (doseq [[id package] [[4 "a"] [5 "b"]]]
+        (write! {"id" id "op" "call" "call" "same-call" "package" package "kind" "tool"
+                 "target" "greet" "arguments" {"name" package}}))
+      (let [[a b] (sort-by #(get % "id") [(read!) (read!)])
+            [pid-a & fields-a] (get a "value")
+            [pid-b & fields-b] (get b "value")]
+        (is (pos-int? pid-a))
+        (is (= pid-a pid-b))
+        (is (= ["a" "a"] fields-a))
+        (is (= ["b" "b"] fields-b))))))
 
 (defn- sdk-callback-test!
   [argv request]
@@ -354,6 +388,7 @@
                            "package_dir" (str root)
                            "prepared" {})]
              (plain-tool-test! argv request)
+             (shared-package-test! argv request entry)
              (spit entry
                    (str "from blockether.vis import Extension, errors, state\n"
                         "from pathlib import Path\n"

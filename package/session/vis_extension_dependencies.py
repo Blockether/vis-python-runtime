@@ -176,5 +176,5 @@ def activate_dependencies(request):
     site = root / SITE
     if site.is_symlink() or not site.is_dir():
         raise Fault("invalid-artifact", "Restore the prepared dependency artifact.")
-    # This process binds once. Imports remain private to this worker.
+    # The worker keeps all admitted import roots until it stops.
     sys.path.insert(0, str(site))
