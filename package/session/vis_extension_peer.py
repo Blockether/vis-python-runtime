@@ -168,7 +168,27 @@ def error_message(error):
     return (str(error).strip() or type(error).__name__)[:4096]
 
 
-def error_reply(error):
+def log_call_trace(error):
+    # Source lines, arguments, full paths and exception messages can contain credentials.
+    frames = deque(maxlen=16)
+    tb = error.__traceback__
+    while tb is not None:
+        code = tb.tb_frame.f_code
+        filename = os.path.basename(code.co_filename)
+        if not (filename.endswith(".py") and filename[:-3].isidentifier()):
+            filename = "<source>"
+        name = code.co_name if code.co_name.isidentifier() else "<code>"
+        frames.append(f"  {filename[:96]}:{tb.tb_lineno} in {name[:96]}")
+        tb = tb.tb_next
+    try:
+        print("Extension call traceback:", *frames, sep="\n", file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
+def error_reply(error, *, calling=False):
+    if calling:
+        log_call_trace(error)
     return {
         "code": getattr(error, "code", "extension-error"),
         "message": error_message(error),
@@ -442,7 +462,7 @@ def serve_legacy(request, extension, read, send, ids):
                 raise
             send_cancelled(send, frame_id)
         except Exception as error:
-            send({"id": frame_id, "error": error_reply(error)})
+            send({"id": frame_id, "error": error_reply(error, calling=calling)})
         finally:
             if calling:
                 active.pop()
@@ -574,7 +594,7 @@ class PackageLane:
                 raise
             send_cancelled(self.worker.send, frame_id)
         except Exception as error:
-            self.worker.send({"id": frame_id, "error": error_reply(error)})
+            self.worker.send({"id": frame_id, "error": error_reply(error, calling=calling)})
         finally:
             _package_environment.reset(token)
             if calling:

@@ -59,12 +59,12 @@ def contents(root):
 
 
 @contextmanager
-def worker(root, prepared, address):
+def worker(root, prepared, address, *, package=None, stderr=None):
     with socket.socket(socket.AF_UNIX) as server:
         server.settimeout(10)
         server.bind(str(address))
         server.listen(1)
-        with subprocess.Popen([*ARGV, "worker", str(address)]) as process:
+        with subprocess.Popen([*ARGV, "worker", str(address)], stderr=stderr) as process:
             try:
                 connection, _ = server.accept()
                 with connection, connection.makefile("rb") as stream:
@@ -75,10 +75,12 @@ def worker(root, prepared, address):
                         return json.loads(stream.readline())
 
                     assert send("hello", role="extension", protocol_version=1) == {
-                        "id": 1, "value": {"protocol_version": 1, "capabilities": ["call_owned_input", "call_owned_bus", "discover", "input_validators", "view_events"]}}
-                    assert send("bind", package_dir=str(root), prepared=prepared, **ENTRY) == {
-                        "id": 1, "value": {"bound": ["version"]}}
-                    yield lambda: send("call", kind="tool", target="version", arguments={})["value"]
+                        "id": 1, "value": {"protocol_version": 1, "capabilities": [
+                            "call_owned_input", "call_owned_bus", "discover", "input_validators", "view_events", "packages"]}}
+                    ownership = {"package": package} if package is not None else {}
+                    bound = send("bind", package_dir=str(root), prepared=prepared, **ENTRY, **ownership)
+                    assert bound == {"id": 1, "value": {"bound": ["version"]}}, bound
+                    yield lambda: send("call", kind="tool", target="version", call="fixture-call", arguments={}, **ownership)
                     assert send("stop") == {"id": 1, "value": None}
                 assert process.wait(timeout=10) == 0
             finally:
@@ -87,6 +89,24 @@ def worker(root, prepared, address):
 
 
 class PrepareTest(unittest.TestCase):
+    def test_failing_call_logs_frame_locations_without_exception_data(self):
+        for package in (None, "fixture"):
+            with self.subTest(package=package), tempfile.TemporaryDirectory(dir="/tmp") as work:
+                root = Path(work)
+                (root / "entry.py").write_text(
+                    "def nested():\n    raise ValueError('private-test-value')\n"
+                    "def version():\n    return nested()\n"
+                )
+                with tempfile.TemporaryFile(mode="w+") as log:
+                    with worker(root, {}, root / "peer.sock", package=package, stderr=log) as call:
+                        self.assertEqual(call()["error"]["message"], "private-test-value")
+                    log.seek(0)
+                    trace = log.read()
+                self.assertIn("entry.py:4 in version", trace)
+                self.assertIn("entry.py:2 in nested", trace)
+                self.assertNotIn("private-test-value", trace)
+                self.assertNotIn(work, trace)
+
     def test_locked_artifact_is_repeatable_and_does_not_change_source(self):
         with tempfile.TemporaryDirectory() as work:
             base = Path(work)
@@ -194,9 +214,9 @@ class PrepareTest(unittest.TestCase):
                 prepared.append((relocated, result["prepared"]))
             with worker(*prepared[0], base / "a.sock") as v1:
                 with worker(*prepared[1], base / "b.sock") as v2:
-                    self.assertEqual((v1(), v2(), v1()), ("1.0.0", "2.0.0", "1.0.0"))
+                    self.assertEqual((v1()["value"], v2()["value"], v1()["value"]), ("1.0.0", "2.0.0", "1.0.0"))
             with worker(*prepared[0], base / "restart.sock") as v1:
-                self.assertEqual(v1(), "1.0.0")
+                self.assertEqual(v1()["value"], "1.0.0")
 
 
 if __name__ == "__main__":
