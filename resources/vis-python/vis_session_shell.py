@@ -139,6 +139,12 @@ def _bindings(namespace):
 
         if (task_wait := wait_tasks(namespace, shells, timeout)) is not None:
             return task_wait
+        # A foreground bash call gives a finished result. A wait on it ends at once.
+        result = namespace["__VisShell__"]
+        finished = [sh for sh in shells if isinstance(sh, result) and sh.done()]
+        if finished:
+            pending = {sh for sh in shells if not any(sh is f for f in finished)}
+            return deferred(lambda: (set(finished), pending), (), {}, "wait")
         if not shells or not all(isinstance(sh, BashTask) for sh in shells):
             raise TypeError("wait takes a bash handle or a nonempty collection of bash handles.")
         return deferred(observe, (shells, _seconds(timeout, required=True)), {}, "wait")

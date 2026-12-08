@@ -633,6 +633,18 @@ class __VisShell__(__VisResult__):
     # A terminal joins stderr to stdout, so `out` holds both; `err` is the same text.
     err = stdout
 
+    # A foreground bash call gives this result, not a handle. Old prompts and models
+    # still call the handle methods on it, so a finished result answers them.
+    __hash__ = object.__hash__
+
+    def done(self):
+        return self.get("status") != "running"
+
+    def result(self):
+        if not self.done():
+            raise InvalidStateError("Result is not ready.")
+        return self
+
     @property
     def logs(self):
         return __VisShellLogs__(self)
