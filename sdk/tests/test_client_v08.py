@@ -48,6 +48,8 @@ def test_binding_restores_the_outer_session_and_rejects_foreign_entities() -> No
         first = Session.get("one")
         with one.bind(session=first):
             assert context.session_root().name == "one"
+            # Released extensions call the names from before the session root.
+            assert context.workspace_root() == context.session_root()
             with pytest.raises(LookupError), one.bind(session="two"):
                 assert context.session_root().name == "two"
                 raise LookupError

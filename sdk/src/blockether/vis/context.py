@@ -89,6 +89,12 @@ def vc_files() -> list[Path] | None:
     ...
 
 
+# The names before the session root replaced the workspace. Released
+# extensions still call them, so they stay as aliases outside `__all__`.
+workspace_root = session_root
+workspace_files = vc_files
+
+
 @operation("context.project_root", result=lambda raw, _: Path(raw))
 def project_root() -> Path:
     """Return the project root of the current extension."""
