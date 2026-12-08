@@ -27,7 +27,6 @@ def test_gateway_surface(rule):
 
 
 @pytest.mark.parametrize("rule", (1, 2, 3, 4, 9))
-@pytest.mark.xfail(strict=False, reason="v0.8.0 surface in progress")
 def test_public_surface(rule):
     assert_rule(rule)
 

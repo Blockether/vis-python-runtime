@@ -27,6 +27,8 @@ SDK = "blockether.vis"
 CONTRACTS = ROOT / "contract/schema"
 PACKAGE = SDK_ROOT / "src/blockether/vis"
 RULES = tuple(range(1, 12))
+# Manual pages that rule 9 reads in addition to the *-api.md pages.
+API_PAGES = frozenset({"live-views.md", "components.md"})
 PATH_FIELD = re.compile(r"(?:^|/)(?:[:*])([^/]+)")
 REMOVED_MODULES = frozenset(
     "extension engine sessions shells groups models attachments views notice bus log ctx".split()
@@ -457,10 +459,15 @@ def old_prose_names(path: Path, text: str, start: int = 1) -> Iterator[tuple[str
             yield f"{path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}:{line_number}", f"old SDK name {match.group()!r}"
 
 
+def is_api_page(page: Path) -> bool:
+    """A reference page of the manual. The ui builders are on live-views.md and components.md."""
+    return page.name.endswith("-api.md") or page.name in API_PAGES
+
+
 def docs_checks(table: dict[str, Any]) -> Iterator[tuple[str, str]]:
     manual = ROOT / "resources/vis-docs"
     pages = sorted(manual.glob("*.md"))
-    docs = [page.read_text(encoding="utf-8") for page in pages if page.name.endswith("-api.md")]
+    docs = [page.read_text(encoding="utf-8") for page in pages if is_api_page(page)]
     pages.extend([PACKAGE.parents[2] / "README.md", *sorted((ROOT / "examples").rglob("*.md"))])
     for page in pages:
         yield from old_prose_names(page, page.read_text(encoding="utf-8"))
@@ -493,7 +500,7 @@ def docs_checks(table: dict[str, Any]) -> Iterator[tuple[str, str]]:
         yield SDK, f"cannot import public SDK names: {error}"
     for name in sorted(names - generated):
         if not re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", document):
-            yield name, "public SDK name is not documented in a *-api.md page"
+            yield name, "public SDK name is not documented in an API page of the manual"
 
 
 SKIP_DIRS = {

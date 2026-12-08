@@ -32,7 +32,7 @@ jobs:
       - name: Test the installed SDK and the host shims
         run: |
           python -m pytest sdk/tests -q --durations=15
-          python sdk/check_sdk.py --rules 5,6,7,8
+          python sdk/check_sdk.py
 
   generated-ui:
     runs-on: ubuntu-latest
