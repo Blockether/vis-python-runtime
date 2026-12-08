@@ -3203,6 +3203,7 @@ class Task(TypedDict):
             "reload",
             "session_close",
             "worker_death",
+            "owner_ended",
         ]
     ]
     error: NotRequired[str]

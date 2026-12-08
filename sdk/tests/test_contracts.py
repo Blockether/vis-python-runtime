@@ -1069,3 +1069,9 @@ def test_raw_sdk_sends_none_query_as_omitted():
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
         assert client.routes.get_sessions(query=None) == {"sessions": []}
         assert any(path == "/v1/sessions" for _, path, *_ in calls)
+
+
+def test_task_accepts_owner_ended_cancellation():
+    task = json.loads((CONTRACT / "fixtures/task-owner-ended.json").read_text())
+    Draft202012Validator(_contracts.schema("task")).validate(task)
+    assert task["cancel_reason"] == "owner_ended"
