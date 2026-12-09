@@ -140,7 +140,7 @@ def _wrapper(row):
             fault = reply["error"]
             raise VisToolError(f"{fault['code']}: {fault['message']}", fault)
         value = reply["value"]
-        if signature is not None:
+        if signature is not None or not tool_id.startswith("session."):
             from vis_records import materialize
 
             return materialize(value)
