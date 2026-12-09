@@ -20,17 +20,17 @@ def binding_names():
 
 
 def declared_bindings(namespace):
-    """The admitted callables with a declared Python signature that a block can reach."""
-    for tool, call in _tools.items():
-        if not hasattr(call, "__signature__"):
+    """The public callables still bound at their admitted paths."""
+    for call in _tools.values():
+        path = call._vis_path
+        if any(part.startswith("_") for part in path):
             continue
-        path = tuple(tool.split(".")) if tool.startswith("council.") else call._vis_path
         head, *tail = path
         current = namespace.get(head)
         if tail:
             current = vars(current).get(tail[0]) if type(current) is SimpleNamespace else None
         if current is call._vis_public:
-            yield ".".join(path), call
+            yield ".".join(path), current
 
 
 def _protect_bindings(namespace):
@@ -60,6 +60,8 @@ def _binding_path(row):
     contract = row["contract"]
     if contract.get("declared_signature"):
         parts = tool_id.split("/", 1)
+    elif tool_id.startswith("council."):
+        parts = tool_id.split(".", 1)
     else:
         parts = _namespace_path(contract) or [tool_id]
     return tuple(_local_name(part) for part in parts)
@@ -166,7 +168,6 @@ def _wrapper(row):
 
 def bind_tools(namespace, text):
     __import__("vis_session_services").bind_tools(namespace, json.loads(text), _tools, _slots, _wrapper, _binding_path)
-    __import__("vis_session_coordination").bind_council(namespace, _tools, _slots)
     _protect_bindings(namespace)
 
 

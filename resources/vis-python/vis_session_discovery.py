@@ -11,21 +11,11 @@ authoritative pages first. Live prose is available only for objects already in
 the session. Discovery does not import modules.
 """
 
+import inspect
+
 #: Names that are globals but not tools: the async runtime a block imports, and
 #: Python's own builtins, which a TOOL-discovery surface must never list.
 NON_TOOLS = frozenset({"asyncio"})
-
-
-def shim_signatures(namespace, names):
-    """Read the complete signature of each installed shim."""
-    import inspect
-
-    signatures = {}
-    for name in names:
-        fn = namespace.get(name)
-        if callable(fn):
-            signatures[name] = str(inspect.signature(fn))
-    return signatures
 
 
 def _tables(namespace, columns):
@@ -77,8 +67,7 @@ def _facts(namespace, *, full_page):
     for name, tool in declared.items():
         facts["docs"][name] = tool.__doc__
         facts["kinds"][name] = "tool"
-        facts["sigs"][name] = str(tool.__signature__)
-    facts["sigs"].update(shim_signatures(namespace, ("read_session", "ls", "show", "edit", "attach", "list_attachments", "get_attachment", "read_attachment", "show_attachment")))
+        facts["sigs"][name] = str(inspect.signature(tool))
     facts["def_docs"] = _called(namespace, "__vis_def_docs__")
     if full_page:
         facts["def_calls"] = _called(namespace, "__vis_def_calls__")
@@ -87,7 +76,6 @@ def _facts(namespace, *, full_page):
 
 def _live_facts(namespace, target):
     """Read an already bound object without imports or dynamic member lookup."""
-    import inspect
     import types
 
     parts = target.split(".")
@@ -153,7 +141,7 @@ def bindings(namespace, doc, apropos):
         if name is None:
             name = next(
                 (name for name, tool in __import__("vis_session").declared_bindings(namespace)
-                 if target is tool or target is tool._vis_public),
+                 if target is tool),
                 getattr(target, "__name__", target),
             )
         name = "" if name is None else str(name)

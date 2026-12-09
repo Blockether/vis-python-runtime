@@ -2,7 +2,6 @@
 
 import builtins
 import inspect
-from types import SimpleNamespace
 
 
 # Optional positional arguments of the session readers.
@@ -49,25 +48,6 @@ def wrap(row, invoke):
             for p in row["contract"]["parameters"]
         ])
     return call
-
-
-_council = None
-
-
-def bind_council(namespace, tools, slots):
-    members = {id.split(".", 1)[1]: call._vis_public for id, call in tools.items() if id.startswith("council.")}
-    for name, public in members.items():
-        tools["council." + name].__signature__ = inspect.signature(public)
-    global _council
-    if members:
-        _council = SimpleNamespace(**members)
-        namespace["council"] = _council
-        slots.add("council")
-    elif _council is not None:
-        if namespace.get("council") is _council:
-            namespace.pop("council", None)
-        slots.discard("council")
-        _council = None
 
 
 class _Member:
