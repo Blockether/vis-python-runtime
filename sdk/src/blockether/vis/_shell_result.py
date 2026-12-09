@@ -1,4 +1,4 @@
-"""Bash log records and their paged text access."""
+"""Shell log records and their paged text access."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from ._vis_records import shape_text
 from ._wire import JSONValue
 
 if TYPE_CHECKING:
-    from ._types_generated import BashLogPage
+    from ._types_generated import ShellLogPage
 
 # The words of a log read that mean another word. The engine reads the same words.
 _SHELL_LOG_ALIASES = {
@@ -59,7 +59,7 @@ _SHELL_LOG_TEXT_READS = frozenset(
 )
 
 
-class BashLogs:
+class ShellLogs:
     """The log reader of a shell handle.
 
     A call reads one page. A text method, a key or a slice reads the current log.
@@ -67,7 +67,7 @@ class BashLogs:
 
     __slots__ = ("_shell",)
 
-    def __init__(self, shell: BashResult) -> None:
+    def __init__(self, shell: ShellResult) -> None:
         self._shell = shell
 
     def __call__(
@@ -76,7 +76,7 @@ class BashLogs:
         lines: int | None = None,
         limit: int | None = None,
         **aliases: int | None,
-    ) -> BashResult:
+    ) -> ShellResult:
         """Read one log page.
 
         Omit `offset` to read the end. Use `offset=0` to start at the beginning,
@@ -98,8 +98,8 @@ class BashLogs:
         return self()[key]
 
 
-class BashResult(dict[str, JSONValue]):
-    """Bash fields and a log reader bound to the process that produced them."""
+class ShellResult(dict[str, JSONValue]):
+    """Shell fields and a log reader bound to the process that produced them."""
 
     _vis_logs_spec: dict[str, Any] | None = None
 
@@ -118,7 +118,7 @@ class BashResult(dict[str, JSONValue]):
         # The runtime handle names a result by its tool. Use the same words, so that
         # the two handles say the same thing.
         stage = dict.get(self, "stage")
-        tool = "bash" if stage in (None, "run", "background") else f"_bash_{stage}"
+        tool = "shell" if stage in (None, "run", "background") else f"_shell_{stage}"
         if not isinstance(key, str):
             raise KeyError(
                 f"cannot index {tool!r} result with {key!r}: use a string key. "
@@ -146,7 +146,7 @@ class BashResult(dict[str, JSONValue]):
         if alias is not None and alias in self:
             return dict.__getitem__(self, alias)
         raise AttributeError(
-            f"'bash' result has no attribute {name!r}. {shape_text(self)}",
+            f"'shell' result has no attribute {name!r}. {shape_text(self)}",
             name=name,
             obj=self,
         )
@@ -166,16 +166,16 @@ class BashResult(dict[str, JSONValue]):
         return self._vis_log_text_concat(other, True)
 
     @property
-    def logs(self) -> BashLogs:
+    def logs(self) -> ShellLogs:
         """Return a callable that reads one page of the process log.
 
         Call it as `logs(offset=None, lines=None, limit=None)`;
-        `BashLogs.__call__` gives the rules.
+        `ShellLogs.__call__` gives the rules.
         """
-        return BashLogs(self)
+        return ShellLogs(self)
 
-    def _vis_log_page(self, spec: Mapping[str, int]) -> BashResult:
-        page = BashResult(self._vis_read_logs(spec), self._vis_read_logs)
+    def _vis_log_page(self, spec: Mapping[str, int]) -> ShellResult:
+        page = ShellResult(self._vis_read_logs(spec), self._vis_read_logs)
         page._vis_logs_spec = dict(spec)
         return page
 
@@ -183,7 +183,7 @@ class BashResult(dict[str, JSONValue]):
         spec = self._vis_logs_spec
         if spec is None:
             raise RuntimeError(
-                "bash log paging starts on a log page; call "
+                "shell log paging starts on a log page; call "
                 "sh.logs(0, lines=100) first."
             )
         return spec
@@ -194,7 +194,7 @@ class BashResult(dict[str, JSONValue]):
         lines: int | None = None,
         limit: int | None = None,
         **aliases: int | None,
-    ) -> BashResult:
+    ) -> ShellResult:
         # A NEGATIVE offset reads the last n LINES; a positive one is a byte cursor.
         # `lines` is the line window: the last n lines without an offset, the next
         # n lines from an offset, and the n lines above the offset when negative.
@@ -213,7 +213,7 @@ class BashResult(dict[str, JSONValue]):
             {key: value for key, value in named.items() if value is not None}
         )
 
-    def __next__(self) -> BashResult:
+    def __next__(self) -> ShellResult:
         """Read the next page in the current paging direction. Start with a page from `logs()`.
 
         Raise StopIteration when paging cannot continue. On a result that is not
@@ -246,7 +246,7 @@ class BashResult(dict[str, JSONValue]):
             ],
         )
 
-    def pages(self, max_pages: int | None = None) -> Iterator[BashResult]:
+    def pages(self, max_pages: int | None = None) -> Iterator[ShellResult]:
         """Yield this log page, then follow its paging direction.
 
         Yield this page even when `max_pages` is zero or negative. The default
@@ -265,13 +265,13 @@ class BashResult(dict[str, JSONValue]):
             page = next(page, None)
 
 
-class AsyncBashResult(BashResult):
-    """Bash fields with an async reader for the process log."""
+class AsyncShellResult(ShellResult):
+    """Shell fields with an async reader for the process log."""
 
     def __init__(
         self,
         raw: Mapping[str, JSONValue],
-        read_logs: Callable[..., Awaitable[BashLogPage]],
+        read_logs: Callable[..., Awaitable[ShellLogPage]],
     ) -> None:
         dict.__init__(self, raw)
         self._read_async_logs = read_logs
@@ -282,6 +282,6 @@ class AsyncBashResult(BashResult):
         *,
         lines: int | None = None,
         limit: int | None = None,
-    ) -> BashLogPage:
+    ) -> ShellLogPage:
         """Read one page of the process log."""
         return await self._read_async_logs(offset, lines=lines, limit=limit)

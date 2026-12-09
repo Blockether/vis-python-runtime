@@ -91,7 +91,7 @@ class Refused(RuntimeError):
 def jailed_shell(opts: Mapping[str, object]) -> Never:
     """Refuse a shell operation without the Vis host's confinement boundary."""
     raise Refused(
-        "A jailed Bash needs the Vis host's jail. Use Bash without is_jailed "
+        "A jailed Shell needs the Vis host's jail. Use Shell without is_jailed "
         "to start an unjailed process, or run the extension under vis-agent."
     )
 
@@ -571,7 +571,7 @@ def declare_env(names_json: str) -> str:
     return json.dumps({name: os.environ[name] for name in names if name in os.environ})
 
 
-# -- Bash --------------------------------------------------------------------
+# -- Shell --------------------------------------------------------------------
 
 # The engine's shell result shape (`internal.foundation.shell/shell-result-base`),
 # in its order. Every op answers ALL of these keys so no lookup can KeyError, and
@@ -580,6 +580,7 @@ def declare_env(names_json: str) -> str:
 # against the engine's own def.
 _SHELL_RESULT_KEYS = (
     "stage",
+    "shell",
     "id",
     "cwd",
     "command",
@@ -898,7 +899,7 @@ class _Run:
         self._sink = open(self.log_path, "wb")
         try:
             self.process, self.input, self._copier = _spawn_shell(
-                _shell_argv("/bin/sh", command, args),
+                _shell_argv("/bin/bash", command, args),
                 cwd=self.cwd,
                 # A name mapped to None is unset for the child, as in the engine.
                 env={
@@ -1095,6 +1096,7 @@ def _result(
     result.update(
         {
             "stage": stage,
+            "shell": "bash",
             "id": run.id,
             "cwd": run.cwd,
             "command": (
@@ -1188,7 +1190,7 @@ def _live_run(run_id: str, command: str, cwd: str | None) -> _Run | None:
         reason = f"it is running in a different directory ({os.path.realpath(run.cwd)})"
     if reason:
         raise Refused(
-            f"Bash process '{run_id}' is already running and {reason} — nothing was started. "
+            f"Shell process '{run_id}' is already running and {reason} — nothing was started. "
             "Cancel it first with sh.cancel(), or start this command under a different id."
         )
     return run
@@ -1199,7 +1201,7 @@ def _known_run(opts: _ShellAttachOptions) -> _Run:
     with _RUNS_LOCK:
         run = _RUNS.get(run_id)
     if run is None:
-        raise Refused(f"No running bash process {run_id!r} in this session.")
+        raise Refused(f"No running shell process {run_id!r} in this session.")
     return run
 
 
@@ -1215,7 +1217,7 @@ def shell(opts: _ShellStartOptions | _ShellAttachOptions) -> _ShellDescriptor:
         run = _known_run(opts)
         with run._lock:
             if run.is_stopped or run.poll() is not None:
-                raise Refused(f"No running bash process {run.id!r} in this session.")
+                raise Refused(f"No running shell process {run.id!r} in this session.")
             return _shell_descriptor(run, _result(run, "run", already_running=True))
     # A validated option map without the attach tag is a start.
     start = cast("_ShellStartOptions", opts)
@@ -1239,7 +1241,7 @@ def shell(opts: _ShellStartOptions | _ShellAttachOptions) -> _ShellDescriptor:
                 live,
                 "run",
                 already_running=True,
-                note=f"Bash '{run_id}' is already running. Nothing was restarted.",
+                note=f"Shell '{run_id}' is already running. Nothing was restarted.",
             )
             return _shell_descriptor(live, snapshot)
         run = _Run(command, cwd, env, stdin, is_tty, words)
@@ -1294,12 +1296,12 @@ def shell_task(
             text += "\n"
         if run.is_stopped or run.poll() is not None:
             raise Refused(
-                f"Bash process '{run.id}' has exited — nothing to send to. "
+                f"Shell process '{run.id}' has exited — nothing to send to. "
                 "Read its output with sh.logs(offset=0)."
             )
         if run.input is None:
             raise Refused(
-                f"Bash process '{run.id}' has no terminal, and its stdin is closed. "
+                f"Shell process '{run.id}' has no terminal, and its stdin is closed. "
                 "To type into it, start the command with is_tty=True."
             )
         try:

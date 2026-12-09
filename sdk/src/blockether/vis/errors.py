@@ -154,7 +154,7 @@ class GatewayError(VisError, RuntimeError):
                 message += f": Invalid client extension field: {manifest_field}."
             elif status == 400:
                 reasons = definition("gateway", "error_response").get(
-                    "x-vis-bash-argument-errors", {}
+                    "x-vis-shell-argument-errors", {}
                 )
                 if reason := reasons.get(code):
                     message += f": {reason}"

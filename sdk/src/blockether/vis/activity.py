@@ -178,7 +178,12 @@ class ActivityRow:
 def _first_invocation_id(row: ActivityRow) -> str:
     return (
         row.children[0]
-        if row.children and (row.handle_id is not None or row.operation == "bash")
+        if row.children
+        and (
+            row.handle_id is not None
+            or row.presenter == "shell"
+            or row.operation == "bash"
+        )
         else row
     ).id
 
@@ -221,9 +226,9 @@ def _argument_groups(
 class ActivityGroup:
     """One operation across the block, ordered by first invocation.
 
-    Each row of the Bash presenter is in the group of `bash`: a read of or an input to a
+    Each row of the Shell presenter is in the group of `shell`: a read of or an input to a
     command is a row of that command. Other rows group by exact operation.
-    Bash polling remains child evidence. Unknown operations use their exact names.
+    Shell polling remains child evidence. Unknown operations use their exact names.
     Disclosure state belongs to the reader, never to this receipt.
     """
 
@@ -269,7 +274,7 @@ class ActivityProjection:
         """
         grouped: dict[str, list[ActivityRow]] = {}
         for row in sorted(self.rows, key=lambda row: row.sequence):
-            operation = "bash" if row.presenter == "bash" else row.operation
+            operation = "shell" if row.presenter == "shell" else row.operation
             grouped.setdefault(operation, []).append(row)
         return tuple(
             ActivityGroup(

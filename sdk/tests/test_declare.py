@@ -12,11 +12,11 @@ from types import ModuleType
 from typing import Annotated
 
 import pytest
-from blockether.vis import Bash, Extension, _binding, _contracts, errors, hitl, testing
+from blockether.vis import Extension, Shell, _binding, _contracts, errors, hitl, testing
 from blockether.vis._declare import discover, load_entry_point
 from blockether.vis._ops import mirror_class
 from blockether.vis.activity import Activity, ActivityPresentation
-from blockether.vis.types import Answer, BashResult, Catalog, Items
+from blockether.vis.types import Answer, Catalog, Items, ShellResult
 
 
 def greet(name: str) -> str:
@@ -243,8 +243,8 @@ def test_wire_result_exports_keep_their_type():
         backend.answer_with({"value": "reply"})
         answer = hitl.ask("Reply")
         assert isinstance(answer, Answer) and answer.values == {"value": "reply"}
-        result = Bash("printf done").wait()
-        assert isinstance(result, BashResult) and result.out == "done"
+        result = Shell("printf done").wait()
+        assert isinstance(result, ShellResult) and result.out == "done"
 
 
 def test_items_in_a_non_stringized_dataclass_annotation():

@@ -240,7 +240,7 @@ def test_log_and_notify_go_to_stderr(capsys, caplog):
     assert "something happened" in captured.err
 
 
-# -- Bash ---------------------------------------------------------------------
+# -- Shell ---------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("with_outside", [False, True])

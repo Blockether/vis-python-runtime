@@ -215,7 +215,7 @@ class HostBackend(LiveViewRoutes):
                 _records.tool_data(args["args"]),
                 _records.tool_data(args["kwargs"]),
             )
-            if args["name"] == "bash":
+            if args["name"] in ("bash", "powershell"):
                 from blockether.vis._shell_tool import shell_tool_result
 
                 return shell_tool_result(result, self.door.shell_task)
@@ -264,7 +264,7 @@ class HostBackend(LiveViewRoutes):
                 _records.tool_data(args["args"]),
                 _records.tool_data(args["kwargs"]),
             )
-            if args["name"] == "bash":
+            if args["name"] in ("bash", "powershell"):
                 from blockether.vis._shell_tool import shell_tool_result
 
                 return shell_tool_result(result, self.door.shell_task)

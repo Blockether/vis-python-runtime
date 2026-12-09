@@ -51,9 +51,9 @@ def test_attached_shell_wait_for_does_not_request_cancellation(timeout):
             vis.testing.LocalBackend() as backend,
             backend.bind(session_id="test", flavor="async"),
         ):
-            shell = vis.aio.Bash("cat", is_tty=True)
+            shell = vis.aio.Shell("cat", is_tty=True)
             assert await shell.poll() is None
-            attached = await vis.aio.Bash.attach(shell.id)
+            attached = await vis.aio.Shell.attach(shell.id)
             try:
                 with pytest.raises(TimeoutError):
                     await asyncio.wait_for(attached.wait(), timeout=timeout)
@@ -80,9 +80,9 @@ def test_idle_shell_door_calls_do_not_grow_with_task_count():
             overlap = 0
 
             def call(self, op, args, binding):
-                if op == "Bash":
+                if op == "Shell":
                     return {"id": args["command"], "status": "running"}
-                if op == "Bash.poll":
+                if op == "Shell.poll":
                     if self.ended:
                         return {"id": args["self"]["id"], "status": "exited"}
                     return None
@@ -103,7 +103,7 @@ def test_idle_shell_door_calls_do_not_grow_with_task_count():
             CountingBackend() as backend,
             backend.bind(session_id="test", flavor="async"),
         ):
-            handles = [vis.aio.Bash(str(i)) for i in range(size)]
+            handles = [vis.aio.Shell(str(i)) for i in range(size)]
             tasks = [asyncio.create_task(handle.wait()) for handle in handles]
             try:
                 await asyncio.sleep(0.05)

@@ -131,6 +131,7 @@ def test_bash_binds_the_host_process_handle():
         try:
             result = handle.result(timeout=5)
             assert result.out == "ready"
+            assert result.shell == "bash"
             assert (
                 result["op"]
                 == _contracts.definition("shell-result", "shell_result")["properties"][

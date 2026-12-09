@@ -447,7 +447,7 @@ def test_gateway_error_only_displays_public_text(marker, message, shown):
             {"manifest_field": "env"},
             "Invalid client extension field: env.",
         ),
-        ("bash-cwd-not-found", {}, "Bash cwd does not exist."),
+        ("shell-cwd-not-found", {}, "Shell cwd does not exist."),
     ],
 )
 def test_legacy_gateway_keeps_safe_guidance_but_never_displays_unmarked_text(

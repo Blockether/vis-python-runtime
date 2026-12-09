@@ -44,7 +44,7 @@
   (let [session
         (harness/tool-session {"tool_result"
                                (fn [_]
-                                 (array-map "op" "bash" "stdout" "hi" "exit" 0 "nested" {"a" 1}
+                                 (array-map "op" "shell" "stdout" "hi" "exit" 0 "nested" {"a" 1}
                                             "rows" [1 2] "gone" nil "ok" true))
                                "bare_map" (fn [_]
                                             {"alpha" 1})})
@@ -62,7 +62,7 @@
              (into {}))]
 
     (testing "a missing key names the tool and the shape: each key with the type of its value"
-      (is (= (str "\"'output' is not a key of 'bash' result. Shape: {op: str, stdout: str, "
+      (is (= (str "\"'output' is not a key of 'shell' result. Shape: {op: str, stdout: str, "
                   "exit: int, nested: {a}, rows: list[2], gone: None, ok: bool}\"")
              (said "MISS"))))
     (testing "a nested map describes its OWN shape, not the result it sits in"
@@ -84,7 +84,7 @@
       (let [sliced (ran session
                         (str "r = await tool_result()\n"
                              "try:\n    r[0]\nexcept KeyError as e:\n    print(e)"))]
-        (is (str/includes? sliced "cannot index 'bash' result with 0: use a string key."))
+        (is (str/includes? sliced "cannot index 'shell' result with 0: use a string key."))
         (is (str/includes? sliced "Shape: {op: str, stdout: str, exit: int,"))))))
 
 (harness/defbuilt-test
@@ -190,7 +190,7 @@
         (harness/tool-session
           {"shell_result"
            (fn [_]
-             (array-map "op" "bash" "id" "sh-1" "status" "exited" "out" "hi" "exit" 0))})
+             (array-map "op" "shell" "id" "sh-1" "status" "exited" "out" "hi" "exit" 0))})
 
         said
         (->> (ran session
@@ -210,7 +210,7 @@
       ;; `dict(r)` and `json.dumps(r)` still carry exactly what the host sent.
       (is (= "True True True True" (said "MAP"))))
     (testing "a field the result does NOT carry is a plain error with the shape of the map"
-      (is (= (str "'bash' result has no attribute 'output'. "
+      (is (= (str "'shell' result has no attribute 'output'. "
                   "Shape: {op: str, id: str, status: str, out: str, exit: int}")
              (said "MISS"))))))
 
@@ -218,15 +218,15 @@
   shell-route-owns-the-transports-test
   (let [stage (fn [out]
                 (fn [_]
-                  (array-map "op" "_bash_logs" "id" "sh-1" "stage" "logs"
+                  (array-map "op" "_shell_logs" "id" "sh-1" "stage" "logs"
                              "status" "exited" "out" out)))
         session (harness/tool-session
                   {"shell_result" (fn [_]
-                                    (array-map "op" "bash" "id" "sh-1" "stage" "run"
+                                    (array-map "op" "shell" "id" "sh-1" "stage" "run"
                                                "status" "exited" "out" "final"))
-                   "_bash_logs" (stage "session name")
+                   "_shell_logs" (stage "session name")
                    "routed" (stage "route")})]
-    (is (= "_bash_logs route final"
+    (is (= "_shell_logs route final"
            (str/trim (ran session
                           (str "h = await shell_result()\n"
                                "seen = []\n"

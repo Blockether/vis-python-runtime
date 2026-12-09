@@ -32,16 +32,16 @@ class Backend:
             "Model.list": {"models": [{"name": "model", "provider": "provider"}]},
             "Session.list": {"sessions": [{"id": "session"}], "has_more": False},
             "Session.read": {"id": "session", "title": "Saved"},
-            "Bash": {"id": "shell", "session_id": "session", "status": "running"},
-            "Bash.poll": None,
-            "Bash.wait": {
+            "Shell": {"id": "shell", "session_id": "session", "status": "running"},
+            "Shell.poll": None,
+            "Shell.wait": {
                 "id": "shell",
                 "session_id": "session",
                 "status": "done",
                 "out": "ok",
                 "exit": 0,
             },
-            "Bash.stop": {"id": "shell", "status": "done"},
+            "Shell.stop": {"id": "shell", "status": "done"},
             "View.open": {
                 "view_id": "view",
                 "view": {"title": "Test", "placement": "session"},
@@ -132,7 +132,7 @@ def test_entities_have_the_same_results_and_binding_in_both_flavors():
 def test_shell_starts_on_construction_and_async_handle_waits():
     sync = Backend()
     with bind(Binding(sync, "sync", session_id="session")):
-        shell = vis.Bash("echo ok")
+        shell = vis.Shell("echo ok")
         assert shell.id == "shell"
         assert shell.poll() is None
         assert shell.wait().out == "ok"
@@ -141,9 +141,9 @@ def test_shell_starts_on_construction_and_async_handle_waits():
     async def run():
         backend = Backend()
         with bind(Binding(backend, "async", session_id="session")):
-            shell = aio.Bash("echo ok")
+            shell = aio.Shell("echo ok")
             await asyncio.sleep(0)
-            assert backend.calls[0][0] == "Bash"
+            assert backend.calls[0][0] == "Shell"
             assert shell.id == "shell"
             assert await shell.poll() is None
             assert (await shell).out == "ok"

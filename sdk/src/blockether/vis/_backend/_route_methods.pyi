@@ -280,25 +280,6 @@ class Routes:
     def get_session_artifacts(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionArtifacts: ...
-    def get_session_bash(
-        self, session_id: str, *, query: Query = ..., timeout: float | None = ...
-    ) -> _types.SdkBashList: ...
-    def get_session_bash_log(
-        self,
-        session_id: str,
-        bash_id: str,
-        *,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.BashLogPage: ...
-    def get_session_bash_session_id_bash_id(
-        self,
-        session_id: str,
-        bash_id: str,
-        *,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.SdkBash: ...
     def get_session_client_calls(
         self, session_id: str, *, timeout: float | None = ...
     ) -> _types.ClientCalls: ...
@@ -359,6 +340,25 @@ class Routes:
     def get_session_seq(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionSeq: ...
+    def get_session_shell(
+        self, session_id: str, *, query: Query = ..., timeout: float | None = ...
+    ) -> _types.SdkShellList: ...
+    def get_session_shell_log(
+        self,
+        session_id: str,
+        shell_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.ShellLogPage: ...
+    def get_session_shell_session_id_shell_id(
+        self,
+        session_id: str,
+        shell_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.SdkShell: ...
     def get_session_slashes(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionSlashes: ...
@@ -933,32 +933,6 @@ class Routes:
         timeout: float | None = ...,
         content: bytes | None,
     ) -> _types.Upload: ...
-    def post_session_bash(
-        self,
-        session_id: str,
-        *,
-        body: JSONValue = ...,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.SdkBash: ...
-    def post_session_bash_input(
-        self,
-        session_id: str,
-        bash_id: str,
-        *,
-        body: JSONValue = ...,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.SdkBashIo: ...
-    def post_session_bash_stop(
-        self,
-        session_id: str,
-        bash_id: str,
-        *,
-        body: JSONValue = ...,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.SdkBash: ...
     def post_session_cancel_current(
         self,
         session_id: str,
@@ -1129,6 +1103,32 @@ class Routes:
         timeout: float | None = ...,
         body: JSONValue = ...,
     ) -> _types.SessionBlock: ...
+    def post_session_shell(
+        self,
+        session_id: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.SdkShell: ...
+    def post_session_shell_input(
+        self,
+        session_id: str,
+        shell_id: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.SdkShellIo: ...
+    def post_session_shell_stop(
+        self,
+        session_id: str,
+        shell_id: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.SdkShell: ...
     def post_session_speech(
         self,
         session_id: str,
@@ -1619,25 +1619,6 @@ class AsyncRoutes:
     async def get_session_artifacts(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionArtifacts: ...
-    async def get_session_bash(
-        self, session_id: str, *, query: Query = ..., timeout: float | None = ...
-    ) -> _types.SdkBashList: ...
-    async def get_session_bash_log(
-        self,
-        session_id: str,
-        bash_id: str,
-        *,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.BashLogPage: ...
-    async def get_session_bash_session_id_bash_id(
-        self,
-        session_id: str,
-        bash_id: str,
-        *,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.SdkBash: ...
     async def get_session_client_calls(
         self, session_id: str, *, timeout: float | None = ...
     ) -> _types.ClientCalls: ...
@@ -1698,6 +1679,25 @@ class AsyncRoutes:
     async def get_session_seq(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionSeq: ...
+    async def get_session_shell(
+        self, session_id: str, *, query: Query = ..., timeout: float | None = ...
+    ) -> _types.SdkShellList: ...
+    async def get_session_shell_log(
+        self,
+        session_id: str,
+        shell_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.ShellLogPage: ...
+    async def get_session_shell_session_id_shell_id(
+        self,
+        session_id: str,
+        shell_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.SdkShell: ...
     async def get_session_slashes(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionSlashes: ...
@@ -2272,32 +2272,6 @@ class AsyncRoutes:
         timeout: float | None = ...,
         content: bytes | None,
     ) -> _types.Upload: ...
-    async def post_session_bash(
-        self,
-        session_id: str,
-        *,
-        body: JSONValue = ...,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.SdkBash: ...
-    async def post_session_bash_input(
-        self,
-        session_id: str,
-        bash_id: str,
-        *,
-        body: JSONValue = ...,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.SdkBashIo: ...
-    async def post_session_bash_stop(
-        self,
-        session_id: str,
-        bash_id: str,
-        *,
-        body: JSONValue = ...,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.SdkBash: ...
     async def post_session_cancel_current(
         self,
         session_id: str,
@@ -2468,6 +2442,32 @@ class AsyncRoutes:
         timeout: float | None = ...,
         body: JSONValue = ...,
     ) -> _types.SessionBlock: ...
+    async def post_session_shell(
+        self,
+        session_id: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.SdkShell: ...
+    async def post_session_shell_input(
+        self,
+        session_id: str,
+        shell_id: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.SdkShellIo: ...
+    async def post_session_shell_stop(
+        self,
+        session_id: str,
+        shell_id: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.SdkShell: ...
     async def post_session_speech(
         self,
         session_id: str,

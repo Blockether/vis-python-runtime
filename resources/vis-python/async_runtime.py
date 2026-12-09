@@ -611,7 +611,7 @@ class __VisShellLogs__:
 class __VisShell__(__VisResult__):
     # Result and log pages are data. This optional function keeps paging on the
     # same process generation without placing private transport keys in the map.
-    __vis_shell_ops__ = frozenset(("bash", "_bash_logs", "_bash_type"))
+    __vis_shell_ops__ = frozenset(("shell", "_shell_logs", "_shell_type"))
     __vis_shell_route__ = None
 
     def __vis_op__(self, name, args):
@@ -633,8 +633,8 @@ class __VisShell__(__VisResult__):
     # A terminal joins stderr to stdout, so `out` holds both; `err` is the same text.
     err = stdout
 
-    # A foreground bash call gives this result, not a handle. Old prompts and models
-    # still call the handle methods on it, so a finished result answers them.
+    # A short foreground call gives a result rather than a handle. A finished
+    # result still answers the handle methods that older prompts use.
     __hash__ = object.__hash__
 
     def done(self):
@@ -685,14 +685,14 @@ class __VisShell__(__VisResult__):
         # text. Tail-clipping that text is common at the print boundary, so a slice
         # addresses `out` directly while every string key and ordinary dict operation
         # keeps mapping semantics. Other shell stages stay nonsliceable result maps.
-        if isinstance(__vis_key__, slice) and dict.get(self, "op") == "_bash_logs":
+        if isinstance(__vis_key__, slice) and dict.get(self, "op") == "_shell_logs":
             return dict.__getitem__(self, "out")[__vis_key__]
         return super().__getitem__(__vis_key__)
 
     def __vis_log_text_concat__(self, other, reverse):
         # A heading + log page is the unsliced twin of heading + page[-n:]. Preserve
         # the status map everywhere else; only string concatenation reads its payload.
-        if dict.get(self, "op") != "_bash_logs" or not isinstance(other, str):
+        if dict.get(self, "op") != "_shell_logs" or not isinstance(other, str):
             return NotImplemented
         out = dict.__getitem__(self, "out")
         return other + out if reverse else out + other
@@ -706,7 +706,7 @@ class __VisShell__(__VisResult__):
     def __vis_attr_subject__(self):
         # Every stage of the shell family answers the same map, so the op that
         # produced this one does not narrow the shape the hint describes.
-        return "'bash' result"
+        return "'shell' result"
 
     def __getattr__(self, __vis_name__):
         # A LOG PAGE carries its payload as text, so the read-only string methods
@@ -717,7 +717,7 @@ class __VisShell__(__VisResult__):
         # what `sh.wait(30)["out"]` does), and mapping names keep their dict meaning.
         if (
             __vis_name__ in self.__vis_log_text_reads__
-            and dict.get(self, "op") == "_bash_logs"
+            and dict.get(self, "op") == "_shell_logs"
         ):
             __vis_out__ = dict.get(self, "out")
             if isinstance(__vis_out__, str):
@@ -725,7 +725,7 @@ class __VisShell__(__VisResult__):
         return super().__getattr__(__vis_name__)
 
     def __vis_log_page__(self, args):
-        return self.__vis_op__("_bash_logs", args)
+        return self.__vis_op__("_shell_logs", args)
 
     def __vis_log_spec__(self):
         if "_vis_page" not in self.__dict__:
@@ -864,7 +864,7 @@ def __vis_page_sequence__(first, max_pages):
 
 def __vis_page_result__(row):
     data = row.get("data") or {}
-    if data.get("op") == "_bash_logs":
+    if data.get("op") == "_shell_logs":
         result = __vis_typed_result__(data)
         display = row.get("display")
         if display is not None:
@@ -2169,7 +2169,7 @@ class SubagentTask(HostTask):
         return super().__getattr__(name)
 
 
-class BashTask(HostTask):
+class ShellTask(HostTask):
     __slots__ = ()
 
     def __init__(self, row):
@@ -2183,7 +2183,7 @@ class BashTask(HostTask):
             display, value = value["__vis_display__"], value["value"]
         if preserve_running and value.get("status") == "running" and self._snapshot.get("already_running"):
             value = {**value, "already_running": True}
-        result = __VisShell__({"op": "bash", **value})
+        result = __VisShell__({"op": "shell", **value})
         result.__vis_shell_route__ = self._shell_op
         with_display = globals().get("__vis_with_display__")
         if display is not None and with_display is not None:
@@ -2203,13 +2203,13 @@ class BashTask(HostTask):
             # A wait sees the end without reading the result. The fields must show it too.
             value = observed.get("snapshot")
             if not isinstance(value, dict):
-                value = self._shell_op("__vis_bash_snapshot__", {"task_id": self._id})
+                value = self._shell_op("__vis_shell_snapshot__", {"task_id": self._id})
             self._set_snapshot(value)
         return observed
 
     def _shell_op(self, name, args):
         value = __vis_task_rpc__(name, {**args, "id": self._snapshot["id"], "token": self._generation})
-        return __vis_as_result__(value) if name != "__vis_bash_snapshot__" else value
+        return __vis_as_result__(value) if name != "__vis_shell_snapshot__" else value
 
     @property
     def task_id(self):
@@ -2228,7 +2228,7 @@ class BashTask(HostTask):
             raise TypeError("bash `text` must be a string.")
         if not isinstance(is_enter, bool):
             raise TypeError("bash `is_enter` must be a bool.")
-        __vis_settle__(self._shell_op("_bash_type", {
+        __vis_settle__(self._shell_op("_shell_type", {
             "text": text, "is_enter": is_enter,
         }))
         return self
@@ -2237,13 +2237,13 @@ class BashTask(HostTask):
         """Read the current process state without waiting for it to exit."""
         if self._outcome is not None:
             return self._snapshot
-        value = self._shell_op("__vis_bash_snapshot__", {"task_id": self._id})
+        value = self._shell_op("__vis_shell_snapshot__", {"task_id": self._id})
         return self._snapshot_result(value, preserve_running=True)
 
     def __await__(self):
         # An unbounded wait on a process that never exits stops the whole turn.
         raise TypeError(
-            "A bash handle is not awaitable. Use wait(sh, timeout=seconds), then read sh.exit and sh.out."
+            "A shell handle is not awaitable. Use wait(sh, timeout=seconds), then read sh.exit and sh.out."
         )
 
     def __getattr__(self, name):
@@ -2279,16 +2279,16 @@ def __vis_task_handle__(row):
     ident = row["id"]
     task = __vis_host_tasks__.get(ident)
     if task is None:
-        base = {"bash": BashTask, "subagent": SubagentTask}.get(row.get("kind"), HostTask)
+        base = {"shell": ShellTask, "subagent": SubagentTask}.get(row.get("kind"), HostTask)
         cls = __vis_host_task_type__(base)
         task = cls(ident, row["name"]) if base is HostTask else cls(row)
         task._restore_key = row.get("restore_key")
         task._cancel_on_await = row.get("cancel_on_await", True)
-        if isinstance(task, BashTask) and task._snapshot.get("already_running"):
+        if isinstance(task, ShellTask) and task._snapshot.get("already_running"):
             task._cancel_on_await = False
         task._view_watch = row.get("readiness") == "view"
         __vis_host_tasks__[ident] = task
-    elif isinstance(task, BashTask) and "token" in row and not task.done():
+    elif isinstance(task, ShellTask) and "token" in row and not task.done():
         task._set_snapshot(row["snapshot"])
     return task
 
@@ -3831,9 +3831,9 @@ def __vis_publish_tool__(fn, nm):
 def __vis_deferred__(realfn, nm="tool"):
     def __vis_tool__(*a, **k):
         if (globals().get("__vis_task_tools__") or {}).get(nm):
-            if nm == "bash" and (len(a) > 1 or (a and not isinstance(a[0], str))):
+            if nm in ("bash", "powershell", "shell") and (len(a) > 1 or (a and not isinstance(a[0], str))):
                 raise TypeError("bash takes one string command and keyword options.")
-            if nm == "bash" and isinstance(k.get("stdin"), (bytes, bytearray, memoryview)):
+            if nm in ("bash", "powershell", "shell") and isinstance(k.get("stdin"), (bytes, bytearray, memoryview)):
                 import base64
 
                 # JSON carries text only, so stdin bytes go as base64.

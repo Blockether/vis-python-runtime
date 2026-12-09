@@ -183,13 +183,13 @@
   (let [session (harness/block-session)]
     (runtime/exec! session
                    (str "import vis_session as _bindings, vis_session_shell as _shell\n"
-                        "_row = {'tool': 'session.bash', 'summary': 'Start a shell.',"
+                        "_row = {'tool': 'session.shell', 'summary': 'Start a shell.',"
                         " 'contract': {'parameters': [{'name': 'options', 'required': True}]}}\n"
                         "_shell.os_name = 'nt'\n"
                         "try:\n" "    _bindings.bind_tools(globals(), json.dumps([[_row], []]))\n"
                         "finally:\n" "    _shell.os_name = 'posix'\n"))
     (is (harness/truthy session "'powershell' in globals() and 'bash' not in globals()"))
-    (runtime/exec! session "_bindings.bind_tools(globals(), json.dumps([[], ['session.bash']]))")
+    (runtime/exec! session "_bindings.bind_tools(globals(), json.dumps([[], ['session.shell']]))")
     (is (false? (harness/ev session "'powershell' in globals()")))))
 
 (def ^:private fake-shell
@@ -197,6 +197,7 @@
   (str "import vis_session_shell as _shell\n" "_calls = []\n"
        "def _snap(status, out):\n" "    return {'display': 'shell run-1: ' + status,\n"
        "            'snapshot': {'id': 'run-1', 'status': status, 'out': out,\n"
+       "                         'shell': 'bash', 'log_path': '/logs/run-1.log', 'next_offset': len(out),\n"
        "                         'exit': None if status == 'running' else 0}}\n"
        "def _start(options):\n" "    _calls.append('start')\n"
        "    return {'id': 'run-1', 'name': 'bash', 'token': len(_calls), **_snap('running', '')}\n"
@@ -211,11 +212,11 @@
   bash-gives-the-result-at-the-top-level
   (let [session (harness/block-session)]
     (runtime/exec! session fake-shell)
-    (is (= {"out" "hi\n" "task" false "calls" ["start" "wait"]}
+    (is (= {"out" "hi\n" "shell" "bash" "task" false "calls" ["start" "wait"]}
            (harness/printed
              (harness/block session
                             (str "r = bash('echo hi')\n"
-                                 "print(json.dumps({'out': r.out, 'task': isinstance(r, HostTask),"
+                                 "print(json.dumps({'out': r.out, 'shell': r.shell, 'task': isinstance(r, HostTask),"
                                  " 'calls': _calls}))")))))
     (testing "old prompts still call the handle methods on the result"
       (is (= {"out" "hi\n" "done" true "waited" [1 0] "calls" ["start" "wait"]}
@@ -239,3 +240,35 @@
                                                 "h = bash('sleep 9', background=True)\n"
                                                 "print(json.dumps({'task': isinstance(h, HostTask),"
                                                 " 'calls': _calls}))")))))))
+
+(harness/defbuilt-test
+  foreground-shell-yields-and-keeps-its-handle
+  (let [session (harness/block-session)]
+    (runtime/exec! session fake-shell)
+    (is (= {"task" true "status" "running" "id" "run-1" "log_path" "/logs/run-1.log"
+            "next_offset" 0 "moved" true "bounded" true "waits" [0.01 0.01 2] "done" true "out" "hi\n"}
+           (harness/printed
+             (harness/block session
+                            (str "import time as _time\n"
+                                 "def _pending(refs, timeout):\n"
+                                 "    _calls.append(timeout)\n"
+                                 "    if timeout <= 0.01:\n"
+                                 "        _time.sleep(timeout)\n"
+                                 "        return {'done': [], 'pending': [0], 'finished': []}\n"
+                                 "    return _wait(refs, timeout)\n"
+                                 "_session_shell_wait = _pending\n"
+                                 "_old_budget = _shell._FOREGROUND_WAIT\n"
+                                 "_now = _time.monotonic()\n"
+                                 "try:\n"
+                                 "    _shell._FOREGROUND_WAIT = 0.01\n"
+                                 "    h = bash('sleep 9')\n"
+                                 "    h2 = bash('sleep 9', wait=60)\n"
+                                 "finally:\n"
+                                 "    _shell._FOREGROUND_WAIT = _old_budget\n"
+                                 "row = {'task': isinstance(h, ShellTask) and isinstance(h2, ShellTask), 'status': h.status,\n"
+                                 "       'id': h.id, 'log_path': h.log_path, 'next_offset': h.next_offset,\n"
+                                 "       'moved': 'session[\"shells\"]' in h.note, 'bounded': _time.monotonic() - _now < 1}\n"
+                                 "done, pending = wait(h, timeout=2)\n"
+                                 "row.update(waits=[x for x in _calls if isinstance(x, (int, float))],\n"
+                                 "           done=h in done and not pending, out=h.out)\n"
+                                 "print(json.dumps(row))")))))))

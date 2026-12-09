@@ -1,4 +1,4 @@
-"""Bash processes that belong to a Vis session."""
+"""Shell processes that belong to a Vis session."""
 
 from __future__ import annotations
 
@@ -10,25 +10,26 @@ from typing import Any, Literal, TypedDict, cast
 import blockether.vis as _vis
 from blockether.vis._contracts import validate
 from blockether.vis._ops import Entity, Maker, operation
-from blockether.vis._shell_result import AsyncBashResult, BashResult, _log_page_count
-from blockether.vis._types_generated import BashLogPage
+from blockether.vis._shell_result import AsyncShellResult, ShellResult, _log_page_count
+from blockether.vis._types_generated import ShellLogPage
 
 
-class BashStatus(TypedDict, total=False):
-    """The status of one Bash process."""
+class ShellStatus(TypedDict, total=False):
+    """The status of one Shell process."""
 
     id: str
+    shell: Literal["bash", "pwsh"]
     status: str
     out: str
 
 
-def _shell_result(raw: Any, maker: Maker) -> BashResult | None:
-    if raw is None or isinstance(raw, BashResult):
+def _shell_result(raw: Any, maker: Maker) -> ShellResult | None:
+    if raw is None or isinstance(raw, ShellResult):
         return raw
 
-    shell = maker.make(Bash, raw)
+    shell = maker.make(Shell, raw)
     if maker.flavor == "async":
-        return AsyncBashResult(raw, shell.logs)
+        return AsyncShellResult(raw, shell.logs)
 
     def read_logs(options: Mapping[str, int | None]) -> Mapping[str, Any]:
         count: int | Literal["all"] | None = options.get("max_pages")
@@ -44,11 +45,11 @@ def _shell_result(raw: Any, maker: Maker) -> BashResult | None:
             ),
         )
 
-    return BashResult(raw, read_logs)
+    return ShellResult(raw, read_logs)
 
 
-def _shell_list(raw: list | dict, maker: Maker) -> list[Bash]:
-    return maker.many(Bash, raw["bash"] if isinstance(raw, dict) else raw)
+def _shell_list(raw: list | dict, maker: Maker) -> list[Shell]:
+    return maker.many(Shell, raw["shell"] if isinstance(raw, dict) else raw)
 
 
 def _validate_start(args: dict[str, Any]) -> None:
@@ -58,20 +59,20 @@ def _validate_start(args: dict[str, Any]) -> None:
         args["stdin"] = {"base64": base64.b64encode(bytes(stdin)).decode("ascii")}
     elif stdin in ("tty", "null"):
         raise ValueError(
-            "Bash stdin is the data for the command. For a terminal, use is_tty=True."
+            "Shell stdin is the data for the command. For a terminal, use is_tty=True."
         )
     elif stdin is not None and not isinstance(stdin, str):
-        raise ValueError("Bash stdin must be text, bytes or None")
+        raise ValueError("Shell stdin must be text, bytes or None")
     if type(args["is_tty"]) is not bool:
-        raise ValueError("Bash is_tty must be a bool")
+        raise ValueError("Shell is_tty must be a bool")
     words = args["args"]
     if isinstance(words, (str, bytes, bytearray)) or not all(
         isinstance(word, str) for word in words
     ):
-        raise ValueError("Bash args must be a list of strings")
+        raise ValueError("Shell args must be a list of strings")
     args["args"] = list(words)
     if cwd is not None and (not isinstance(cwd, str) or not cwd.strip() or "\0" in cwd):
-        raise ValueError("Bash cwd must be a nonblank path string without NUL")
+        raise ValueError("Shell cwd must be a nonblank path string without NUL")
     if env is not None and (
         not isinstance(env, Mapping)
         or any(
@@ -80,13 +81,13 @@ def _validate_start(args: dict[str, Any]) -> None:
             for name, value in env.items()
         )
     ):
-        raise ValueError("Bash env must map string names to strings or None")
+        raise ValueError("Shell env must map string names to strings or None")
     paths = args["allow_read_write"]
     if isinstance(paths, Sequence) and not isinstance(paths, (str, bytes, bytearray)):
         paths = list(paths)
     validate(
         "gateway",
-        "sdk_bash_request",
+        "sdk_shell_request",
         {
             "command": args["command"],
             "id": args["id"],
@@ -101,17 +102,17 @@ def _validate_logs(args: dict[str, Any]) -> None:
         if value is not None and (
             type(value) is not int or not -(2**63) <= value < 2**63
         ):
-            raise ValueError(f"Bash log {name} must be a whole 64-bit integer")
+            raise ValueError(f"Shell log {name} must be a whole 64-bit integer")
     if args["limit"] is not None and args["limit"] < 0:
-        raise ValueError("Bash log limit must not be negative")
+        raise ValueError("Shell log limit must not be negative")
     if args["max_pages"] != "all":
         _log_page_count(args["max_pages"])
 
 
-class Bash(Entity):
-    """A process that starts when you make the Bash handle."""
+class Shell(Entity):
+    """A process that starts when you make the Shell handle."""
 
-    @operation("Bash", kind="constructor", validate=_validate_start)
+    @operation("Shell", kind="constructor", validate=_validate_start)
     def __init__(
         self,
         command: str,
@@ -155,31 +156,31 @@ class Bash(Entity):
 
     @classmethod
     @operation(
-        "Bash.attach",
+        "Shell.attach",
         kind="classmethod",
-        result=lambda raw, maker: maker.make(Bash, raw),
+        result=lambda raw, maker: maker.make(Shell, raw),
     )
-    def attach(cls, id: str, *, is_jailed: bool = False) -> Bash:
-        """Get a handle to a Bash process by its handle ID or its start name."""
+    def attach(cls, id: str, *, is_jailed: bool = False) -> Shell:
+        """Get a handle to a Shell process by its handle ID or its start name."""
         ...
 
     @classmethod
-    @operation("Bash.list", kind="classmethod", result=_shell_list)
-    def list(cls, session: _vis.Session | None = None) -> builtins.list[Bash]:
-        """List the Bash handles of the session."""
+    @operation("Shell.list", kind="classmethod", result=_shell_list)
+    def list(cls, session: _vis.Session | None = None) -> builtins.list[Shell]:
+        """List the Shell handles of the session."""
         ...
 
-    @operation("Bash.poll", kind="method", result=_shell_result)
-    def poll(self) -> BashResult | None:
+    @operation("Shell.poll", kind="method", result=_shell_result)
+    def poll(self) -> ShellResult | None:
         """Return the result if the process stopped, or None if it still runs."""
         ...
 
-    @operation("Bash.wait", kind="method", result=_shell_result)
-    def wait(self, timeout: float | None = None) -> BashResult:
+    @operation("Shell.wait", kind="method", result=_shell_result)
+    def wait(self, timeout: float | None = None) -> ShellResult:
         """Wait for the process to stop and return its result."""
         ...
 
-    @operation("Bash.logs", kind="method", validate=_validate_logs)
+    @operation("Shell.logs", kind="method", validate=_validate_logs)
     def logs(
         self,
         offset: int | None = None,
@@ -187,7 +188,7 @@ class Bash(Entity):
         lines: int | None = None,
         limit: int | None = None,
         max_pages: int | Literal["all"] | None = None,
-    ) -> BashLogPage:
+    ) -> ShellLogPage:
         """Read a byte and line window. A negative offset reads from the end.
 
         Give a positive page count or ``"all"`` to get the window text in one call.
@@ -195,16 +196,16 @@ class Bash(Entity):
         """
         ...
 
-    @operation("Bash.type", kind="method")
-    def type(self, text: str) -> BashStatus:
+    @operation("Shell.type", kind="method")
+    def type(self, text: str) -> ShellStatus:
         """Send text to the process."""
         ...
 
-    @operation("Bash.stop", kind="method")
-    def stop(self) -> BashStatus:
+    @operation("Shell.stop", kind="method")
+    def stop(self) -> ShellStatus:
         """Stop the process and return the status."""
         ...
 
-    def _async_await(self) -> Generator[Any, None, BashResult]:
+    def _async_await(self) -> Generator[Any, None, ShellResult]:
         """Wait for the async process to stop and return its result."""
         return self.wait().__await__()

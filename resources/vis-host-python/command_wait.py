@@ -4,12 +4,12 @@ def __vis_install_command_wait__():
     scope = globals()
     deferred = scope["__vis_Call__"]
     host_task = scope["HostTask"]
-    bash_task = scope["BashTask"]
+    shell_task = scope["ShellTask"]
 
     def _wait(handles, timeout):
         refs = [
             {"__vis_shell_task__": {"id": handle._id, "token": handle._generation}}
-            if isinstance(handle, bash_task)
+            if isinstance(handle, shell_task)
             else handle._wire_reference()
             if isinstance(handle, host_task)
             else None
@@ -38,8 +38,8 @@ def __vis_install_command_wait__():
     def wait(handles, timeout=None):
         """Wait for the first handle to finish. Return two sets of handles: `done` and `pending`.
 
-        Give one bash, app readiness or subagent handle, or a list of handles.
-        `timeout` is in seconds; None waits without a limit, and a bash handle
+        Give one shell, app readiness or subagent handle, or a list of handles.
+        `timeout` is in seconds; None waits without a limit, and a shell handle
         needs a timeout. An empty `done` set means the limit passed. This call
         does not cancel or read results. Check `done` before you call
         `handle.result()`. For app input, call `wait(app.changed())` and then

@@ -355,7 +355,7 @@
                 on (value! worker
                            "prompt_sections"
                            "facts"
-                           {"bound_tools" ["session.bash" "session.show_attachment"
+                           {"bound_tools" ["session.shell" "session.show_attachment"
                                            "session.attach"]})]
 
             (is (= (get prompts "core") (get fallback "core") (get off "core") (get on "core")))
@@ -365,7 +365,9 @@
               (is (str/includes? (get off "capabilities") (str "`" verb "` is not bound")))
               (is (str/includes? (get on "capabilities") "`attach`, `show_attachment`"))
               (is (str/includes? (get on "capabilities")
-                                 (str "Use the sandbox `" verb "` verb.")))))
+                                 (str "Use the sandbox `" verb "` verb.")))
+              (is (str/includes? (get on "capabilities") "waits up to 30 seconds"))
+              (is (str/includes? (get on "capabilities") "`session[\"shells\"]`"))))
           (is (= "unsupported_op" (get-in (request! worker "exec") ["error" "code"])))
           (is (= {}
                  (value! worker

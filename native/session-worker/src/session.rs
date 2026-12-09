@@ -490,10 +490,10 @@ impl Session {
                     shims.join("`, `")
                 ));
             }
-            // The shell verb is `powershell` on native Windows. The service stays `session.bash`.
+            // The shell verb is `powershell` on native Windows. The service stays `session.shell`.
             let verb = if cfg!(windows) { "powershell" } else { "bash" };
-            lines.push(if has("session.bash") {
-                format!("`subprocess`, `os.system` and `os.popen` cannot start a process here. Use the sandbox `{verb}` verb. `{verb}(command)` waits for the exit and returns the result. `{verb}(command, background=True)` returns a running handle: then use `wait(sh, timeout=seconds)`.")
+            lines.push(if has("session.shell") {
+                format!("`subprocess`, `os.system` and `os.popen` cannot start a process here. Use the sandbox `{verb}` verb. `{verb}(command)` waits up to 30 seconds. It returns the result if the process exits, or a running handle listed in `session[\"shells\"]`. `{verb}(command, background=True)` returns a running handle: then use `wait(sh, timeout=seconds)`.")
             } else {
                 format!("Bash commands are off in this sandbox. `{verb}` is not bound, and you cannot use a live handle. `subprocess`, `os.system` and `os.popen` raise an error. Nothing here can start a process. Turn on 'Bash commands' in the settings dialog.")
             });

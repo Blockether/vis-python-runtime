@@ -5,7 +5,7 @@ from pathlib import Path
 from runpy import run_path
 
 import pytest
-from blockether.vis import Bash, Client, errors, types
+from blockether.vis import Client, Shell, errors, types
 from blockether.vis._backend._routes import RouteBackend, RouteDispatch, RouteRequest
 from blockether.vis._binding import Binding
 from sdk_paths import SDK
@@ -47,29 +47,29 @@ def test_dispatch_uses_the_bound_owner_and_preserves_json_null():
 def test_dispatch_resolves_session_from_an_entity_before_the_binding():
     binding = Binding(backend=None, flavor="host", session_id="current")
     request = RouteDispatch().resolve(
-        "Bash.poll", {"self": {"session_id": "other", "id": "build"}}, binding
+        "Shell.poll", {"self": {"session_id": "other", "id": "build"}}, binding
     )
     assert request == RouteRequest(
         "GET",
-        "/v1/sessions/:sid/bash/:bash-id",
-        {"sid": "other", "bash-id": "build"},
+        "/v1/sessions/:sid/shell/:shell-id",
+        {"sid": "other", "shell-id": "build"},
         {},
         None,
     )
 
 
-def test_bash_list_reads_the_named_gateway_collection():
+def test_shell_list_reads_the_named_gateway_collection():
     def respond(method, path, body):
         if reply := compatible(method, path, body):
             return reply
-        assert (method, path) == ("GET", "/v1/sessions/session/bash")
-        return 200, {"bash": [{"id": "build", "session_id": "session"}]}
+        assert (method, path) == ("GET", "/v1/sessions/session/shell")
+        return 200, {"shell": [{"id": "build", "session_id": "session"}]}
 
     with endpoint(respond) as (url, _), Client.gateway(url) as client:
         with client.bind(session="session"):
-            (handle,) = Bash.list()
-        assert (type(handle), handle.id) == (Bash, "build")
-    assert types.BashStatus.__name__ == "BashStatus"
+            (handle,) = Shell.list()
+        assert (type(handle), handle.id) == (Shell, "build")
+    assert types.ShellStatus.__name__ == "ShellStatus"
 
 
 def test_setting_dispatch_reads_the_effective_session_value():

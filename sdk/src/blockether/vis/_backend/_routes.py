@@ -127,7 +127,7 @@ class RouteDispatch:
             and args["idempotency_key"] is None
         ):
             values["idempotency_key"] = str(uuid.uuid4())
-        if op_id == "Bash.wait":
+        if op_id == "Shell.wait":
             values["wait_ms"] = (
                 0  # The waiter updates this before it sends each request.
             )
@@ -245,7 +245,7 @@ class RouteDispatch:
             values["name"] = name.strip()
         if op_id == "Group.delete":
             values["sessions"] = args["delete_sessions"]
-        if op_id == "Bash.wait":
+        if op_id == "Shell.wait":
             values["wait_ms"] = None
         if op_id == "Session.list" and args.get("search") is not None:
             return RouteRequest(
@@ -366,7 +366,7 @@ class RouteDispatch:
             key: str(item).lower() if type(item) is bool else item
             for key, item in query.items()
         }
-        if op_id == "Bash.attach":
+        if op_id == "Shell.attach":
             query.pop("is_jailed", None)
         if op_id == "speech.model" and args["prepare"]:
             method = "POST"
@@ -449,7 +449,7 @@ def _artifacts(op: str, raw: Any, args: Args, sid: str) -> Any:
 def _result(op: str, raw: Any, args: Args, route: RouteRequest) -> Any:
     if op == "Council" and isinstance(raw, Mapping):
         return {"session_id": route.path_params["sid"], **raw}
-    if op == "Bash.poll":
+    if op == "Shell.poll":
         return _shell_result(raw)
     if op in {"Model.list", "Model.limits"}:
         from blockether.vis._contracts import validate
@@ -561,7 +561,7 @@ def _input_route(route: RouteRequest, raw: Any) -> RouteRequest:
 
 
 def _shell_result(raw: Any) -> Any:
-    return raw if _response_field("Bash.wait", raw, "status") != "running" else None
+    return raw if _response_field("Shell.wait", raw, "status") != "running" else None
 
 
 def _signal(event: Any) -> Any:
@@ -1196,7 +1196,7 @@ class RouteBackend:
         owner = _TaskOwner(self, route.path_params["sid"])
         deadline = None if timeout is None else time.monotonic() + timeout
         with _ShellReceipt(
-            owner, route.path_params["bash-id"], is_async=False
+            owner, route.path_params["shell-id"], is_async=False
         ) as receipt:
             while True:
                 wait_ms = _wait_interval(deadline)
@@ -1211,7 +1211,7 @@ class RouteBackend:
                     )
                     if (
                         error.status == 404
-                        and error.code in {"bash-not-found", "task-not-found"}
+                        and error.code in {"shell-not-found", "task-not-found"}
                         and receipt.cancelled(remaining)
                     ):
                         raise CancelledError() from None
@@ -1219,7 +1219,7 @@ class RouteBackend:
                 if (result := _shell_result(raw)) is not None:
                     return result
                 if wait_ms == 0:
-                    raise errors.VisTimeout("Bash.wait timed out")
+                    raise errors.VisTimeout("Shell.wait timed out")
 
     async def _ashell_wait(self, route: RouteRequest, timeout: float | None) -> Any:
         from blockether.vis._entities._council_tasks import _ShellReceipt, _TaskOwner
@@ -1227,7 +1227,7 @@ class RouteBackend:
         owner = _TaskOwner(self, route.path_params["sid"])
         deadline = None if timeout is None else time.monotonic() + timeout
         with _ShellReceipt(
-            owner, route.path_params["bash-id"], is_async=True
+            owner, route.path_params["shell-id"], is_async=True
         ) as receipt:
             while True:
                 wait_ms = _wait_interval(deadline)
@@ -1242,7 +1242,7 @@ class RouteBackend:
                     )
                     if (
                         error.status == 404
-                        and error.code in {"bash-not-found", "task-not-found"}
+                        and error.code in {"shell-not-found", "task-not-found"}
                         and await receipt.acancelled(remaining)
                     ):
                         raise asyncio.CancelledError() from None
@@ -1250,7 +1250,7 @@ class RouteBackend:
                 if (result := _shell_result(raw)) is not None:
                     return result
                 if wait_ms == 0:
-                    raise errors.VisTimeout("Bash.wait timed out")
+                    raise errors.VisTimeout("Shell.wait timed out")
 
     def _turn_handle(
         self, session_id: str, result: Any, cursor: int, binding: Binding
@@ -1532,7 +1532,7 @@ class RouteBackend:
                 except errors.VisError:
                     pass
                 raise
-        if op == "Bash.wait":
+        if op == "Shell.wait":
             return self._shell_wait(route, timeout)
         if op == "Attachment.list" and args["turns"] is not None:
             turns = _turn_selectors(args["turns"])
@@ -1632,7 +1632,7 @@ class RouteBackend:
                 except errors.VisError:
                     pass
                 raise
-        if op == "Bash.wait":
+        if op == "Shell.wait":
             return await self._ashell_wait(route, timeout)
         if op == "Attachment.list" and args["turns"] is not None:
             turns = _turn_selectors(args["turns"])

@@ -686,7 +686,7 @@ class _Observer:
 
     def shell_ended(self, row: Task) -> None:
         if (row["kind"], row["state"], row["session_id"]) != (
-            "bash",
+            "shell",
             "cancelled",
             self.owner.id,
         ):

@@ -107,7 +107,7 @@ def test_cancelling_a_long_poll_closes_its_request_without_blocking_the_loop() -
     stop = threading.Event()
 
     def response(method: str, path: str, body: bytes) -> tuple[Any, ...]:
-        if not path.startswith("/v1/sessions/one/bash/task"):
+        if not path.startswith("/v1/sessions/one/shell/task"):
             return _respond(method, path, body)
 
         def held(output: Any) -> None:
@@ -131,8 +131,8 @@ def test_cancelling_a_long_poll_closes_its_request_without_blocking_the_loop() -
                     try:
                         await client._arequest(
                             "GET",
-                            "/v1/sessions/:sid/bash/:bash-id",
-                            path={"sid": "one", "bash-id": "task"},
+                            "/v1/sessions/:sid/shell/:shell-id",
+                            path={"sid": "one", "shell-id": "task"},
                             query={"wait_ms": 5000},
                         )
                     finally:
@@ -214,7 +214,7 @@ def test_async_shells_wait_concurrently_in_one_bound_session(
 
     def response(method: str, path: str, body: bytes) -> tuple[Any, ...]:
         nonlocal pending, high_water
-        if path == "/v1/sessions/one/bash":
+        if path == "/v1/sessions/one/shell":
             command = json.loads(body)["command"]
             return 200, {
                 "id": command,
@@ -222,7 +222,7 @@ def test_async_shells_wait_concurrently_in_one_bound_session(
                 "session_id": "one",
                 "status": "running",
             }
-        if path.startswith("/v1/sessions/one/bash/"):
+        if path.startswith("/v1/sessions/one/shell/"):
             ident = path.rsplit("/", 1)[-1].split("?")[0]
             with lock:
                 pending += 1
@@ -246,7 +246,7 @@ def test_async_shells_wait_concurrently_in_one_bound_session(
         async with AsyncClient.gateway(url) as client, client.bind(session="one"):
             start = time.monotonic()
             output = await asyncio.gather(
-                *(aio.Bash(f"command-{i}").wait() for i in range(10))
+                *(aio.Shell(f"command-{i}").wait() for i in range(10))
             )
             elapsed = time.monotonic() - start
             assert [item.out for item in output] == [f"command-{i}" for i in range(10)]

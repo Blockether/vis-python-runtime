@@ -1,6 +1,6 @@
 """The shell handle of an extension answers the calls of the sandbox handle.
 
-The runtime tool keeps its task API; public Bash has an explicit wait.
+The runtime tool keeps its task API; public Shell has an explicit wait.
 """
 
 import asyncio
@@ -19,7 +19,7 @@ from concurrent.futures import (
 
 import _shell_runtime
 import pytest
-from blockether.vis import Bash, _outside, errors, testing
+from blockether.vis import Shell, _outside, errors, testing
 
 
 @pytest.fixture
@@ -57,7 +57,7 @@ def test_invalid_options_do_not_start_a_process(
 ):
     marker = tmp_path / "spawned"
     with pytest.raises((TypeError, ValueError), match=option):
-        Bash(f"touch '{marker}'", **options)
+        Shell(f"touch '{marker}'", **options)
     assert not marker.exists()
 
 
@@ -69,17 +69,17 @@ def test_a_field_answers_by_attribute_and_a_miss_is_a_plain_error(four_lines):
     with pytest.raises(AttributeError) as attribute:
         str(four_lines.outp)
     assert str(attribute.value).startswith(
-        "'bash' result has no attribute 'outp'. Shape: {"
+        "'shell' result has no attribute 'outp'. Shape: {"
     )
     assert "exit: int" in str(attribute.value)
     assert four_lines.err == four_lines["out"]
     assert "err" not in four_lines
     with pytest.raises(KeyError) as key:
         four_lines["nope"]
-    assert "'nope' is not a key of 'bash' result." in str(key.value)
+    assert "'nope' is not a key of 'shell' result." in str(key.value)
     with pytest.raises(KeyError) as key:
         four_lines.logs()["nope"]
-    assert "'nope' is not a key of '_bash_logs' result." in str(key.value)
+    assert "'nope' is not a key of '_shell_logs' result." in str(key.value)
 
 
 @pytest.mark.parametrize("complete", [True, False])
@@ -343,14 +343,14 @@ def test_cancelled_shell_notifies_stdlib_waiters_before_callbacks():
 )
 def test_attach_refuses_command_and_text(options, message, shell_backend):
     with pytest.raises(TypeError, match=message):
-        Bash.attach("attach-invalid", **options)
+        Shell.attach("attach-invalid", **options)
 
 
 @pytest.mark.parametrize(
     ("alias", "cancel"), [(" attach-existing-future ", False), ("413", True)]
 )
 def test_attach_recovers_the_live_generation_without_starting_a_process(alias, cancel):
-    with pytest.raises(RuntimeError, match="No running bash process"):
+    with pytest.raises(RuntimeError, match="No running shell process"):
         _shell_runtime.attach(alias)
     original = _shell_runtime.start("read word", is_tty=True, id=alias)
     try:
@@ -364,7 +364,7 @@ def test_attach_recovers_the_live_generation_without_starting_a_process(alias, c
         else:
             recovered.type("done")
             assert _observed(recovered, 5).exit == _observed(original, 5).exit == 0
-        with pytest.raises(RuntimeError, match="No running bash process"):
+        with pytest.raises(RuntimeError, match="No running shell process"):
             _shell_runtime.attach(alias)
     finally:
         original.cancel()
@@ -406,7 +406,7 @@ def test_timeout_and_late_cancel_do_not_end_a_replacement():
 
 
 def test_shell_wait_timeout_does_not_stop_the_process(shell_backend):
-    shell = Bash("read word; printf done", is_tty=True)
+    shell = Shell("read word; printf done", is_tty=True)
     try:
         with pytest.raises(errors.VisTimeout):
             shell.wait(timeout=0.02)
@@ -429,7 +429,7 @@ def test_start_rejects_a_second_positional_argument(door):
 
 
 def test_public_shell_pages_the_same_process_log(shell_backend):
-    shell = Bash("printf 'one\\ntwo\\nthree\\nfour\\n'")
+    shell = Shell("printf 'one\\ntwo\\nthree\\nfour\\n'")
     result = shell.wait(timeout=5)
     assert shell.logs(0, lines=2)["out"] == "one\ntwo\n"
     assert [page.out for page in result.logs(0, lines=2).pages()] == [
@@ -445,7 +445,7 @@ def test_async_shell_result_reads_a_log_page(shell_backend):
     from blockether.vis import aio
 
     async def run():
-        shell = aio.Bash("printf 'one\\ntwo\\n'")
+        shell = aio.Shell("printf 'one\\ntwo\\n'")
         result = await shell.wait(timeout=5)
         page = await result.logs(offset=4, lines=1)
         assert (page["out"], page["offset"], page["is_eof"]) == ("two\n", 4, True)
@@ -455,7 +455,7 @@ def test_async_shell_result_reads_a_log_page(shell_backend):
 
 
 def test_all_replays_one_host_window_request():
-    from blockether.vis._shell_result import BashResult
+    from blockether.vis._shell_result import ShellResult
 
     calls = []
 
@@ -463,7 +463,7 @@ def test_all_replays_one_host_window_request():
         calls.append(options)
         return {"stage": "logs", "out": "host window", "next_offset": 7}
 
-    page = BashResult({}, read).logs(3, lines=1)
+    page = ShellResult({}, read).logs(3, lines=1)
     assert page.all() == "host window"
     assert page.all(2) == "host window"
     for count in (0, -1, True, 1.0, "all"):
@@ -520,5 +520,5 @@ def test_a_log_page_reads_as_text(four_lines):
 
 
 def test_only_a_log_page_continues(four_lines):
-    with pytest.raises(RuntimeError, match="bash log paging starts on a log page"):
+    with pytest.raises(RuntimeError, match="shell log paging starts on a log page"):
         next(four_lines)

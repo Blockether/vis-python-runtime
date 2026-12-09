@@ -137,11 +137,11 @@
 
         session
         (harness/tool-session {"start" (constantly {"__vis_shell_task__" {"id" "task-1"
-                                                                          "kind" "bash"
+                                                                          "kind" "shell"
                                                                           "name" "Shell"
                                                                           "token" "initial"
                                                                           "snapshot" display}})
-                               "__vis_bash_snapshot__" (constantly display)})]
+                               "__vis_shell_snapshot__" (constantly display)})]
 
     (is (= "actual output formatted output running"
            (ran session

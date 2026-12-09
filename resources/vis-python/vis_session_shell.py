@@ -10,22 +10,22 @@ def _seconds(value, *, required=False):
     if value is None and not required:
         return 0
     if value is None:
-        raise TypeError("wait needs a timeout for a bash handle: wait(sh, timeout=seconds)")
+        raise TypeError("wait needs a timeout for a shell handle: wait(sh, timeout=seconds)")
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value < 0:
         raise ValueError("Give a finite, nonnegative number of seconds.")
     return value
 
 
-# A wait for a foreground command asks the host again after this many seconds.
-# The block deadline and Stop still end the wait at once.
-_FOREGROUND_POLL = 30
+# The block deadline and Stop can end this wait sooner.
+_FOREGROUND_WAIT = 30
+_BACKGROUND_NOTE = 'Moved to the background. See session["shells"].'
 
 
 def _bindings(namespace):
     deferred = namespace["__vis_Call__"]
     handles = WeakValueDictionary()
 
-    class BashTask(namespace["BashTask"]):
+    class ShellTask(namespace["ShellTask"]):
         def __init__(self, row):
             super().__init__(row)
             self._apply(row)
@@ -40,9 +40,9 @@ def _bindings(namespace):
             return namespace["_session_shell_operation"](self._ref(), operation, options)
 
         def _shell_op(self, name, args):
-            if name == "_bash_logs":
+            if name == "_shell_logs":
                 return namespace["__vis_as_result__"](self._shell_call("logs", {k: v for k, v in args.items() if k != "id"}))
-            if name == "_bash_type":
+            if name == "_shell_type":
                 self._shell_call("send", args)
                 return None
             raise ValueError("Unknown shell handle operation.")
@@ -86,38 +86,37 @@ def _bindings(namespace):
         key = (row["id"], row["token"])
         sh = handles.get(key)
         if sh is None:
-            sh = handles[key] = BashTask(row)
+            sh = handles[key] = ShellTask(row)
         else:
             sh._apply(row)
-        if foreground and timeout is None:
-            # A foreground command gives its result, not a handle that the model
-            # must wait for in a second block.
-            while not observe((sh,), _FOREGROUND_POLL)[0]:
-                pass
-            return final(sh)
-        if timeout:
-            done, _ = observe((sh,), timeout)
-            if done and foreground:
+        if foreground:
+            budget = _FOREGROUND_WAIT if timeout is None else min(timeout, _FOREGROUND_WAIT)
+            if observe((sh,), budget)[0]:
                 return final(sh)
-            if not done:
-                sh._set_snapshot(sh.snapshot())
+            # The host already tracks the process. Do not spend another RPC on
+            # a snapshot after the wait budget ends.
+            snapshot = row["snapshot"]
+            note = " ".join(filter(None, (snapshot.get("note"), _BACKGROUND_NOTE)))
+            sh._apply({"display": row["display"] + "\n" + _BACKGROUND_NOTE,
+                       "snapshot": {**snapshot, "note": note}})
+        elif timeout and not observe((sh,), timeout)[0]:
+            sh._set_snapshot(sh.snapshot())
         return sh
 
     def bind_bash(invoke):
         def bash(command=None, opts=None, *, id=None, cwd=None, op=None, env=None, stdin=None,
                  is_tty=None, args=None, wait=None, timeout=None, background=False, **kwargs):
-            """Run a confined shell command. Return its result after it exits.
+            """Run a confined shell command. Wait up to 30 seconds for its result.
 
             stdin=text or bytes feeds the command, then stdin ends. is_tty=True runs it on
             a real terminal, and sh.type(text) writes to it. args=[...] adds words after
             the command, as "$@", without quoting them again.
 
             background=True returns a running handle at once: use wait(sh, timeout=seconds),
-            then read sh.exit and sh.out. wait=seconds limits the wait for the exit; when
-            the limit ends first, the call returns the running handle. op='attach' with
+            then read sh.exit and sh.out. wait=seconds can shorten a foreground wait.
+            If the limit ends first, the call returns a running handle in session["shells"].
+            op='attach' with
             an id returns the handle of a live process."""
-            if not isinstance(background, bool):
-                raise TypeError("bash `background` must be a bool.")
             if isinstance(command, dict) and opts is None:
                 command, opts = None, command
             if opts is not None and not isinstance(opts, dict):
@@ -135,11 +134,14 @@ def _bindings(namespace):
             named = dict(command=command, id=id, cwd=cwd, op=op, env=env, stdin=stdin,
                          is_tty=is_tty, args=args, timeout=timeout)
             options.update((key, val) for key, val in named.items() if val is not None)
+            background = options.pop("background", background)
+            if not isinstance(background, bool):
+                raise TypeError("bash `background` must be a bool.")
             seconds = options.pop("wait", wait)
             foreground = not background and "op" not in options
             seconds = None if foreground and seconds is None else _seconds(seconds)
-            return deferred(open_shell, (invoke, options, seconds, foreground), {}, "bash")
-        # The model verb is `powershell` on native Windows. The service stays `session.bash`.
+            return deferred(open_shell, (invoke, options, seconds, foreground), {}, "shell")
+        # The model verb is `powershell` on native Windows. The service stays `session.shell`.
         bash.__name__ = "powershell" if os_name == "nt" else "bash"
         return bash
 
@@ -156,8 +158,8 @@ def _bindings(namespace):
         if finished:
             pending = {sh for sh in shells if not any(sh is f for f in finished)}
             return deferred(lambda: (set(finished), pending), (), {}, "wait")
-        if not shells or not all(isinstance(sh, BashTask) for sh in shells):
-            raise TypeError("wait takes a bash handle or a nonempty collection of bash handles.")
+        if not shells or not all(isinstance(sh, ShellTask) for sh in shells):
+            raise TypeError("wait takes a shell handle or a nonempty collection of shell handles.")
         return deferred(observe, (shells, _seconds(timeout, required=True)), {}, "wait")
 
     return bind_bash, wait
@@ -165,12 +167,12 @@ def _bindings(namespace):
 
 def wrap(namespace, service, reply):
     """Adapt a bound shell service without giving it any new authority."""
-    if service not in ("bash", "shell_operation", "shell_wait"):
+    if service not in ("shell", "shell_operation", "shell_wait"):
         return None
     if "__vis_package_shell__" not in namespace:
         namespace["__vis_package_shell__"] = _bindings(namespace)
     bind_bash, wait = namespace["__vis_package_shell__"]
-    if service == "bash":
+    if service == "shell":
         return bind_bash(reply)
     if service == "shell_wait":
         namespace["_session_shell_wait"] = reply
