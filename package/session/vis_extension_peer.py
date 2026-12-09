@@ -334,7 +334,8 @@ class Extension:
         if self.discovered is not None:
             return encode(settle(self.discovered.call(name, arguments)))
         if self.package is not None:
-            return encode_plain(settle(self.package.invoke_tool(name, arguments)))
+            # Keep records, so the session gets objects, as from a loose extension.
+            return encode(settle(self.package.invoke_tool(name, arguments)))
         handler, parameters = self.tools[name]
         args, kwargs = tool_arguments(name, parameters, arguments)
         return settle(handler(*args, **kwargs))

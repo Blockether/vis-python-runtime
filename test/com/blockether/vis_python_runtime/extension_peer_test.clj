@@ -139,13 +139,17 @@
                               "target" "slash_commands/hello"
                               "arguments" {"args" ["Ada"]}}]
                     (is (= "unsupported" (get-in (send! 2 call) ["error" "code"])))
-                    (is (= {"bound" ["slash_commands/hello"]
+                    (is (= {"bound" ["slash_commands/hello" "typed"]
                             "prompt" "Use names as strings."
                             "grants" [{"path" (get request "package_dir")
                                        "mode" "read"
                                        "reason" "Read the greeting data."}]}
                            (get (send! 3 (assoc request "op" "bind")) "value")))
                     (is (= "Hello, Ada!" (get (send! 4 call) "value")))
+                    ;; A package tool keeps its record, so the session gets an object back.
+                    (is (= {"__vis_object__" "Answer" "__vis_attrs__" {"text" "Ada"}}
+                           (get (send! 7 (assoc call "kind" "tool" "target" "typed" "arguments" {}))
+                                "value")))
                     (is (= "unknown-target"
                            (get-in (send! 5 (assoc call "kind" "tool")) ["error" "code"])))
                     (is (= "unknown-target"
@@ -398,14 +402,20 @@
                         "ext.grant(Path(__file__).parent, reason='Read the greeting data.')\n"
                         "@ext.slash('hello')\n"
                         "async def hello(event): return f'Hello, {event[\"args\"][0]}!'\n"
-                        "def hidden(event): return None\n"))
+                        "def hidden(event): return None\n"
+                        "from dataclasses import dataclass\n"
+                        "@dataclass\nclass Answer:\n    text: str\n"
+                        "@ext.tool\ndef typed() -> Answer:\n    '''Return a typed answer.'''\n"
+                        "    return Answer('Ada')\n"))
              (sdk-callback-test! argv
                                  (assoc request
                                    "declaration" {"contract_version" 2
                                                   "name" "vis-greeter"
                                                   "description" "Return a greeting."
                                                   "implementations" {"python" "entry.py"}
-                                                  "tools" []
+                                                  "tools" [{"id" "typed" "doc" "Return a typed answer." "parameters" []
+                                                            "result" {"type" "object"
+                                                                      "properties" {"text" {"type" "string"}}}}]
                                                   "slash_commands" [{"name" "hello"
                                                                      "handler" "hello"}]}))
              (loose-extension-test! argv root entry)
