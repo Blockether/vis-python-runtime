@@ -46,7 +46,12 @@ from typing import (
 from blockether.vis import _contracts
 from blockether.vis._wire import _SignalWire
 
-from ._shell_windows import _LOG_PAGE_CAP_BYTES, _read_log, _read_log_window
+from ._shell_windows import (
+    _LOG_PAGE_CAP_BYTES,
+    _read_log,
+    _read_log_window,
+    _terminal_text,
+)
 
 if TYPE_CHECKING:
     from blockether.vis._host_protocol import Host
@@ -608,7 +613,9 @@ class _ShellStartOptions(TypedDict):
     command: str
     id: NotRequired[str | None]
     op: NotRequired[None]
-    stdin: NotRequired[Literal["null", "tty"] | None]
+    stdin: NotRequired[str | dict[str, str] | None]
+    is_tty: NotRequired[bool]
+    args: NotRequired[list[str]]
     env: NotRequired[dict[str, JSONValue] | None]
     cwd: NotRequired[str | None]
 
@@ -742,13 +749,137 @@ def _start_log_sweeper(log_root: Path) -> None:
             _LOG_SWEEPERS.pop(log_root, None)
 
 
+def _shell_argv(shell: str, command: str, args: Sequence[str]) -> list[str]:
+    """Return the argv that runs `command` with `args` as its literal words."""
+    if not args:
+        return [shell, "-c", command]
+    return [shell, "-c", command + ' "$@"', os.path.basename(shell), *args]
+
+
+def _feed(writer: Any, data: bytes, close: bool) -> None:
+    """Write `data` to `writer` in a thread; close it after when asked, to give EOF."""
+
+    def run() -> None:
+        try:
+            if data:
+                writer.write(data)
+                writer.flush()
+        except (OSError, ValueError):
+            pass
+        if close:
+            try:
+                writer.close()
+            except OSError:
+                pass
+
+    threading.Thread(target=run, daemon=True, name="vis-shell-stdin").start()
+
+
+def _stdin_bytes(stdin: object) -> bytes | None:
+    """Return the stdin data of a start: text, `{"base64": ...}` or None."""
+    if stdin is None:
+        return None
+    if isinstance(stdin, str):
+        if stdin in ("tty", "null"):
+            raise Refused(
+                "bash `stdin` is the data for the command. For a terminal, use is_tty=True."
+            )
+        return stdin.encode("utf-8")
+    if isinstance(stdin, Mapping) and set(stdin) == {"base64"}:
+        return base64.b64decode(cast(str, stdin["base64"]), validate=True)
+    raise Refused('bash `stdin` must be text or {"base64": ...}.')
+
+
+def _spawn_shell(
+    argv: list[str],
+    *,
+    cwd: str | Path,
+    env: Mapping[str, str] | None,
+    sink: Any,
+    data: bytes | None,
+    is_tty: bool,
+) -> tuple[subprocess.Popen[bytes], Any, threading.Thread | None]:
+    """Start `argv` with its output in `sink`. Return the process, its input writer
+    and the thread that copies terminal output, which ends after the last byte.
+
+    A terminal is a real pseudo terminal of 40 rows by 120 columns on POSIX. Without
+    one, stdin holds `data` and then ends, and the writer is None.
+    """
+    if is_tty and os.name == "posix":
+        import fcntl
+        import struct
+        import termios
+
+        master, slave = os.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+
+        def own_terminal() -> None:
+            # After setsid the terminal becomes the controlling one, for /dev/tty.
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+        try:
+            process = subprocess.Popen(
+                argv,
+                cwd=cwd,
+                env=env,
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                start_new_session=True,
+                preexec_fn=own_terminal,
+            )
+        except BaseException:
+            os.close(master)
+            raise
+        finally:
+            os.close(slave)
+        reader = os.fdopen(master, "rb", buffering=0)
+        writer = os.fdopen(os.dup(master), "wb", buffering=0)
+
+        def copy() -> None:
+            while True:
+                try:
+                    chunk = reader.read(65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                try:
+                    sink.write(chunk)
+                    sink.flush()
+                except (OSError, ValueError):
+                    break
+            reader.close()
+
+        copier = threading.Thread(target=copy, daemon=True, name="vis-shell-terminal")
+        copier.start()
+        if data:
+            _feed(writer, data, False)
+        return process, writer, copier
+    piped = is_tty or bool(data)
+    process = subprocess.Popen(
+        argv,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.PIPE if piped else subprocess.DEVNULL,
+        stdout=sink,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    if process.stdin is not None:
+        _feed(process.stdin, data or b"", not is_tty)
+    return process, process.stdin if is_tty else None, None
+
+
 class _Run:
     def __init__(
         self,
         command: str,
         cwd: str | None,
         env: Mapping[str, str | None],
-        stdin: str | None = None,
+        stdin: bytes | None = None,
+        is_tty: bool = False,
+        args: Sequence[str] = (),
     ) -> None:
         self.id = "sh-" + secrets.token_hex(4)
         self.command = command
@@ -766,8 +897,8 @@ class _Run:
         self._terminal: _ShellDone | _ShellCancelled | None = None
         self._sink = open(self.log_path, "wb")
         try:
-            self.process = subprocess.Popen(
-                ["/bin/sh", "-c", command],
+            self.process, self.input, self._copier = _spawn_shell(
+                _shell_argv("/bin/sh", command, args),
                 cwd=self.cwd,
                 # A name mapped to None is unset for the child, as in the engine.
                 env={
@@ -775,12 +906,9 @@ class _Run:
                     for name, value in {**os.environ, **(env or {})}.items()
                     if value is not None
                 },
-                # Empty stdin unless asked, as in the engine: a program that reads stdin
-                # must not wait for bytes that nothing types.
-                stdin=subprocess.PIPE if stdin == "tty" else subprocess.DEVNULL,
-                stdout=self._sink,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
+                sink=self._sink,
+                data=stdin,
+                is_tty=is_tty,
             )
         except BaseException:
             self._sink.close()
@@ -792,9 +920,16 @@ class _Run:
             code = self.process.poll()
             if code is not None and self.finished_at is None:
                 self.finished_at = time.time()
+                if self._copier is not None:
+                    # The terminal may still hold the last output. A child that keeps
+                    # the terminal open past the exit does not hold up the result.
+                    self._copier.join(timeout=1)
                 self._sink.close()
-                if self.process.stdin is not None:
-                    self.process.stdin.close()
+                if self.input is not None:
+                    try:
+                        self.input.close()
+                    except OSError:
+                        pass
             # Report an end by signal N as exit 128 + N, as the engine does.
             return 128 - code if code is not None and code < 0 else code
 
@@ -870,7 +1005,11 @@ class _Run:
         while raw and start and raw[0] & 0xC0 == 0x80:
             raw = raw[1:]
             start += 1
-        result.update(out=raw.decode("utf-8", "replace"), offset=start, next_offset=end)
+        result.update(
+            out=_terminal_text(raw.decode("utf-8", "replace")),
+            offset=start,
+            next_offset=end,
+        )
         if result["status"] == "running":
             result.pop("timed_out")
             result.pop("timeout_secs")
@@ -899,7 +1038,7 @@ _WAIT_TAIL_CHARS = 300000
 
 def _result_text(raw: bytes) -> tuple[str, int]:
     """Return bounded terminal text and the number of characters left out."""
-    text = raw.decode("utf-8", "replace")
+    text = _terminal_text(raw.decode("utf-8", "replace"))
     omitted = len(text) - _WAIT_HEAD_CHARS - _WAIT_TAIL_CHARS
     if omitted <= 0:
         return text, 0
@@ -1081,7 +1220,13 @@ def shell(opts: _ShellStartOptions | _ShellAttachOptions) -> _ShellDescriptor:
     # A validated option map without the attach tag is a start.
     start = cast("_ShellStartOptions", opts)
     command = start["command"]
-    stdin = start.get("stdin")
+    stdin = _stdin_bytes(start.get("stdin"))
+    is_tty = start.get("is_tty", False)
+    words = start.get("args") or []
+    if type(is_tty) is not bool:
+        raise Refused("bash `is_tty` must be a bool.")
+    if not isinstance(words, list) or not all(isinstance(word, str) for word in words):
+        raise Refused("bash `args` must be a list of strings.")
     env = _shell_env(start.get("env"))
     cwd = _shell_cwd(start.get("cwd"))
     # A named start keeps the id that it was given. While that shell runs, the
@@ -1097,7 +1242,7 @@ def shell(opts: _ShellStartOptions | _ShellAttachOptions) -> _ShellDescriptor:
                 note=f"Bash '{run_id}' is already running. Nothing was restarted.",
             )
             return _shell_descriptor(live, snapshot)
-        run = _Run(command, cwd, env, stdin)
+        run = _Run(command, cwd, env, stdin, is_tty, words)
         if run_id:
             run.id = run_id
         _RUNS[run.id] = run
@@ -1152,14 +1297,14 @@ def shell_task(
                 f"Bash process '{run.id}' has exited — nothing to send to. "
                 "Read its output with sh.logs(offset=0)."
             )
-        if run.process.stdin is None:
+        if run.input is None:
             raise Refused(
-                "The stdin of this bash process is empty. To type into it, start the "
-                'command with {"stdin": "tty"}.'
+                f"Bash process '{run.id}' has no terminal, and its stdin is closed. "
+                "To type into it, start the command with is_tty=True."
             )
         try:
-            run.process.stdin.write(text.encode("utf-8"))
-            run.process.stdin.flush()
+            run.input.write(text.encode("utf-8"))
+            run.input.flush()
         except (OSError, ValueError, AttributeError):
             pass
         return _result(run, "send")

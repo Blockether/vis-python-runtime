@@ -16,7 +16,9 @@ def _shell_options(
             f"Unknown shell op {options['op']!r}; use 'attach' or omit op."
         )
     attach = "op" in options
-    allowed = {"op", "id"} if attach else {"cwd", "id", "env", "stdin"}
+    allowed = (
+        {"op", "id"} if attach else {"cwd", "id", "env", "stdin", "is_tty", "args"}
+    )
     if jailed and not attach:
         allowed |= {"allow_read_write", "unix_connect"}
     for key, value in options.items():
@@ -26,8 +28,8 @@ def _shell_options(
             raise TypeError(f"shell `{key}` must be a string.")
         if key == "env" and value is not None and not isinstance(value, dict):
             raise TypeError("shell `env` must be a dict.")
-        if key == "stdin" and value not in (None, "null", "tty"):
-            raise ValueError('shell `stdin` must be "tty" or "null".')
+        if key == "stdin" and value in ("null", "tty"):
+            raise ValueError("shell `stdin` is data; for a terminal, use is_tty=True.")
         if key in {"allow_read_write", "unix_connect"} and value is not None:
             paths = [value] if isinstance(value, str) else value
             if not isinstance(paths, (list, tuple)) or not all(

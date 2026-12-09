@@ -2509,6 +2509,13 @@ class RouterFleet(TypedDict):
     providers: list[dict[str, JSONValue]]
 
 
+class ProviderAuthVariant1FieldsItem(TypedDict):
+    id: str
+    label: str
+    secret: bool
+    optional: bool
+
+
 class ProviderAuthVariant1(TypedDict):
     """The flow that `auth/start` starts. `kind` is pkce, device or api-key."""
 
@@ -2523,6 +2530,7 @@ class ProviderAuthVariant1(TypedDict):
     verification_uri: NotRequired[str]
     interval_ms: NotRequired[int]
     instructions: NotRequired[list[str] | None]
+    fields: NotRequired[list[ProviderAuthVariant1FieldsItem]]
 
 
 class ProviderAuthVariant2(TypedDict):
@@ -3703,6 +3711,7 @@ class TranscriptTurnsItem(TypedDict):
     turn_id: str
     iterations: list[TranscriptIteration]
     trace_revision: NotRequired[str]
+    display_request: NotRequired[str]
     council: NotRequired[TurnCouncil | None]
 
 

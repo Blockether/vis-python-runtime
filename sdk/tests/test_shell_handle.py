@@ -84,7 +84,7 @@ def test_a_field_answers_by_attribute_and_a_miss_is_a_plain_error(four_lines):
 
 @pytest.mark.parametrize("complete", [True, False])
 def test_done_callback_reads_the_outcome_without_a_caller_waiting(complete):
-    sh = _shell_runtime.start("read word; printf '%s' \"$word\"", stdin="tty")
+    sh = _shell_runtime.start("read word; printf '%s' \"$word\"", is_tty=True)
     seen = []
     observed = threading.Event()
 
@@ -100,7 +100,7 @@ def test_done_callback_reads_the_outcome_without_a_caller_waiting(complete):
         if not complete:
             sh.type("value")
         assert observed.wait(5)
-        assert seen == [(sh, "value", None)]
+        assert seen == [(sh, "value\nvalue", None)]
         assert sh.result() is sh.result()
     finally:
         sh.cancel()
@@ -108,7 +108,7 @@ def test_done_callback_reads_the_outcome_without_a_caller_waiting(complete):
 
 def test_field_reads_are_local_and_snapshot_reads_the_live_process():
     sh = _shell_runtime.start(
-        "printf start; read word; printf '%s' \"$word\"", stdin="tty"
+        "printf start; read word; printf '%s' \"$word\"", is_tty=True
     )
     try:
         with pytest.raises(
@@ -128,7 +128,7 @@ def test_field_reads_are_local_and_snapshot_reads_the_live_process():
         sh.type("finish")
         assert wait([sh], timeout=5).done == {sh}
         assert sh.status == "exited"
-        assert sh["out"] == "startfinish"
+        assert sh["out"] == "startfinish\nfinish"
         assert sh.get("exit") == 0
     finally:
         sh.cancel()
@@ -137,7 +137,7 @@ def test_field_reads_are_local_and_snapshot_reads_the_live_process():
 def test_asyncio_wait_reads_the_live_shell_without_cancelling():
     async def run():
         sh = _shell_runtime.start(
-            "printf start; read word; printf '%s' \"$word\"", stdin="tty"
+            "printf start; read word; printf '%s' \"$word\"", is_tty=True
         )
         try:
             done, pending = await asyncio.wait([sh], timeout=0.02)
@@ -153,7 +153,7 @@ def test_asyncio_wait_reads_the_live_shell_without_cancelling():
             done, pending = await asyncio.wait([sh], timeout=5)
             assert done == {sh} and not pending
             assert sh.status == "exited"
-            assert sh.out == "startfinish"
+            assert sh.out == "startfinish\nfinish"
             assert sh.exit == 0
         finally:
             sh.cancel()
@@ -163,12 +163,12 @@ def test_asyncio_wait_reads_the_live_shell_without_cancelling():
 
 def test_await_shell_result_and_callbacks_in_the_callers_loop():
     async def run():
-        sh = _shell_runtime.start("read word; printf '%s' \"$word\"", stdin="tty")
+        sh = _shell_runtime.start("read word; printf '%s' \"$word\"", is_tty=True)
         loop = asyncio.get_running_loop()
         loop.set_debug(True)
         try:
             sh.type("value")
-            assert (await sh).out == "value"
+            assert (await sh).out == "value\nvalue"
             callback = loop.create_future()
             sh.add_done_callback(callback.set_result)
             assert not callback.done()
@@ -183,7 +183,7 @@ def test_await_shell_result_and_callbacks_in_the_callers_loop():
 @pytest.mark.parametrize("timeout", [0, 0.02])
 def test_asyncio_wait_for_cancels_the_process(timeout):
     async def run():
-        sh = _shell_runtime.start("read word", stdin="tty")
+        sh = _shell_runtime.start("read word", is_tty=True)
         try:
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(sh, timeout)
@@ -200,7 +200,7 @@ def test_asyncio_wait_for_cancels_the_process(timeout):
 
 
 def test_shell_completion_reaches_two_loops_after_another_loop_closes(caplog):
-    sh = _shell_runtime.start("read word", stdin="tty")
+    sh = _shell_runtime.start("read word", is_tty=True)
     registered = threading.Barrier(2)
     answered = Future()
     callback_called = threading.Event()
@@ -236,7 +236,7 @@ def test_shell_completion_reaches_two_loops_after_another_loop_closes(caplog):
 
 
 def test_timed_out_wait_does_not_keep_the_event_loop_alive():
-    sh = _shell_runtime.start("read word", stdin="tty")
+    sh = _shell_runtime.start("read word", is_tty=True)
 
     async def observe():
         assert await asyncio.wait([sh], timeout=0) == (set(), {sh})
@@ -252,7 +252,7 @@ def test_timed_out_wait_does_not_keep_the_event_loop_alive():
 
 def test_live_snapshot_uses_the_bounded_tail():
     sh = _shell_runtime.start(
-        "printf BEGIN; printf '%01000000d' 0; printf END; read word", stdin="tty"
+        "printf BEGIN; printf '%01000000d' 0; printf END; read word", is_tty=True
     )
     try:
         deadline = time.monotonic() + 5
@@ -301,14 +301,14 @@ def test_live_field_read_does_not_wait_on_the_cancelling_process(monkeypatch):
 
 @pytest.mark.parametrize("collect", ["wait", "as_completed"])
 def test_stdlib_wait_collects_a_shell_without_a_result_reader(collect):
-    sh = _shell_runtime.start("read word; printf '%s' \"$word\"", stdin="tty")
+    sh = _shell_runtime.start("read word; printf '%s' \"$word\"", is_tty=True)
     try:
         sh.type("observed")
         if collect == "wait":
             assert wait([sh], timeout=2).done == {sh}
         else:
             assert list(as_completed([sh], timeout=2)) == [sh]
-        assert sh.result().out == "observed"
+        assert sh.result().out == "observed\nobserved"
     finally:
         sh.cancel()
 
@@ -352,7 +352,7 @@ def test_attach_refuses_command_and_text(options, message, shell_backend):
 def test_attach_recovers_the_live_generation_without_starting_a_process(alias, cancel):
     with pytest.raises(RuntimeError, match="No running bash process"):
         _shell_runtime.attach(alias)
-    original = _shell_runtime.start("read word", stdin="tty", id=alias)
+    original = _shell_runtime.start("read word", is_tty=True, id=alias)
     try:
         recovered = _shell_runtime.attach(alias)
         assert isinstance(recovered, Future)
@@ -377,19 +377,22 @@ def test_attach_reaches_a_jailed_shell_through_the_jailed_door():
 
 
 def test_timeout_and_late_cancel_do_not_end_a_replacement():
-    first = _shell_runtime.start("printf old; read word", stdin="tty", id="shared")
+    first = _shell_runtime.start("printf old; read word", is_tty=True, id="shared")
     try:
         assert isinstance(first, Future)
         assert wait([first], timeout=0.02).not_done == {first}
         with pytest.raises(InvalidStateError):
             first.exception()
         assert first.running()
+        deadline = time.monotonic() + 5
+        while "old" not in first.logs()["out"] and time.monotonic() < deadline:
+            time.sleep(0.01)
         assert first.type("finish") is first
-        assert _observed(first, 5)["out"] == "old"
-        second = _shell_runtime.start("printf new; read word", stdin="tty", id="shared")
+        assert _observed(first, 5)["out"] == "oldfinish\n"
+        second = _shell_runtime.start("printf new; read word", is_tty=True, id="shared")
         try:
             assert not first.cancel()
-            assert first.logs()["out"] == "old"
+            assert first.logs()["out"] == "oldfinish\n"
             assert not second.done()
             assert second.cancel()
             assert wait([second], timeout=5).done == {second}
@@ -403,13 +406,13 @@ def test_timeout_and_late_cancel_do_not_end_a_replacement():
 
 
 def test_shell_wait_timeout_does_not_stop_the_process(shell_backend):
-    shell = Bash("read word; printf done", stdin="tty")
+    shell = Bash("read word; printf done", is_tty=True)
     try:
         with pytest.raises(errors.VisTimeout):
             shell.wait(timeout=0.02)
         assert shell.poll() is None
         shell.type("go\n")
-        assert shell.wait(timeout=5).out == "done"
+        assert shell.wait(timeout=5).out == "go\ndone"
     finally:
         if shell.poll() is None:
             shell.stop()

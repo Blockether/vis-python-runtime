@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import builtins
 from collections.abc import Generator, Mapping, Sequence
 from typing import Any, Literal, TypedDict, cast
@@ -52,8 +53,23 @@ def _shell_list(raw: list | dict, maker: Maker) -> list[Bash]:
 
 def _validate_start(args: dict[str, Any]) -> None:
     stdin, cwd, env = args["stdin"], args["cwd"], args["env"]
-    if stdin is not None and stdin not in ("tty", "null"):
-        raise ValueError("Bash stdin must be 'tty', 'null' or None")
+    if isinstance(stdin, (bytes, bytearray, memoryview)):
+        # JSON carries text only, so the bytes go as base64.
+        args["stdin"] = {"base64": base64.b64encode(bytes(stdin)).decode("ascii")}
+    elif stdin in ("tty", "null"):
+        raise ValueError(
+            "Bash stdin is the data for the command. For a terminal, use is_tty=True."
+        )
+    elif stdin is not None and not isinstance(stdin, str):
+        raise ValueError("Bash stdin must be text, bytes or None")
+    if type(args["is_tty"]) is not bool:
+        raise ValueError("Bash is_tty must be a bool")
+    words = args["args"]
+    if isinstance(words, (str, bytes, bytearray)) or not all(
+        isinstance(word, str) for word in words
+    ):
+        raise ValueError("Bash args must be a list of strings")
+    args["args"] = list(words)
     if cwd is not None and (not isinstance(cwd, str) or not cwd.strip() or "\0" in cwd):
         raise ValueError("Bash cwd must be a nonblank path string without NUL")
     if env is not None and (
@@ -103,7 +119,9 @@ class Bash(Entity):
         is_jailed: bool = False,
         cwd: str | None = None,
         env: Mapping[str, str | None] | None = None,
-        stdin: str | None = None,
+        stdin: str | bytes | None = None,
+        is_tty: bool = False,
+        args: Sequence[str] = (),
         timeout: float | None = None,
         id: str | None = None,
         allow_read_write: Sequence[str] = (),
@@ -111,6 +129,9 @@ class Bash(Entity):
     ) -> None:
         """Start the command and keep its process handle.
 
+        ``stdin`` is text or bytes for the command; without a terminal, stdin ends
+        after them. ``is_tty=True`` runs the command on a real terminal, and
+        ``type`` writes to it. ``args`` are words after the command, as ``"$@"``.
         Use ``id`` to name a process for later attachment in the same session.
         Only a jailed extension call can add paths under its session scratch
         directory or its declared writable grants with ``allow_read_write``.

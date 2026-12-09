@@ -1,5 +1,6 @@
 """Local shell handles. The host owns the processes, waits and log cursors."""
 
+from base64 import b64encode
 from math import isfinite
 from os import fspath, name as os_name
 from weakref import WeakValueDictionary
@@ -104,8 +105,12 @@ def _bindings(namespace):
 
     def bind_bash(invoke):
         def bash(command=None, opts=None, *, id=None, cwd=None, op=None, env=None, stdin=None,
-                 wait=None, timeout=None, background=False, **kwargs):
+                 is_tty=None, args=None, wait=None, timeout=None, background=False, **kwargs):
             """Run a confined shell command. Return its result after it exits.
+
+            stdin=text or bytes feeds the command, then stdin ends. is_tty=True runs it on
+            a real terminal, and sh.type(text) writes to it. args=[...] adds words after
+            the command, as "$@", without quoting them again.
 
             background=True returns a running handle at once: use wait(sh, timeout=seconds),
             then read sh.exit and sh.out. wait=seconds limits the wait for the exit; when
@@ -122,7 +127,13 @@ def _bindings(namespace):
                 raise TypeError("bash command is named twice.")
             if cwd is not None:
                 cwd = fspath(cwd)
-            named = dict(command=command, id=id, cwd=cwd, op=op, env=env, stdin=stdin, timeout=timeout)
+            if isinstance(stdin, (bytes, bytearray, memoryview)):
+                # JSON carries text only, so the bytes go as base64.
+                stdin = {"base64": b64encode(bytes(stdin)).decode("ascii")}
+            if isinstance(args, tuple):
+                args = list(args)
+            named = dict(command=command, id=id, cwd=cwd, op=op, env=env, stdin=stdin,
+                         is_tty=is_tty, args=args, timeout=timeout)
             options.update((key, val) for key, val in named.items() if val is not None)
             seconds = options.pop("wait", wait)
             foreground = not background and "op" not in options

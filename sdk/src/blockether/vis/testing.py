@@ -68,6 +68,18 @@ class _Process:
     deadline: float | None
     timed_out: bool = False
     lock: Any = field(default_factory=threading.Lock)
+    input: Any = None
+    log: Any = None
+    copier: threading.Thread | None = None
+
+    def close_io(self) -> None:
+        """Close the input and the log after the copy thread wrote the last output."""
+        if self.copier is not None:
+            self.copier.join(timeout=1)
+        for stream in (self.input, self.log):
+            if stream is not None:
+                with suppress(OSError):
+                    stream.close()
 
 
 class _ShellWait(NamedTuple):
@@ -186,8 +198,7 @@ class LocalBackend:
             self._secrets.clear()
         for shell in shells:
             self._stop_local_process(shell)
-            if shell.process.stdin is not None:
-                shell.process.stdin.close()
+            shell.close_io()
         self._temp.cleanup()
 
     async def aclose(self) -> None:
@@ -386,8 +397,7 @@ class LocalBackend:
                     )
                 if previous.process.poll() is None:
                     return self._shell_status(shell_id, previous)
-                if previous.process.stdin is not None:
-                    previous.process.stdin.close()
+                previous.close_io()
             output = self.root / (uuid.uuid4().hex + ".log")
             cwd = Path(args["cwd"] or ".").expanduser().resolve()
             command = args["command"]
@@ -399,24 +409,25 @@ class LocalBackend:
                         env.pop(name, None)
                     else:
                         env[name] = value
-            with output.open("wb") as log:
-                proc = subprocess.Popen(
-                    [
-                        "/bin/bash",
-                        "-c"
-                        if args["env"] is not None or shutil.which("bash") is None
-                        else "-lc",
-                        command,
-                    ],
+            from blockether.vis._outside import _shell_argv, _spawn_shell, _stdin_bytes
+
+            argv = _shell_argv("/bin/bash", command, args["args"])
+            if args["env"] is None and shutil.which("bash") is not None:
+                argv.insert(1, "-l")
+            # The terminal copy thread writes after the start, so the log stays open.
+            log = output.open("wb")
+            try:
+                proc, writer, copier = _spawn_shell(
+                    argv,
                     cwd=cwd,
                     env=env,
-                    stdin=subprocess.PIPE
-                    if args["stdin"] == "tty"
-                    else subprocess.DEVNULL,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
+                    sink=log,
+                    data=_stdin_bytes(args["stdin"]),
+                    is_tty=args["is_tty"],
                 )
+            except BaseException:
+                log.close()
+                raise
             timeout = args["timeout"]
             record = _Process(
                 proc,
@@ -426,6 +437,9 @@ class LocalBackend:
                 command,
                 cwd,
                 None if timeout is None else time.monotonic() + timeout,
+                input=writer,
+                log=log,
+                copier=copier,
             )
             self._shells[shell_id] = record
             return self._shell_status(shell_id, record)
@@ -459,9 +473,12 @@ class LocalBackend:
         if op == "Bash.stop":
             self._stop_local_process(record)
         if op == "Bash.type":
-            pipe = record.process.stdin
+            pipe = record.input
             if pipe is None:
-                raise errors.VisError("this shell has no input pipe")
+                raise errors.VisError(
+                    "this shell has no terminal, and its stdin is closed; "
+                    "start it with is_tty=True to type into it"
+                )
             pipe.write(args["text"].encode())
             pipe.flush()
         if op == "Bash.logs":
@@ -503,7 +520,11 @@ class LocalBackend:
     @staticmethod
     def _shell_status(shell_id: str, record: _Process) -> dict[str, Any]:
         code = record.process.poll()
-        out = record.output.read_bytes().decode(errors="replace")
+        if code is not None:
+            record.close_io()
+        from blockether.vis._shell_windows import _terminal_text
+
+        out = _terminal_text(record.output.read_bytes().decode(errors="replace"))
         return {
             "id": shell_id,
             "session_id": record.session,

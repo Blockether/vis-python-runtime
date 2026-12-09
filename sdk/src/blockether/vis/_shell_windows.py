@@ -44,6 +44,69 @@ def _split_bytes(buf: bytes, is_cut: bool) -> tuple[int, int]:
     return head, tail
 
 
+def _escape_step(mode: str, c: str) -> tuple[str, bool]:
+    """Step the escape parser of the engine. Return the next mode and whether `c` shows."""
+    if mode in ("osc", "osc-escape"):
+        if c == "\x07" or (mode == "osc-escape" and c == "\\"):
+            return "plain", False
+        return ("osc-escape" if c == "\x1b" else "osc"), False
+    if mode == "escape":
+        if c == "[":
+            return "csi", False
+        if c == "]":
+            return "osc", False
+    if mode in ("escape", "escape-intermediate"):
+        if " " <= c <= "/":
+            return "escape-intermediate", False
+        if "0" <= c <= "~":
+            return "plain", False
+    if mode == "csi" and "0" <= c <= "?":
+        return "csi", False
+    if mode in ("csi", "csi-intermediate"):
+        if " " <= c <= "/":
+            return "csi-intermediate", False
+        if "@" <= c <= "~":
+            return "plain", False
+    if c == "\x1b":
+        return "escape", False
+    if c == "\x9b":
+        return "csi", False
+    return "plain", True
+
+
+def _terminal_text(text: str, before: str = "") -> str:
+    """Show log text as the engine does: without escape codes, and a CR starts a redraw.
+
+    `before` is the text just before the window. It sets the escape state, so a window
+    that starts inside an escape code does not show the rest of it.
+    """
+    out: list[str] = []
+    frame: list[str] = []
+    mode, redraw = "plain", False
+    for c in before:
+        mode, _ = _escape_step(mode, c)
+    for c in text:
+        mode, shown = _escape_step(mode, c)
+        if not shown:
+            continue
+        if c == "\r":
+            redraw = True
+        elif c == "\n":
+            out.extend(frame)
+            out.append("\n")
+            frame.clear()
+            redraw = False
+        elif (c < " " and c != "\t") or "\x7f" <= c <= "\x9f":
+            continue
+        else:
+            if redraw:
+                frame.clear()
+                redraw = False
+            frame.append(c)
+    out.extend(frame)
+    return "".join(out)
+
+
 def _read_log(
     raw: bytes, offset: int | None, limit: int | None, lines: int | None
 ) -> tuple[str, int, int]:
@@ -82,7 +145,9 @@ def _read_log(
         keep = end - head
     if count < 0:
         keep = min(keep, max(0, anchor - start - head))
-    text = buf[head : head + keep].decode("utf-8", "replace")
+    # An escape code is short, so the 4 KiB before the window give its state.
+    before = raw[max(0, start + head - 4096) : start + head].decode("utf-8", "replace")
+    text = _terminal_text(buf[head : head + keep].decode("utf-8", "replace"), before)
     return text, start + head, start + head + keep
 
 

@@ -1229,7 +1229,7 @@ def test_rejected_client_manifest_does_not_leave_a_session(
 
 
 async def _script_shell(api, call):
-    shell = await call(api.Bash, 'read word; printf "result:%s" "$word"', stdin="tty")
+    shell = await call(api.Bash, 'read word; printf "result:%s" "$word"', is_tty=True)
     try:
         await call(shell.type, "fixture\n")
         result = await call(shell.wait, timeout=10)
@@ -1239,7 +1239,7 @@ async def _script_shell(api, call):
         if await call(shell.poll) is None:
             await call(shell.stop)
 
-    shell = await call(api.Bash, "read word", stdin="tty")
+    shell = await call(api.Bash, "read word", is_tty=True)
     await call(shell.stop)
     async with asyncio.timeout(10):
         while (result := await call(shell.poll)) is None:

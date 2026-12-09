@@ -133,7 +133,7 @@ class _ToolShellTask(HostFuture[BashResult]):
         return self._vis_snapshot.logs
 
     def type(self, text: str, is_enter: bool = True) -> Self:
-        """Send `text` to the input of a process that started with `stdin="tty"`. Return this future.
+        """Send `text` to the input of a process that started with `is_tty=True`. Return this future.
 
         With `is_enter=True`, the default, Enter follows the text.
         """

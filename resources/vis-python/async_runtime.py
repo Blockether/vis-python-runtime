@@ -3833,6 +3833,11 @@ def __vis_deferred__(realfn, nm="tool"):
         if (globals().get("__vis_task_tools__") or {}).get(nm):
             if nm == "bash" and (len(a) > 1 or (a and not isinstance(a[0], str))):
                 raise TypeError("bash takes one string command and keyword options.")
+            if nm == "bash" and isinstance(k.get("stdin"), (bytes, bytearray, memoryview)):
+                import base64
+
+                # JSON carries text only, so stdin bytes go as base64.
+                k = {**k, "stdin": {"base64": base64.b64encode(bytes(k["stdin"])).decode("ascii")}}
             return __vis_start_host_task__(nm, a, k)
         immediate = globals().get("__vis_immediate_tools__")
         # Older hosts do not advertise that the watch already returns its task.

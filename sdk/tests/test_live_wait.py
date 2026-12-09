@@ -51,7 +51,7 @@ def test_attached_shell_wait_for_does_not_request_cancellation(timeout):
             vis.testing.LocalBackend() as backend,
             backend.bind(session_id="test", flavor="async"),
         ):
-            shell = vis.aio.Bash("cat", stdin="tty")
+            shell = vis.aio.Bash("cat", is_tty=True)
             assert await shell.poll() is None
             attached = await vis.aio.Bash.attach(shell.id)
             try:

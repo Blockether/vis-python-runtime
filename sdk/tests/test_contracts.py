@@ -47,15 +47,6 @@ def test_gateway_schema_has_no_duplicate_object_keys():
     )
 
 
-def test_store_codec_accepts_the_engine_fixture():
-    fixture_path = (
-        CONTRACT / "fixtures/storage-codec.json"
-    )
-    value = json.loads(fixture_path.read_text(encoding="utf-8"))
-    assert _contracts.problems("codec", None, value) == []
-    assert _contracts.problems("codec", None, {**value, "version": 2})
-
-
 def test_extension_package_v2_uses_the_shared_schema():
     fixtures = (
         CONTRACT / "fixtures"

@@ -304,11 +304,21 @@ def test_shell_stdin_is_empty_unless_the_command_asks_for_input():
     with pytest.raises(_outside.Refused, match="has exited"):
         sh.type("late")
 
-    asker = _shell_runtime.start("read x; echo GOT:$x", stdin="tty")
+    # A terminal is real: it echoes the typed line and knows its size.
+    asker = _shell_runtime.start("read x; echo GOT:$x", is_tty=True)
     asker.type("typed")
-    assert _observed(asker, 10)["out"] == "GOT:typed\n"
-    with pytest.raises(ValueError, match="stdin"):
-        _shell_runtime.start("true", stdin="pipe")
+    assert _observed(asker, 10)["out"] == "typed\nGOT:typed\n"
+    sized = _shell_runtime.start("test -t 0 && stty size", is_tty=True)
+    assert _observed(sized, 10)["out"] == "40 120\n"
+    # Data for stdin ends with EOF, and each word stays one literal argument.
+    fed = _shell_runtime.start(
+        'cat; printf "<%s>"', stdin="fed\n", args=["a b", "$HOME", "*"]
+    )
+    assert _observed(fed, 10)["out"] == "fed\n<a b><$HOME><*>"
+    binary = _shell_runtime.start("od -An -tx1", stdin={"base64": "AP8K"})
+    assert _observed(binary, 10)["out"].split() == ["00", "ff", "0a"]
+    with pytest.raises(ValueError, match="is_tty=True"):
+        _shell_runtime.start("true", stdin="tty")
 
 
 def _aged_log(path, days):
