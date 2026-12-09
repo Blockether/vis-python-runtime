@@ -47,7 +47,6 @@ REMOVED_DOC_NAMES = re.compile(
 )
 # The first-party repositories, each a directory under the home directory.
 SIBLINGS = (
-    "vis-graphify",
     "vis-music",
     "vis-optmem",
     "vis-reel",
