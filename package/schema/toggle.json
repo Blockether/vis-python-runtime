@@ -1,0 +1,319 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/toggle.json",
+  "title": "Feature-toggle contract",
+  "description": "Feature-toggle contributions, and the boolean tokens and string values that settings accept.",
+  "$defs": {
+    "boolean_true": {
+      "type": "string",
+      "enum": [
+        "1",
+        "on",
+        "true",
+        "yes"
+      ]
+    },
+    "boolean_false": {
+      "type": "string",
+      "enum": [
+        "0",
+        "false",
+        "no",
+        "off"
+      ]
+    },
+    "boolean_wire": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/boolean_true"
+        },
+        {
+          "$ref": "#/$defs/boolean_false"
+        }
+      ]
+    },
+    "string_value": {
+      "type": "string",
+      "maxLength": 4096,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+      "description": "The value of a string setting: one line without control characters."
+    },
+    "setting_storage_callbacks": {
+      "description": "Presence of external setting callbacks. Both callbacks are required when a declaration has external storage.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "read": {"const": true},
+        "write": {"const": true}
+      },
+      "dependentRequired": {
+        "read": ["write"],
+        "write": ["read"]
+      }
+    },
+    "python_setting_choices": {
+      "type": "object",
+      "if": {"properties": {"type": {"const": "enum"}}, "required": ["type"]},
+      "then": {"properties": {"choices": {"items": {"type": "string"}}}}
+    },
+    "contribution": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
+        },
+        "label": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "^[^\\r\\n]+$"
+        },
+        "default": {},
+        "owner": {
+          "anyOf": [
+            {
+              "const": "vis"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "since": {
+          "type": "string"
+        },
+        "is_persist": {
+          "type": "boolean"
+        },
+        "is_experimental": {
+          "type": "boolean",
+          "description": "Marks an opt-in experimental feature in settings."
+        },
+        "is_settings": {
+          "type": "boolean"
+        },
+        "group": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "parent": {
+          "$ref": "common.json#/$defs/non_blank_string",
+          "description": "Id of the setting that this setting belongs under in settings. Settings can nest at any depth. While a boolean parent is off, settings show its rows as locked."
+        },
+        "type": {
+          "enum": [
+            "boolean",
+            "enum",
+            "string",
+            "object"
+          ],
+          "default": "boolean"
+        },
+        "is_secret": {
+          "type": "boolean",
+          "description": "Makes a string setting write-only. Settings show only whether it is set, never its value."
+        },
+        "choices": {
+          "type": "array",
+          "items": {},
+          "minItems": 1
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "$ref": "common.json#/$defs/non_blank_string"
+          },
+          "minItems": 1
+        },
+        "visible_fn": {},
+        "on_change_fn": {
+          "description": "Local callback that receives the id, old value, new value and scope once after a write changes the effective value."
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scope"
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "default": [
+            "global"
+          ],
+          "description": "Scopes where this setting may be overridden; unrelated to its presentation group."
+        },
+        "inheritance": {
+          "enum": [
+            "override",
+            "restrict"
+          ],
+          "default": "override",
+          "description": "A restricted setting keeps any explicit ancestor denial: false for a boolean, the first choice for an enum with at least two choices."
+        },
+        "editor": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "Settings editor of an object setting, from the editor names of the gateway setting schema."
+        },
+        "editor_options": {
+          "type": "object",
+          "description": "Static data that the editor of an object setting needs, such as the slots and built-in entries of a presets editor."
+        },
+        "validate_fn": {
+          "description": "Local callback that receives a candidate object value and returns nil when it is valid, else a message for the person."
+        },
+        "preview_fn": {
+          "description": "Local callback that receives a slot id and a slot value and previews them, for an editor with is_previewable."
+        },
+        "check_fn": {
+          "description": "Optional local callback that also checks an object value that a person writes. It can read the machine, so reading saved settings never calls it. It returns nil or a message."
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "default"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "inheritance": {
+                "const": "restrict"
+              }
+            },
+            "required": [
+              "inheritance"
+            ]
+          },
+          "then": {
+            "oneOf": [
+              {
+                "properties": {
+                  "type": {
+                    "const": "boolean"
+                  },
+                  "default": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "enum"
+                  },
+                  "choices": {
+                    "minItems": 2
+                  }
+                },
+                "required": [
+                  "type",
+                  "choices"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "string"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "$ref": "#/$defs/string_value"
+              }
+            },
+            "not": {
+              "required": [
+                "choices"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "is_secret": {
+                "const": true
+              }
+            },
+            "required": [
+              "is_secret"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": "string"
+              },
+              "default": {
+                "const": ""
+              },
+              "scopes": {
+                "const": [
+                  "global"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "object"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "editor",
+              "validate_fn"
+            ],
+            "properties": {
+              "default": {
+                "type": [
+                  "object",
+                  "array"
+                ]
+              }
+            },
+            "not": {
+              "required": [
+                "choices"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "scope": {
+      "type": "string",
+      "enum": [
+        "global",
+        "project",
+        "group",
+        "session"
+      ]
+    }
+  },
+  "$ref": "#/$defs/contribution"
+}

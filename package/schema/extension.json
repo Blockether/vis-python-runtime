@@ -1,0 +1,520 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/extension.json",
+  "title": "Extension declaration contract",
+  "description": "The shared extension declaration, with package metadata for publication.",
+  "type": "object",
+  "additionalProperties": false,
+  "x-vis-result-schema-children": {
+    "same": {
+      "single": ["not", "if", "then", "else"],
+      "array": ["allOf", "anyOf", "oneOf"],
+      "map": ["dependentSchemas", "dependencies"]
+    },
+    "other": {
+      "single": ["additionalProperties", "unevaluatedProperties", "propertyNames", "items", "contains", "unevaluatedItems", "contentSchema"],
+      "array": ["prefixItems"],
+      "map": ["$defs", "definitions", "properties", "patternProperties"]
+    }
+  },
+  "properties": {
+    "$defs": {
+      "description": "Named result schemas of this package. Use #/$defs/<name> to refer to one.",
+      "type": "object",
+      "maxProperties": 128,
+      "propertyNames": {"maxLength": 128, "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"},
+      "additionalProperties": {"$ref": "https://json-schema.org/draft/2020-12/schema"}
+    },
+    "contract_version": {"enum": [1, 2]},
+    "name": {"$ref": "common.json#/$defs/non_blank_string"},
+    "version": {"type": "string", "maxLength": 80, "minLength": 1},
+    "description": {"$ref": "common.json#/$defs/non_blank_string"},
+    "category": {"$ref": "common.json#/$defs/non_blank_string"},
+    "alias": {"$ref": "common.json#/$defs/non_blank_string"},
+    "activation": {"$ref": "#/$defs/callback"},
+    "context": {"$ref": "#/$defs/callback"},
+    "prompt": {"oneOf": [{"type": "string", "maxLength": 32768}, {"$ref": "#/$defs/prompt_callback"}]},
+    "hooks": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/hook"}},
+    "slash_commands": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/slash_command"}},
+    "keybindings": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/keybinding"}},
+    "settings": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/setting"}},
+    "env": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+      "uniqueItems": true
+    },
+    "grants": {
+      "type": "array",
+      "maxItems": 128,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/grant"}
+    },
+    "executables": {
+      "description": "Host programs that the extension worker needs. Each name must be distinct.",
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/executable"}
+    },
+    "skills": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {"$ref": "#/$defs/skill"},
+      "uniqueItems": true
+    },
+    "tools": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {"$ref": "#/$defs/tool"},
+      "uniqueItems": true
+    },
+    "implementations": {
+      "type": "object",
+      "additionalProperties": {"$ref": "runtime-protocol.json#/$defs/implementation"},
+      "propertyNames": {"$ref": "runtime-package.json#/$defs/runtime_id"},
+      "minProperties": 1
+    },
+    "groups": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {"$ref": "#/$defs/tool_group"},
+      "uniqueItems": true
+    },
+    "runtime": {
+      "$ref": "runtime-package.json#/$defs/runtime_id",
+      "description": "The active runtime. Publication descriptors omit this field."
+    },
+    "prompt_audience": {
+      "$ref": "gateway.json#/$defs/client_extensions/properties/extensions/items/properties/prompt_audience"
+    },
+    "apps": {"type": "array", "maxItems": 2, "items": {"$ref": "#/$defs/app"}},
+    "app_actions": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/app_action"}},
+    "automations": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/automation"}},
+    "providers": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/provider"}},
+    "network_filters": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/network_filter"}}
+  },
+  "required": ["contract_version", "name", "description", "tools", "implementations"],
+  "$defs": {
+    "executable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "reason"],
+      "properties": {
+        "name": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?![\\s\\S])"},
+        "reason": {"type": "string", "maxLength": 512, "pattern": "\\S"}
+      }
+    },
+    "callback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["handler"],
+      "properties": {"handler": {"$ref": "#/$defs/handler"}}
+    },
+    "prompt_callback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["handler"],
+      "properties": {
+        "handler": {"$ref": "#/$defs/handler"},
+        "audience": {
+          "$ref": "gateway.json#/$defs/client_extensions/properties/extensions/items/properties/prompt_audience"
+        }
+      }
+    },
+    "hook": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "phase", "handler"],
+      "properties": {
+        "id": {"$ref": "#/$defs/identifier"},
+        "handler": {"$ref": "#/$defs/handler"},
+        "doc": {"$ref": "#/$defs/tool/properties/doc"},
+        "phase": {"enum": ["before", "after", "turn.answer/validate", "session_provider_kickoff"]},
+        "ops": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^\\S+$"
+          }
+        },
+        "is_async": {"type": "boolean"}
+      },
+      "if": {"properties": {"phase": {"enum": ["before", "after"]}}},
+      "then": {"required": ["ops"]},
+      "else": {
+        "required": ["doc"],
+        "not": {"anyOf": [{"required": ["ops"]}, {"required": ["is_async"]}]}
+      }
+    },
+    "slash_command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "handler"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^/\\s]+$"
+        },
+        "handler": {"$ref": "#/$defs/handler"},
+        "doc": {"$ref": "#/$defs/tool/properties/doc"},
+        "usage": {"type": "string", "minLength": 1, "maxLength": 1024},
+        "saveable": {"type": "boolean"}
+      }
+    },
+    "command_keybinding": {
+      "$ref": "gateway.json#/$defs/keybinding",
+      "required": ["key", "command", "label"],
+      "not": {
+        "anyOf": [{"required": ["extension"]}, {"required": ["action"]}, {"required": ["run"]}]
+      }
+    },
+    "grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "mode", "reason"],
+      "properties": {
+        "path": {"$ref": "common.json#/$defs/non_blank_string"},
+        "mode": {"enum": ["read", "read_write"]},
+        "reason": {"$ref": "common.json#/$defs/non_blank_string"}
+      }
+    },
+    "identifier": {"type": "string", "maxLength": 128, "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"},
+    "relative_path": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^(?:(?!\\.{1,2}(?:/|$)|(?:\\.git|\\.venv(?:-[^/]*)?|venv|__pycache__|node_modules|\\.DS_Store)(?:/|$)|\\.env)[^\\\\/:\\u0000-\\u001f\\u007f]+/)*(?!\\.{1,2}$|(?:\\.git|\\.venv(?:-[^/]*)?|venv|__pycache__|node_modules|\\.DS_Store)$|\\.env)[^\\\\/:\\u0000-\\u001f\\u007f]+$"
+    },
+    "skill": {
+      "oneOf": [
+        {"$ref": "#/$defs/relative_path"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {"$ref": "#/$defs/relative_path"},
+            "settings": {"type": "boolean", "default": true}
+          },
+          "required": ["path"]
+        }
+      ]
+    },
+    "setting": {
+      "$ref": "toggle.json#/$defs/contribution",
+      "not": {
+        "anyOf": [
+          {"required": ["visible_fn"]},
+          {"required": ["on_change_fn"]},
+          {"required": ["preview_fn"]},
+          {"required": ["check_fn"]}
+        ]
+      },
+      "properties": {
+        "on_change": {"$ref": "#/$defs/handler"},
+        "read": {"$ref": "#/$defs/handler"},
+        "write": {"$ref": "#/$defs/handler"},
+        "validate_fn": {"$ref": "#/$defs/handler"}
+      },
+      "dependentRequired": {"read": ["write"], "write": ["read"]},
+      "allOf": [
+        {
+          "if": {"required": ["read"]},
+          "then": {
+            "not": {"anyOf": [{"required": ["on_change"]}]},
+            "properties": {"is_secret": {"const": false}}
+          }
+        }
+      ],
+      "if": {"required": ["read"]},
+      "then": {
+        "not": {
+          "anyOf": [
+            {"required": ["on_change"]},
+            {"required": ["is_secret"], "properties": {"is_secret": {"const": true}}}
+          ]
+        }
+      }
+    },
+    "json_type": {"enum": ["null", "boolean", "integer", "number", "string", "array", "object"]},
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "common.json#/$defs/non_blank_string"},
+        "type": {
+          "oneOf": [
+            {"$ref": "#/$defs/json_type"},
+            {
+              "type": "array",
+              "maxItems": 7,
+              "items": {"$ref": "#/$defs/json_type"},
+              "minItems": 2,
+              "uniqueItems": true
+            }
+          ]
+        },
+        "required": {"type": "boolean"},
+        "default": {},
+        "aliases": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {"$ref": "#/$defs/identifier"},
+          "uniqueItems": true
+        },
+        "doc": {"type": "string", "maxLength": 2048, "minLength": 1}
+      },
+      "required": ["name", "type", "required"],
+      "allOf": [
+        {
+          "if": {"properties": {"required": {"const": true}}},
+          "then": {"not": {"required": ["default"]}}
+        }
+      ]
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "common.json#/$defs/non_blank_string"},
+        "doc": {"type": "string", "maxLength": 8192, "minLength": 1},
+        "parameters": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {"$ref": "#/$defs/parameter"},
+          "uniqueItems": true
+        },
+        "result": {
+          "$ref": "https://json-schema.org/draft/2020-12/schema",
+          "description": "A JSON Schema for the result data. Use #/$defs/<name> for a package definition, or the full schema ID and pointer for a shared Vis definition."
+        },
+        "tag": {"$ref": "symbol.json#/$defs/callable/properties/tag"},
+        "activity": {"$ref": "activity.json#/$defs/declaration"},
+        "contract": {"$ref": "symbol.json#/$defs/callable"},
+        "hidden": {"type": "boolean"},
+        "detachable": {"type": "boolean"}
+      },
+      "required": ["id", "doc", "parameters", "result"]
+    },
+    "tool_group": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {"$ref": "common.json#/$defs/non_blank_string"},
+        "methods": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {"$ref": "#/$defs/tool"},
+          "uniqueItems": true
+        }
+      },
+      "required": ["namespace", "methods"]
+    },
+    "handler": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^[^\\s]+$",
+      "description": "Opaque callback ID local to the extension implementation."
+    },
+    "keybinding": {
+      "oneOf": [
+        {"$ref": "#/$defs/command_keybinding"},
+        {
+          "allOf": [
+            {"$ref": "gateway.json#/$defs/keybinding"},
+            {"required": ["action"], "not": {"required": ["extension"]}}
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "label", "handler"],
+              "properties": {
+                "key": {"$ref": "gateway.json#/$defs/keybinding/properties/key"},
+                "label": {"$ref": "gateway.json#/$defs/keybinding/properties/label"},
+                "group": {"$ref": "gateway.json#/$defs/keybinding/properties/group"},
+                "handler": {"$ref": "#/$defs/handler"}
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "app": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["placement", "key", "title", "handler"],
+      "properties": {
+        "placement": {"enum": ["session", "global"]},
+        "key": {"$ref": "common.json#/$defs/non_blank_string"},
+        "title": {"$ref": "common.json#/$defs/non_blank_string"},
+        "handler": {"$ref": "#/$defs/handler"},
+        "icon": {"$ref": "view.json#/$defs/app_icon"},
+        "surfaces": {"$ref": "view.json#/$defs/app_surfaces"},
+        "roles": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "gateway.json#/$defs/session_agent/properties/role"}
+        }
+      },
+      "if": {"properties": {"placement": {"const": "global"}}},
+      "then": {"not": {"anyOf": [{"required": ["surfaces"]}, {"required": ["roles"]}]}}
+    },
+    "app_action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "handler"],
+      "properties": {"id": {"$ref": "#/$defs/identifier"}, "handler": {"$ref": "#/$defs/handler"}}
+    },
+    "network_filter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["handler"],
+      "properties": {"id": {"$ref": "#/$defs/identifier"}, "handler": {"$ref": "#/$defs/handler"}}
+    },
+    "provider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": {"$ref": "common.json#/$defs/non_blank_string"},
+        "label": {"$ref": "common.json#/$defs/non_blank_string"},
+        "preset": {"type": "object"},
+        "is_managed": {"type": "boolean"},
+        "callbacks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "get_token_fn": {"$ref": "#/$defs/handler"},
+            "detect_fn": {"$ref": "#/$defs/handler"},
+            "status_fn": {"$ref": "#/$defs/handler"},
+            "logout_fn": {"$ref": "#/$defs/handler"},
+            "limits_fn": {"$ref": "#/$defs/handler"},
+            "refresh_token_fn": {"$ref": "#/$defs/handler"},
+            "auth_fn": {"$ref": "#/$defs/handler"},
+            "auth_prompt_fn": {"$ref": "#/$defs/handler"},
+            "enrich_models_fn": {"$ref": "#/$defs/handler"},
+            "on_selected_fn": {"$ref": "#/$defs/handler"}
+          }
+        }
+      }
+    },
+    "automation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "name", "handler", "triggers"],
+      "properties": {
+        "key": {"$ref": "automations.json#/$defs/extension_automation_key"},
+        "name": {"$ref": "automations.json#/$defs/name"},
+        "doc": {"$ref": "automations.json#/$defs/prompt"},
+        "handler": {"$ref": "#/$defs/handler"},
+        "triggers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "oneOf": [
+              {"$ref": "automations.json#/$defs/cron_trigger"},
+              {"$ref": "automations.json#/$defs/every_trigger"},
+              {"$ref": "automations.json#/$defs/once_trigger"}
+            ]
+          }
+        },
+        "session": {"enum": ["temporary", "persistent"]},
+        "push": {"type": "boolean"},
+        "enabled": {"type": "boolean"}
+      }
+    },
+    "package_name": {"type": "string", "maxLength": 100, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+    "publication": {"$ref": "#", "not": {"required": ["runtime"]}}
+  },
+  "allOf": [
+    {
+      "if": {"required": ["runtime"]},
+      "then": {"properties": {"contract_version": {"const": 2}}},
+      "else": {
+        "required": ["version", "category"],
+        "properties": {
+          "name": {"$ref": "#/$defs/package_name"},
+          "description": {"type": "string", "minLength": 1, "maxLength": 240},
+          "alias": {"$ref": "#/$defs/identifier"},
+          "tools": {
+            "items": {
+              "properties": {
+                "id": {"$ref": "#/$defs/identifier"},
+                "parameters": {"items": {"properties": {"name": {"$ref": "#/$defs/identifier"}}}}
+              }
+            }
+          },
+          "groups": {
+            "items": {
+              "properties": {
+                "namespace": {"$ref": "#/$defs/identifier"},
+                "methods": {
+                  "items": {
+                    "properties": {
+                      "id": {"$ref": "#/$defs/identifier"},
+                      "parameters": {"items": {"properties": {"name": {"$ref": "#/$defs/identifier"}}}}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "category": {"enum": ["tools", "providers", "workflows"]}
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {"required": ["activation"]},
+          {"required": ["context"]},
+          {"required": ["prompt"], "properties": {"prompt": {"type": "object"}}},
+          {"required": ["prompt_audience"]},
+          {"required": ["hooks"]},
+          {"required": ["slash_commands"]},
+          {"required": ["keybindings"]},
+          {"required": ["apps"]},
+          {"required": ["app_actions"]},
+          {"required": ["automations"]},
+          {"required": ["providers"]},
+          {"required": ["network_filters"]}
+        ]
+      },
+      "then": {"properties": {"contract_version": {"const": 2}}}
+    },
+    {
+      "if": {"properties": {"contract_version": {"const": 1}}},
+      "then": {
+        "not": {"required": ["groups"]},
+        "properties": {
+          "tools": {"items": {"not": {"required": ["activity"]}}},
+          "settings": {
+            "items": {
+              "not": {
+                "anyOf": [
+                  {"required": ["on_change"]},
+                  {"required": ["read"]},
+                  {"required": ["write"]},
+                  {"required": ["validate_fn"]}
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

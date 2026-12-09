@@ -5,40 +5,13 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
-import subprocess
-import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-CONTRACT = "contract/schema"
 
 
 def copy(source, target):
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, target)
-
-
-def contract_source():
-    repo, pin = (ROOT / "sdk/vis.lock").read_text().split()
-    checkout = ROOT / "target" / ("sdk-contract-" + pin)
-    schemas = checkout / CONTRACT
-    if not (schemas / "gateway.json").is_file():
-        checkout.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=checkout.parent) as scratch:
-            source = Path(scratch) / "contract"
-            source.mkdir()
-            for args in (
-                ("init", "--quiet"),
-                ("sparse-checkout", "set", CONTRACT),
-                ("fetch", "--quiet", "--depth=1", repo, pin),
-                ("checkout", "--quiet", "--detach", pin),
-            ):
-                subprocess.run(("git", "-C", source, *args), check=True)
-            try:
-                source.rename(checkout)
-            except OSError:
-                if not (schemas / "gateway.json").is_file():
-                    raise
-    return schemas
 
 
 def stage(target, guest_sources):
@@ -61,7 +34,9 @@ def stage(target, guest_sources):
         for source in sdk.rglob("*")
         if source.is_file() and (source.suffix == ".py" or source.name == "_extension_services.json")
     }
-    schemas = contract_source()
+    schemas = ROOT / "package/schema"
+    if not (schemas / "gateway.json").is_file():
+        raise FileNotFoundError(schemas / "gateway.json")
     files.update({
         Path("sdk/blockether/vis/_data/schema") / source.relative_to(schemas): source
         for source in schemas.rglob("*.json")

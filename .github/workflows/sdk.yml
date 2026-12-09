@@ -23,6 +23,11 @@ jobs:
           python-version: ${{ matrix.interpreter }}
       - name: Get the locked test inputs
         run: python sdk/vis_source.py target/vis-sdk-inputs
+      - name: Check that the session packages the locked schemas offline
+        run: |
+          python=$(command -v python)
+          PATH=/nonexistent "$python" -I scripts/stage-session-data.py target/session
+          diff -r target/vis-sdk-inputs/contract/schema target/session/sdk/blockether/vis/_data/schema
       - name: Build a wheel from the source distribution
         run: |
           python -m pip install build pytest ruff twine pyright==1.1.414

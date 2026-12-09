@@ -1,0 +1,637 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/council.json",
+  "$ref": "#/$defs/entry",
+  "x-vis-lookup-timeout-ms": 100,
+  "$comment": "The Council runtime enforces UTF-8 byte budgets and lookup deadlines; JSON Schema validates portable payload shapes.",
+  "$defs": {
+    "group_request": {
+      "type": "object",
+      "properties": {
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "publish": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "x-vis-max-utf8-bytes": 65536
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "x-vis-max-utf8-bytes": 256
+        },
+        "ping": {
+          "oneOf": [
+            {
+              "const": "all"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          ]
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "x-vis-max-utf8-bytes": 256
+        },
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "thread_id": {
+          "$ref": "#/$defs/entry_id"
+        },
+        "activation_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "reply_required": {
+          "type": "boolean"
+        },
+        "reply_to": {
+          "$ref": "#/$defs/entry_id"
+        },
+        "files": {
+          "$comment": "File grant of the one pinged idle subagent for this follow-up attempt only. Omit it to use the original spawn grant of the child.",
+          "$ref": "agents.json#/$defs/files"
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "additionalProperties": false
+    },
+    "wake": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "$ref": "#/$defs/publish/properties/content"
+        },
+        "group_id": {
+          "$ref": "#/$defs/publish/properties/group_id"
+        },
+        "thread_id": {
+          "$ref": "#/$defs/publish/properties/thread_id"
+        },
+        "title": {
+          "$ref": "#/$defs/publish/properties/title"
+        },
+        "idempotency_key": {
+          "$ref": "#/$defs/publish/properties/idempotency_key"
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "additionalProperties": false
+    },
+    "page_request": {
+      "type": "object",
+      "properties": {
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "thread_id": {
+          "$ref": "#/$defs/entry_id"
+        },
+        "after": {
+          "$ref": "#/$defs/cursor"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 50
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "get_request": {
+      "type": "object",
+      "properties": {
+        "entry_id": {
+          "$ref": "#/$defs/entry_id"
+        },
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "entry_id"
+      ],
+      "additionalProperties": false
+    },
+    "member": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "running",
+            "queued",
+            "held"
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "title",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "session_context": {
+      "type": "object",
+      "properties": {
+        "default_group_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pending_replies": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/pending_reply"
+          }
+        }
+      },
+      "required": [
+        "default_group_id",
+        "pending_replies"
+      ],
+      "additionalProperties": false
+    },
+    "binding": {
+      "type": "object",
+      "properties": {
+        "default_group_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "activation_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        }
+      },
+      "required": [
+        "default_group_id",
+        "activation_id"
+      ],
+      "additionalProperties": false
+    },
+    "source_ref": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "turn": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "iter": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "next_form": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "turn",
+            "iter",
+            "next_form"
+          ],
+          "additionalProperties": false
+        },
+        "operation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_state_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_turn_soul_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_turn_state_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_turn_iteration_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tool_call_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "session_id",
+        "scope"
+      ],
+      "additionalProperties": false
+    },
+    "entry": {
+      "type": "object",
+      "properties": {
+        "thread_id": {
+          "$ref": "#/$defs/entry_id"
+        },
+        "group_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1
+        },
+        "author_session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "created_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "source": {
+          "enum": [
+            "host",
+            "sdk"
+          ]
+        },
+        "ping": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 256,
+          "uniqueItems": true
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_ref": {
+          "$ref": "#/$defs/source_ref"
+        },
+        "reply_required": {
+          "type": "boolean"
+        },
+        "reply_to": {
+          "$ref": "#/$defs/entry_id"
+        },
+        "replies": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/reply_state"
+          }
+        },
+        "entry_id": {
+          "$ref": "#/$defs/entry_id"
+        }
+      },
+      "required": [
+        "entry_id",
+        "thread_id",
+        "group_id",
+        "content",
+        "author_session_id",
+        "created_at",
+        "source",
+        "ping"
+      ],
+      "additionalProperties": false
+    },
+    "thread": {
+      "type": "object",
+      "properties": {
+        "thread_id": {
+          "$ref": "#/$defs/entry_id"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "author_session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "created_at": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "thread_id",
+        "title",
+        "author_session_id",
+        "created_at"
+      ],
+      "additionalProperties": false
+    },
+    "preview": {
+      "type": "object",
+      "properties": {
+        "thread_id": {
+          "$ref": "#/$defs/entry_id"
+        },
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "x-vis-max-utf8-bytes": 1024
+        },
+        "author_session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "created_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "trusted_task": {
+          "const": true
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "reply_required": {
+          "type": "boolean"
+        },
+        "reply_to": {
+          "$ref": "#/$defs/entry_id"
+        },
+        "entry_id": {
+          "$ref": "#/$defs/entry_id"
+        },
+        "source_ref": {
+          "$ref": "#/$defs/source_ref"
+        },
+        "source": {
+          "enum": [
+            "host",
+            "sdk"
+          ]
+        }
+      },
+      "required": [
+        "entry_id",
+        "thread_id",
+        "group_id",
+        "author_session_id",
+        "created_at",
+        "truncated"
+      ],
+      "oneOf": [
+        {"required": ["content"], "not": {"required": ["trusted_task"]}},
+        {"required": ["trusted_task"], "not": {"required": ["content"]}}
+      ],
+      "additionalProperties": false
+    },
+    "publication_ref": {
+      "type": "object",
+      "properties": {
+        "thread_id": {
+          "$ref": "#/$defs/entry_id"
+        },
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_ref": {
+          "$ref": "#/$defs/source_ref"
+        },
+        "entry_id": {
+          "$ref": "#/$defs/entry_id"
+        }
+      },
+      "required": [
+        "entry_id",
+        "thread_id",
+        "group_id"
+      ],
+      "additionalProperties": false
+    },
+    "activity_resource": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "council-group",
+            "council-thread",
+            "council-entry"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "entry_page": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/entry"
+          }
+        },
+        "after": {
+          "$ref": "#/$defs/cursor"
+        },
+        "has_more": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "entries",
+        "after",
+        "has_more"
+      ],
+      "additionalProperties": false,
+      "x-vis-max-utf8-bytes": 262144
+    },
+    "thread_page": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/thread"
+          }
+        },
+        "after": {
+          "$ref": "#/$defs/cursor"
+        },
+        "has_more": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "entries",
+        "after",
+        "has_more"
+      ],
+      "additionalProperties": false
+    },
+    "input_batch": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/preview"
+          }
+        },
+        "after": {
+          "$ref": "#/$defs/cursor"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "due_reply_ids": {
+          "$comment": "Current due reply IDs when the set changes. Empty means the set is clear.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/entry_id"
+          }
+        },
+        "pending_replies": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/pending_reply"
+          }
+        }
+      },
+      "required": [
+        "entries",
+        "after",
+        "has_more"
+      ],
+      "additionalProperties": false,
+      "x-vis-max-utf8-bytes": 8192
+    },
+    "reply_state": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "delivered",
+            "replied",
+            "unavailable",
+            "interrupted"
+          ]
+        },
+        "reply_entry_id": {
+          "$ref": "#/$defs/entry_id"
+        }
+      },
+      "required": [
+        "session_id",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "pending_reply": {
+      "type": "object",
+      "properties": {
+        "entry_id": {
+          "$ref": "#/$defs/entry_id"
+        },
+        "thread_id": {
+          "$ref": "#/$defs/entry_id"
+        },
+        "author_session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "due_iteration": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "entry_id",
+        "thread_id",
+        "author_session_id",
+        "due_iteration"
+      ],
+      "additionalProperties": false
+    },
+    "entry_id": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Monotonic entry identity within one Council store; not a session or group ID."
+    },
+    "cursor": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Exclusive entry-ID cursor; zero starts a page. Keep the same group and filters."
+    }
+  }
+}

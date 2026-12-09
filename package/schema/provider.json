@@ -1,0 +1,524 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/provider.json",
+  "title": "Provider limits and model catalog contract",
+  "description": "The portable provider vocabulary every SDK renders: the limits report with its rows, windows and sources, and the model catalog with price, billing, capabilities and the limits of each model's provider.",
+  "$ref": "#/$defs/report",
+  "$defs": {
+    "window": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "kind": {
+          "enum": [
+            "calendar",
+            "lifetime",
+            "rolling"
+          ]
+        },
+        "unit": {
+          "enum": [
+            "day",
+            "hour",
+            "minute",
+            "month",
+            "week",
+            "year"
+          ]
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "resets_at_ms": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "limit_footer_cell": {
+      "type": "object",
+      "description": "A cell for the compact footer. Display cells in rank order.",
+      "additionalProperties": false,
+      "properties": {
+        "rank": {"type": "integer", "minimum": 0},
+        "text": {"type": "string"},
+        "group_label": {"type": "string"},
+        "grouped_text": {"type": "string"}
+      },
+      "required": ["rank", "text"],
+      "dependentRequired": {
+        "group_label": ["grouped_text"],
+        "grouped_text": ["group_label"]
+      }
+    },
+    "limit_presentation": {
+      "type": "object",
+      "description": "Quota display values set by the gateway. Display rows in rank order.",
+      "additionalProperties": false,
+      "properties": {
+        "rank": {"type": "integer", "minimum": 0},
+        "label": {"type": "string"},
+        "value": {"type": "string"},
+        "summary_text": {"type": "string"},
+        "is_exhausted": {"type": "boolean"},
+        "percent_left": {"type": "integer", "minimum": 0, "maximum": 100},
+        "footer": {"$ref": "#/$defs/limit_footer_cell"}
+      },
+      "required": ["rank", "label", "value", "summary_text", "is_exhausted"]
+    },
+    "limit_row": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "label": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "scope": {
+          "enum": [
+            "account",
+            "model",
+            "plan",
+            "workspace"
+          ]
+        },
+        "subject": {
+          "type": "object"
+        },
+        "kind": {
+          "enum": [
+            "credits",
+            "rate",
+            "requests",
+            "sessions",
+            "tokens",
+            "usd"
+          ]
+        },
+        "precision": {
+          "enum": [
+            "derived",
+            "estimate",
+            "exact",
+            "unknown"
+          ]
+        },
+        "source": {
+          "enum": [
+            "derived",
+            "local",
+            "provider-api",
+            "static"
+          ]
+        },
+        "used": {
+          "type": "number"
+        },
+        "limit": {
+          "type": "number"
+        },
+        "remaining": {
+          "type": "number"
+        },
+        "is_unlimited": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        },
+        "window": {
+          "$ref": "#/$defs/window"
+        },
+        "presentation": {
+          "$ref": "#/$defs/limit_presentation"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "scope",
+        "kind",
+        "precision",
+        "source",
+        "is_unlimited"
+      ]
+    },
+    "reset_credits": {
+      "description": "Account-scoped allowance for explicitly confirmed limit resets. Missing availability is never zero. Credentials must not appear here.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "error",
+            "ok",
+            "unsupported"
+          ]
+        },
+        "available_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "account_id": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "if": {
+        "properties": {
+          "status": {
+            "const": "ok"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "available_count",
+          "account_id"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "available_count"
+          ]
+        }
+      }
+    },
+    "report": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "provider_id": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "status": {
+          "enum": [
+            "error",
+            "ok",
+            "unauthenticated",
+            "unknown-provider",
+            "unsupported"
+          ]
+        },
+        "fetched_at_ms": {
+          "type": "integer"
+        },
+        "static": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "rpm": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tpm": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "dynamic": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "limits": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/limit_row"
+              }
+            },
+            "quota_mark": {
+              "type": "string",
+              "description": "The lowest known quota percent left, formatted for display."
+            },
+            "reset_credits": {
+              "$ref": "#/$defs/reset_credits"
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "limits"
+          ]
+        },
+        "error": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "type": {
+              "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "message": {
+              "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ]
+        }
+      },
+      "required": [
+        "provider_id",
+        "status",
+        "fetched_at_ms",
+        "static",
+        "dynamic"
+      ]
+    },
+    "pricing_tier": {
+      "description": "USD rates per million tokens that apply when a request uses more than above_tokens input tokens.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "input": {
+          "type": "number",
+          "minimum": 0
+        },
+        "output": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cache_read": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cache_write": {
+          "type": "number",
+          "minimum": 0
+        },
+        "above_tokens": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "above_tokens"
+      ]
+    },
+    "pricing": {
+      "description": "USD rates per million tokens. Cost estimates use the same rates.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "input": {
+          "type": "number",
+          "minimum": 0
+        },
+        "output": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cache_read": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cache_write": {
+          "type": "number",
+          "minimum": 0
+        },
+        "tiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pricing_tier"
+          }
+        }
+      },
+      "required": [
+        "input",
+        "output"
+      ]
+    },
+    "model": {
+      "description": "One model that the pickers show, with price, billing, capabilities and the limits report of its provider.",
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "provider": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "name": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "label": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "family": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "common.json#/$defs/non_blank_string"
+            }
+          ]
+        },
+        "pricing": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/pricing"
+            }
+          ]
+        },
+        "pricing_source": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "enum": [
+                "catalog",
+                "provider"
+              ]
+            }
+          ]
+        },
+        "billing": {
+          "enum": [
+            "local",
+            "metered",
+            "subscription"
+          ]
+        },
+        "context": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 1
+            }
+          ]
+        },
+        "input_limit": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 1
+            }
+          ]
+        },
+        "output_limit": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 1
+            }
+          ]
+        },
+        "is_reasoning_supported": {
+          "type": "boolean"
+        },
+        "reasoning_options": {
+          "type": "array",
+          "items": {
+            "$ref": "common.json#/$defs/non_blank_string"
+          }
+        },
+        "is_tools_supported": {
+          "type": "boolean"
+        },
+        "is_vision_supported": {
+          "type": "boolean"
+        },
+        "modalities": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "input": {
+              "type": "array",
+              "items": {
+                "$ref": "common.json#/$defs/non_blank_string"
+              }
+            },
+            "output": {
+              "type": "array",
+              "items": {
+                "$ref": "common.json#/$defs/non_blank_string"
+              }
+            }
+          },
+          "required": [
+            "input",
+            "output"
+          ]
+        },
+        "knowledge_cutoff": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "common.json#/$defs/non_blank_string"
+            }
+          ]
+        },
+        "release_date": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "common.json#/$defs/non_blank_string"
+            }
+          ]
+        },
+        "is_available": {
+          "type": "boolean"
+        },
+        "is_default": {
+          "type": "boolean"
+        },
+        "limits": {
+          "$ref": "#/$defs/report"
+        }
+      },
+      "required": [
+        "provider",
+        "name",
+        "label",
+        "pricing",
+        "billing",
+        "is_reasoning_supported",
+        "reasoning_options",
+        "is_tools_supported",
+        "is_vision_supported",
+        "modalities",
+        "is_available",
+        "is_default",
+        "limits"
+      ]
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/model"
+      }
+    }
+  }
+}
