@@ -6,7 +6,7 @@ import keyword
 import re
 from types import MappingProxyType, SimpleNamespace
 
-from vis_runtime import VisToolError, host_call
+from vis_runtime import VisToolError, _tool_records, host_call
 
 
 _tools = {}
@@ -135,6 +135,8 @@ def _wrapper(row):
             if set(kwargs).intersection(required) or (not variadic and set(kwargs).difference(optional)):
                 raise TypeError(f"Invalid named arguments for {call.__name__}.")
             payload = dict(zip(required, args), **kwargs)
+        if not tool_id.startswith("session."):
+            payload = _tool_records(payload)
         reply = json.loads(host_call(tool_id, json.dumps(payload, allow_nan=False)))
         if "error" in reply:
             fault = reply["error"]
