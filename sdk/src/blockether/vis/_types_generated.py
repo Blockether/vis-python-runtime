@@ -1655,6 +1655,8 @@ class GatewayMetrics(TypedDict):
     turn_concurrency_limit: int
     replay_events_retained: int
     env_cache_size: int
+    extension_scopes: int
+    extension_workers: int
     heap_used_bytes: int
     process_rss_bytes: int
     heap_committed_bytes: int
@@ -3468,6 +3470,20 @@ class SessionWrapped(TypedDict):
 class SessionFsOpen(TypedDict):
     path: str
     is_open: bool
+
+
+FileOpenerId: TypeAlias = str
+
+
+class FileOpenersOpenersItem(TypedDict):
+    id: FileOpenerId
+    label: str
+
+
+class FileOpeners(TypedDict):
+    """The apps of the gateway host that can open a file, file manager first."""
+
+    openers: list[FileOpenersOpenersItem]
 
 
 class FilePreviewVariant1(TypedDict):
@@ -5614,6 +5630,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/events-since": "SessionEvents",
     "GET /v1/sessions/:sid/forks": "SessionForkTurns",
     "GET /v1/sessions/:sid/fs/file": "FilePreview",
+    "GET /v1/sessions/:sid/fs/openers": "FileOpeners",
     "GET /v1/sessions/:sid/inspect": "SessionInspect",
     "GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/link": "AttachmentLink",
     "GET /v1/sessions/:sid/keybindings": "KeybindingList",

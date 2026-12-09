@@ -598,6 +598,7 @@ _SHELL_RESULT_KEYS = (
     "timed_out",
     "timeout_secs",
     "waiting_for_input",
+    "idle_s",
     "out",
     "out_omitted_chars",
     "offset",
@@ -1092,6 +1093,10 @@ def _result(
         code = 128 - code
     now = time.time()
     ended = finished if finished is not None else now
+    try:
+        last_output = max(run.started_at, os.stat(run.log_path).st_mtime)
+    except FileNotFoundError:
+        last_output = run.started_at
     result: dict[str, JSONValue] = dict.fromkeys(_SHELL_RESULT_KEYS)
     result.update(
         {
@@ -1117,6 +1122,7 @@ def _result(
             "timed_out": False,
             "timeout_secs": None,
             "waiting_for_input": False,
+            "idle_s": int(max(0, ended - last_output)),
             "out": "",
             "out_omitted_chars": 0,
             "offset": 0,
@@ -1201,7 +1207,7 @@ def _known_run(opts: _ShellAttachOptions) -> _Run:
     with _RUNS_LOCK:
         run = _RUNS.get(run_id)
     if run is None:
-        raise Refused(f"No running shell process {run_id!r} in this session.")
+        raise Refused(f"No running Shell process {run_id!r} in this session.")
     return run
 
 
@@ -1217,7 +1223,7 @@ def shell(opts: _ShellStartOptions | _ShellAttachOptions) -> _ShellDescriptor:
         run = _known_run(opts)
         with run._lock:
             if run.is_stopped or run.poll() is not None:
-                raise Refused(f"No running shell process {run.id!r} in this session.")
+                raise Refused(f"No running Shell process {run.id!r} in this session.")
             return _shell_descriptor(run, _result(run, "run", already_running=True))
     # A validated option map without the attach tag is a start.
     start = cast("_ShellStartOptions", opts)
@@ -1267,7 +1273,7 @@ def shell_task(
             for run, _ in opts
         ]
     if not isinstance(run, _Run):
-        raise Refused("This extension does not own that bash Task.")
+        raise Refused("This extension does not own that Shell task.")
     if op == "await":
         return run.outcome(min(250, opts.get("timeout_ms", 0)))
     if op == "cancel":

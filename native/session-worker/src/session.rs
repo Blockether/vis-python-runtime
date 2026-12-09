@@ -490,13 +490,7 @@ impl Session {
                     shims.join("`, `")
                 ));
             }
-            // The shell verb is `powershell` on native Windows. The service stays `session.shell`.
-            let verb = if cfg!(windows) { "powershell" } else { "bash" };
-            lines.push(if has("session.shell") {
-                format!("`subprocess`, `os.system` and `os.popen` cannot start a process here. Use the sandbox `{verb}` verb. `{verb}(command)` waits up to 30 seconds. It returns the result if the process exits, or a running handle listed in `session[\"shells\"]`. `{verb}(command, background=True)` returns a running handle: then use `wait(sh, timeout=seconds)`.")
-            } else {
-                format!("Bash commands are off in this sandbox. `{verb}` is not bound, and you cannot use a live handle. `subprocess`, `os.system` and `os.popen` raise an error. Nothing here can start a process. Turn on 'Bash commands' in the settings dialog.")
-            });
+            lines.push(shell_hint(has("session.shell"), cfg!(windows)));
             Ok::<_, anyhow::Error>(value(
                 json!({"core": core, "capabilities": lines.join("\n")}),
             ))
@@ -507,6 +501,38 @@ impl Session {
                 "The runtime manifest prompts cannot be read.",
             )
         })
+    }
+}
+
+fn shell_hint(is_bound: bool, is_windows: bool) -> String {
+    let (verb, setting) = if is_windows {
+        ("powershell", "PowerShell commands")
+    } else {
+        ("bash", "Bash commands")
+    };
+    if is_bound {
+        format!(
+            "`subprocess`, `os.system` and `os.popen` cannot start a process here. Use the sandbox `{verb}` verb. `{verb}(command)` waits up to 30 seconds. It returns the result if the process exits, or a running handle listed in `session[\"shells\"]`. `{verb}(command, background=True)` returns a running handle: then use `wait(sh, timeout=seconds)`."
+        )
+    } else {
+        format!(
+            "Shell commands are off in this sandbox. `{verb}` is not bound, and you cannot use a live handle. `subprocess`, `os.system` and `os.popen` raise an error. Nothing here can start a process. Turn on '{setting}' in the settings dialog."
+        )
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn shell_hint_keeps_the_platform_verb_and_setting() {
+    for (is_windows, verb, setting) in [
+        (false, "bash", "Bash commands"),
+        (true, "powershell", "PowerShell commands"),
+    ] {
+        assert!(shell_hint(true, is_windows).contains(&format!("`{verb}(command)`")));
+        let disabled = shell_hint(false, is_windows);
+        assert!(disabled.starts_with("Shell commands are off"));
+        assert!(disabled.contains(&format!("`{verb}` is not bound")));
+        assert!(disabled.contains(&format!("Turn on '{setting}'")));
     }
 }
 

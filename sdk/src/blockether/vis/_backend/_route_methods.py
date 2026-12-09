@@ -3354,13 +3354,11 @@ def _owner_route(
     request = spec["request"]
     body = {"json": "body", "binary": "content"}.get(request)
     response_type = _types.RESPONSE_TYPES.get(f"{method} {path}")
-    annotation = (
-        f"_types.{response_type}" if spec["response"] == "json" else "_client.Response"
-    )
-    if spec["response"] == "json" and any(
-        "media" in item for item in spec.get("statuses", {}).values()
-    ):
-        annotation = f"_client.Response | {annotation}"
+    annotation = "_client.Response"
+    if spec["response"] == "json":
+        annotation = f"_types.{response_type}" if response_type else "None"
+        if any("media" in item for item in spec.get("statuses", {}).values()):
+            annotation = f"_client.Response | {annotation}"
     public = Signature(
         [
             parameter("self", parameter.POSITIONAL_OR_KEYWORD),

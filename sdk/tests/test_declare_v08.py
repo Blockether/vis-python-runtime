@@ -58,6 +58,23 @@ def test_deferred_annotations_do_not_run_when_compiling_tools():
     assert evaluated == []
 
 
+def test_aio_route_stub_preserves_openers_and_empty_json_response_types():
+    from inspect import signature
+
+    from blockether.vis._backend._route_methods import _owner_route
+    from blockether.vis.aio._generate import routes_stub
+
+    empty = _owner_route(
+        "get_empty", "GET", "/empty", {}, {"request": "none", "response": "json"}
+    )
+    assert signature(empty).return_annotation == "None"
+
+    stub = routes_stub()
+    assert "_types.None" not in stub
+    assert "def get_session_fs_openers(" in stub
+    assert "-> _types.FileOpeners: ..." in stub
+
+
 def test_aio_stubs_track_the_operation_declarations():
     run = subprocess.run(
         [sys.executable, "-m", "blockether.vis.aio._generate", "--check"],

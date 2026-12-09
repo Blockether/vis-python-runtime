@@ -6,6 +6,7 @@ The runtime tool keeps its task API; public Shell has an explicit wait.
 import asyncio
 import gc
 import json
+import os
 import threading
 import time
 import weakref
@@ -350,7 +351,7 @@ def test_attach_refuses_command_and_text(options, message, shell_backend):
     ("alias", "cancel"), [(" attach-existing-future ", False), ("413", True)]
 )
 def test_attach_recovers_the_live_generation_without_starting_a_process(alias, cancel):
-    with pytest.raises(RuntimeError, match="No running shell process"):
+    with pytest.raises(RuntimeError, match="No running Shell process"):
         _shell_runtime.attach(alias)
     original = _shell_runtime.start("read word", is_tty=True, id=alias)
     try:
@@ -364,10 +365,25 @@ def test_attach_recovers_the_live_generation_without_starting_a_process(alias, c
         else:
             recovered.type("done")
             assert _observed(recovered, 5).exit == _observed(original, 5).exit == 0
-        with pytest.raises(RuntimeError, match="No running shell process"):
+        with pytest.raises(RuntimeError, match="No running Shell process"):
             _shell_runtime.attach(alias)
     finally:
         original.cancel()
+
+
+def test_outside_shell_idle_time_uses_the_last_output_and_stops_at_exit(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("VIS_OUTSIDE_HOME", str(tmp_path))
+    run = _outside._Run("true", None, {})
+    run.process.wait(timeout=5)
+    run.poll()
+    run.started_at = 50
+    run.finished_at = 65
+    os.utime(run.log_path, (55, 55))
+    assert _outside._result(run, "run")["idle_s"] == 10
+    os.utime(run.log_path, (45, 45))
+    assert _outside._result(run, "run")["idle_s"] == 15
 
 
 def test_attach_reaches_a_jailed_shell_through_the_jailed_door():
