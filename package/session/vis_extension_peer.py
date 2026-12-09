@@ -239,7 +239,9 @@ class Extension:
                 self.access_requests = AccessRequests()
             path = loose_entry(request["package_dir"], request["implementation"], entry_file)
             source_dir = request.get("source_dir")
-            loose = self.discovered or discover_loose(path, load_module, source_dir)
+            loose = self.discovered or discover_loose(
+                path, load_module, source_dir, name=self.module_name
+            )
             if (
                 loose.path != path
                 or loose.source_dir != source_dir
@@ -370,7 +372,9 @@ class Extension:
             and self.discovered is None
         ):
             path = loose_entry(request["package_dir"], request["entry"], entry_file)
-            self.discovered = discover_loose(path, load_module, request.get("source_dir"))
+            self.discovered = discover_loose(
+                path, load_module, request.get("source_dir"), name=self.module_name
+            )
             return {"declaration": self.discovered.declaration}
         if self.ready and operation == "bind" and not self.bind_started:
             self.bind_started = True
@@ -684,8 +688,6 @@ class PackageWorker:
         if op == "bind":
             if not isinstance(name, str) or not 1 <= len(name) <= 128:
                 raise Fault("invalid-entry", "Give a package name of 1 to 128 characters.")
-            if request.get("origin") == "discovered":
-                raise Fault("unsupported", "Bind a loose extension without a package name.")
             if lane is not None:
                 raise Fault("unsupported", "That package is already bound.")
             environment = request.get("environment", {})

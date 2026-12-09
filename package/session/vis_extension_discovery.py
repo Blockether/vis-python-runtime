@@ -17,7 +17,7 @@ def loose_entry(root, entry, entry_file):
     return entry_file(root, entry)
 
 
-def discover_loose(path, load_module, source_dir=None):
+def discover_loose(path, load_module, source_dir=None, name="__vis_extension__"):
     origin = path.parent if source_dir is None else Path(source_dir)
     if not origin.is_absolute() or not origin.is_dir():
         raise Fault(
@@ -31,7 +31,8 @@ def discover_loose(path, load_module, source_dir=None):
     from blockether.vis._logging import install as install_logging
 
     install_logging()
-    module = load_module(path, origin / path.name)
+    # Each lane of a shared worker gives its own module name.
+    module = load_module(path, origin / path.name, name=name)
     compiled = _module_extension(module)._compile(setting_declarations=setting_rows)
     declaration, handlers = project(compiled._spec())
     declaration["implementations"] = {"python": path.name}

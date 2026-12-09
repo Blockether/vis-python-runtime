@@ -236,6 +236,56 @@
                                (get-in (send! 2 (assoc-in bind ["declaration" "name"] "other"))
                                        ["error" "code"])))))))))
 
+(defn- shared-loose-test!
+  [argv root]
+  (let [dirs (into {}
+                   (for [package ["a" "b"]]
+                     (let [dir (io/file root (str "loose-" package))]
+                       (.mkdir dir)
+                       (spit (io/file dir "entry.py")
+                             (str "import os\n" "from blockether.vis import Extension\n"
+                                  "label = '" package "'\n"
+                                  "ext = Extension('loose-" package "', description='A loose extension.')\n"
+                                  "@ext.tool\n" "def where():\n" "    \"Return the worker and module.\"\n"
+                                  "    return [os.getpid(), __name__, label]\n"))
+                       [package dir])))
+        declarations (into {}
+                           (for [[package dir] dirs]
+                             [package
+                              (let [found (atom nil)]
+                                (with-worker! argv
+                                              (fn [send!]
+                                                (reset! found
+                                                        (get-in (send! 2 {"op" "discover"
+                                                                          "package_dir" (str dir)
+                                                                          "entry" "entry.py"})
+                                                                ["value" "declaration"]))))
+                                @found)]))]
+    ;; Two loose extensions share one worker, each in its own lane and module.
+    (with-worker-frames!
+      argv
+      (fn [send! write! read!]
+        (doseq [[id package] [[2 "a"] [3 "b"]]]
+          (is (= {"bound" ["where"]}
+                 (get (send! id {"op" "bind"
+                                 "package" package
+                                 "package_dir" (str (dirs package))
+                                 "implementation" "entry.py"
+                                 "declaration" (declarations package)
+                                 "prepared" {}
+                                 "origin" "discovered"})
+                      "value"))))
+        (doseq [[id package] [[4 "a"] [5 "b"]]]
+          (write! {"id" id "op" "call" "call" (str "call-" package) "package" package
+                   "kind" "tool" "target" "where" "arguments" {}}))
+        (let [[a b] (sort-by #(get % "id") [(read!) (read!)])
+              [pid-a name-a label-a] (get a "value")
+              [pid-b name-b label-b] (get b "value")]
+          (is (pos-int? pid-a) (pr-str a))
+          (is (= pid-a pid-b))
+          (is (not= name-a name-b))
+          (is (= ["a" "b"] [label-a label-b])))))))
+
 (defn- access-request-test!
   [argv root entry]
   (spit
@@ -423,6 +473,7 @@
                                                   "slash_commands" [{"name" "hello"
                                                                      "handler" "hello"}]}))
              (loose-extension-test! argv root entry)
+             (shared-loose-test! argv root)
              (access-request-test! argv root entry)))
          (finally (doseq [path (reverse (file-seq root))]
                     (io/delete-file path true))))))
