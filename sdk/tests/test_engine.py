@@ -1,4 +1,4 @@
-"""Installed SDK against real HTTP/stdio engines and a deterministic model endpoint.
+"""Installed SDK against real HTTP engines and a deterministic model endpoint.
 
 Set VIS_TEST_LOCAL_COMMAND to the engine argv. No gateway discovery, existing
 sessions, remote models or user configuration are used. Only the model is a double.
@@ -56,8 +56,8 @@ SHARED_ENGINES = 2
 def engines(tmp_path_factory):
     """Engines that the tests of this module share.
 
-    An engine start is most of the time of a test. Each pair of transport and Council
-    toggle has one engine with its own home, started at its first use. A test still
+    An engine start is most of the time of a test. Each Council toggle has one
+    engine with its own home, started at its first use. A test still
     has its own project, model endpoint and sessions. At most `SHARED_ENGINES` run:
     a new one stops the engine that was idle for the longest time. The tests of one
     toggle stand together, so a run in file order starts each engine one time.
@@ -65,8 +65,8 @@ def engines(tmp_path_factory):
     started = {}
     with ExitStack() as stack:
 
-        def engine(transport, council):
-            key = transport, council
+        def engine(council):
+            key = council
             if key in started:
                 home, client, process, stop = started.pop(key)
                 if process.poll() is None and not client._backend._closed:
@@ -85,12 +85,11 @@ def engines(tmp_path_factory):
                 # An engine keeps the environment of its start: give it no
                 # directory of the test that started it.
                 patch.setenv("VIS_OUTSIDE_HOME", str(home.parent / "outside"))
-                write_config(home, transport, council=council)
+                write_config(home, council=council)
                 # Cached clients can close in a different order than they open.
                 # Keep their context tokens out of the test runner's context.
                 ctx = Context()
                 service = real_client(
-                    transport,
                     command,
                     tmp_path_factory.mktemp("engine"),
                     on_process=processes.append,
@@ -103,10 +102,7 @@ def engines(tmp_path_factory):
         yield engine
 
 
-@pytest.mark.parametrize("transport", ["stdio", "http"])
-def test_real_agent_tool_view_activity_and_cancellation(
-    tmp_path, monkeypatch, transport, engines
-):
+def test_real_agent_tool_view_activity_and_cancellation(tmp_path, monkeypatch, engines):
     # This fixture has no user data; diagnose unsolicited stdout without allowing it.
     decode = json.loads
 
@@ -126,8 +122,7 @@ def test_real_agent_tool_view_activity_and_cancellation(
             pytest.fail(f"invalid fixture event: {value!r}")
 
     monkeypatch.setattr(Event, "from_wire", checked_event)
-    managed = transport == "http"
-    with sdk_fixture(tmp_path, monkeypatch, transport, engines=engines) as (
+    with sdk_fixture(tmp_path, monkeypatch, engines=engines) as (
         client,
         work,
         requests,
@@ -210,10 +205,9 @@ def test_real_agent_tool_view_activity_and_cancellation(
             assert terminal_seen, (mode, [e.type for e in seen])
             assert closed_ids == set(opened_views.values())
             # Public close receipts must not disclose the form answer. HTTP
-            # omits the live picture already delivered by open/patch; stdio
-            # polling reads the durable receipt, which retains that picture.
+            # omits the live picture already delivered by open/patch.
             assert set(closed_views["input"].to_wire()) == {"reason"}
-            assert (closed_views["live"].view is None) == (transport == "http")
+            assert closed_views["live"].view is None
             rows = [row for event in seen for row in activity_rows(event.activity)]
             assert any(
                 row.presentation
@@ -250,22 +244,18 @@ def test_real_agent_tool_view_activity_and_cancellation(
             }
             assert headers["authorization"] == "Bearer fixture-provider"
             # Header maps follow whole-field precedence, not a deep merge.
-            header = "x-sdk-preset" if managed else "x-sdk-credential"
-            assert headers[header] == "kept"
+            assert headers["x-sdk-preset"] == "kept"
             assert request["sdk_marker"] == {"keep_this_key": "preserved"}
         assert session.transcript().content
         assert len(session.turns()) == 3
         session.delete()
 
 
-@pytest.mark.parametrize("transport", ["stdio", "http"])
 def test_real_agent_cancellation_reclaims_native_extension_wait(
-    tmp_path, monkeypatch, transport, engines
+    tmp_path, monkeypatch, engines
 ):
     code = "r = sdk_native_wait()\nprint(await r if hasattr(r, '__await__') else r)"
-    with sdk_fixture(
-        tmp_path, monkeypatch, transport, tool_code=code, engines=engines
-    ) as (
+    with sdk_fixture(tmp_path, monkeypatch, tool_code=code, engines=engines) as (
         client,
         work,
         _,
@@ -335,7 +325,6 @@ def test_real_cancel_during_stream_keeps_extension_hooks(tmp_path, monkeypatch):
     with sdk_fixture(
         tmp_path,
         monkeypatch,
-        "http",
         tool_code=code,
         stall=stall,
         project_extensions={f"hooks_{i}.py": hook_extension(i) for i in range(7)},
@@ -371,12 +360,10 @@ def test_real_cancel_during_stream_keeps_extension_hooks(tmp_path, monkeypatch):
         session.delete()
 
 
-@pytest.mark.parametrize("transport", ["stdio", "http"])
-def test_real_council_disabled(tmp_path, monkeypatch, transport, engines):
+def test_real_council_disabled(tmp_path, monkeypatch, engines):
     with sdk_fixture(
         tmp_path,
         monkeypatch,
-        transport,
         # Subagents are also off, so the sandbox binds no Council name at all.
         tool_code=(
             "assert 'council' not in session\n"
@@ -413,16 +400,13 @@ def test_real_council_disabled(tmp_path, monkeypatch, transport, engines):
         session.delete()
 
 
-@pytest.mark.parametrize("transport", ["stdio", "http"])
 @pytest.mark.parametrize("respond", [True, False], ids=["handshake", "timeout"])
-def test_real_mcp_stdio_probe_reclaims_process(
-    tmp_path, monkeypatch, transport, respond, engines
-):
+def test_real_mcp_stdio_probe_reclaims_process(tmp_path, monkeypatch, respond, engines):
     python = shutil.which("python3")
     if not python:
         pytest.skip("python3 is required for the stdio MCP fixture")
     server = VIS / "test/resources/mcp/fake_mcp_server.py"
-    with sdk_fixture(tmp_path, monkeypatch, transport, engines=engines) as (
+    with sdk_fixture(tmp_path, monkeypatch, engines=engines) as (
         client,
         work,
         requests,
@@ -490,7 +474,6 @@ def test_real_concurrent_sessions_keep_repeated_turns_isolated(
     with sdk_fixture(
         tmp_path,
         monkeypatch,
-        "http",
         tool_code="print(sum(range(1000)))",
         engines=engines,
     ) as (client, work, requests):
@@ -574,7 +557,7 @@ def _finish(session, request, *, cancel=False, during=None):
 
 def test_real_snapshot_continues_on_another_engine(tmp_path, monkeypatch, engines):
     # Two engines with their own homes, databases and model endpoints stand for two
-    # computers (#405). A runs over HTTP, B over stdio.
+    # computers (#405). B starts its own engine.
     seen = {}
 
     def code(_position):
@@ -591,7 +574,6 @@ def test_real_snapshot_continues_on_another_engine(tmp_path, monkeypatch, engine
         sdk_fixture(
             tmp_path / "a",
             monkeypatch,
-            "http",
             tool_code=code,
             refuse=refuse,
             engines=engines,
@@ -599,9 +581,7 @@ def test_real_snapshot_continues_on_another_engine(tmp_path, monkeypatch, engine
         sdk_fixture(
             tmp_path / "b",
             monkeypatch,
-            "stdio",
             tool_code="print('noted')",
-            engines=engines,
         ) as (b, b_work, b_requests),
     ):
         seen["now"] = a_requests
@@ -674,8 +654,7 @@ def test_real_snapshot_continues_on_another_engine(tmp_path, monkeypatch, engine
                 session.delete()
 
 
-@pytest.mark.parametrize("transport", ["stdio", "http"])
-def test_real_council_roundtrip(tmp_path, monkeypatch, transport, engines):
+def test_real_council_roundtrip(tmp_path, monkeypatch, engines):
     # Real engine, SQLite and transports; the model barrier is the only scheduling double.
     ready, release = threading.Event(), threading.Event()
 
@@ -686,7 +665,6 @@ def test_real_council_roundtrip(tmp_path, monkeypatch, transport, engines):
     with sdk_fixture(
         tmp_path,
         monkeypatch,
-        transport,
         council=True,
         tool_code=(
             "threads = await council.threads()\n"
@@ -831,10 +809,7 @@ def test_real_council_roundtrip(tmp_path, monkeypatch, transport, engines):
         client.routes.delete_project(project["id"])
 
 
-@pytest.mark.parametrize("transport", ["stdio", "http"])
-def test_real_council_explicit_ping_wakes_an_idle_peer(
-    tmp_path, monkeypatch, transport, engines
-):
+def test_real_council_explicit_ping_wakes_an_idle_peer(tmp_path, monkeypatch, engines):
     ready, release = threading.Event(), threading.Event()
 
     def before_reply(position):
@@ -856,7 +831,6 @@ def test_real_council_explicit_ping_wakes_an_idle_peer(
     with sdk_fixture(
         tmp_path,
         monkeypatch,
-        transport,
         council=True,
         tool_code="print('Council fixture')",
         before_reply=before_reply,
@@ -898,9 +872,8 @@ def test_real_council_explicit_ping_wakes_an_idle_peer(
         peer.delete()
 
 
-@pytest.mark.parametrize("transport", ["stdio", "http"])
 def test_real_council_reply_after_author_finishes_wakes_it(
-    tmp_path, monkeypatch, transport, engines
+    tmp_path, monkeypatch, engines
 ):
     author_ready, peer_ready = threading.Event(), threading.Event()
     release_author, release_peer = threading.Event(), threading.Event()
@@ -927,7 +900,6 @@ def test_real_council_reply_after_author_finishes_wakes_it(
     with sdk_fixture(
         tmp_path,
         monkeypatch,
-        transport,
         council=True,
         tool_code="print('Council fixture')",
         before_reply=before_reply,
@@ -970,8 +942,7 @@ def test_real_council_reply_after_author_finishes_wakes_it(
             peer.delete()
 
 
-@pytest.mark.parametrize("transport", ["stdio", "http"])
-def test_real_council_managed_child_wakes_once(tmp_path, monkeypatch, transport):
+def test_real_council_managed_child_wakes_once(tmp_path, monkeypatch):
     hold, ready, release = threading.Event(), threading.Event(), threading.Event()
 
     def before_reply(position):
@@ -993,7 +964,6 @@ def test_real_council_managed_child_wakes_once(tmp_path, monkeypatch, transport)
     with sdk_fixture(
         tmp_path,
         monkeypatch,
-        transport,
         council=True,
         subagents=True,
         before_reply=before_reply,
@@ -1056,7 +1026,7 @@ def test_real_council_managed_child_wakes_once(tmp_path, monkeypatch, transport)
 def test_real_gateway_watch_keeps_patch_before_close(
     tmp_path, monkeypatch, engines, flavor
 ):
-    with sdk_fixture(tmp_path, monkeypatch, "http", engines=engines) as (
+    with sdk_fixture(tmp_path, monkeypatch, engines=engines) as (
         client,
         work,
         _,
@@ -1105,7 +1075,7 @@ def test_real_gateway_watch_keeps_patch_before_close(
 def test_shortcuts_omit_optional_nulls_at_the_real_gateway(
     tmp_path, monkeypatch, engines
 ):
-    with sdk_fixture(tmp_path, monkeypatch, "http", engines=engines) as (
+    with sdk_fixture(tmp_path, monkeypatch, engines=engines) as (
         client,
         work,
         _,
@@ -1131,7 +1101,7 @@ def test_shortcuts_omit_optional_nulls_at_the_real_gateway(
 
 
 def test_attach_and_raw_events_use_protocol_24(tmp_path, monkeypatch, engines):
-    with sdk_fixture(tmp_path, monkeypatch, "http", engines=engines) as (
+    with sdk_fixture(tmp_path, monkeypatch, engines=engines) as (
         client,
         work,
         _,
@@ -1209,7 +1179,7 @@ def test_rejected_client_manifest_does_not_leave_a_session(
         """Read the fixture."""
 
     extension.tool(read, activity=vis.activity.Activity(label="Read"))
-    with sdk_fixture(tmp_path, monkeypatch, "http", engines=engines) as (
+    with sdk_fixture(tmp_path, monkeypatch, engines=engines) as (
         client,
         work,
         _,
@@ -1343,7 +1313,7 @@ async def _script_secrets(api, call, handle, work):
     assert await call(api.secrets.reveal, handle) is None
 
 
-async def _script_notify(api, call, session, flavor, transport):
+async def _script_notify(api, call, session, flavor):
     async def notices(stream):
         seen = {}
         for _ in range(30):
@@ -1358,12 +1328,11 @@ async def _script_notify(api, call, session, flavor, transport):
     for level in levels:
         await call(getattr(api.notify, level), f"SDK {level}")
     # The gateway sends held notices to the next live listener, not the replay log.
-    if transport == "http":
-        stream = session.events(reconnects=0, idle_timeout=5)
-        try:
-            assert await notices(stream) == {f"SDK {level}": level for level in levels}
-        finally:
-            await call(stream.close if flavor == "sync" else stream.aclose)
+    stream = session.events(reconnects=0, idle_timeout=5)
+    try:
+        assert await notices(stream) == {f"SDK {level}": level for level in levels}
+    finally:
+        await call(stream.close if flavor == "sync" else stream.aclose)
 
 
 async def _script_events(api, call, flavor):
@@ -1397,9 +1366,8 @@ async def _script_view(api, call):
     assert view.id not in {row.id for row in await call(api.View.list)}
 
 
-@pytest.mark.parametrize("transport", ["stdio", "http"])
 @pytest.mark.parametrize("flavor", ["sync", "async"])
-def test_real_script_sdk_families(tmp_path, monkeypatch, transport, flavor, engines):
+def test_real_script_sdk_families(tmp_path, monkeypatch, flavor, engines):
     @asynccontextmanager
     async def bind(client, session):
         if flavor == "sync":
@@ -1420,15 +1388,10 @@ def test_real_script_sdk_families(tmp_path, monkeypatch, transport, flavor, engi
         session = await call(api.Session.create, root=str(work))
 
         async def pending():
-            if reply_client is None:
-                # This process is private; a second task shares its pipe.
-                return await call(api.hitl.pending)
             with reply_client.bind(session=session.id):
                 return await asyncio.to_thread(hitl.pending)
 
         async def reply(request, values):
-            if reply_client is None:
-                return await call(request.reply, values)
             with reply_client.bind(session=session.id):
                 return await asyncio.to_thread(request.reply, values)
 
@@ -1440,36 +1403,16 @@ def test_real_script_sdk_families(tmp_path, monkeypatch, transport, flavor, engi
                 handle = await _script_input(api, call, pending, reply)
                 await _script_secrets(api, call, handle, work)
                 await _script_events(api, call, flavor)
-                await _script_notify(api, call, session, flavor, transport)
+                await _script_notify(api, call, session, flavor)
                 await _script_view(api, call)
         finally:
             await call(session.delete)
 
-    if flavor == "async" and transport == "stdio":
-
-        async def private_engine(command, work):
-            async with AsyncClient.stdio(
-                executable=command, root=work, startup_timeout=180
-            ) as client:
-                await exercise(client, work, None)
-
-        with sdk_fixture(tmp_path, monkeypatch, transport, engines=engines) as (
-            _,
-            work,
-            _,
-        ):
-            command = engine_command(monkeypatch, Path(os.environ["HOME"]))
-            asyncio.run(private_engine(command, work))
-        return
-
-    with sdk_fixture(tmp_path, monkeypatch, transport, engines=engines) as (
+    with sdk_fixture(tmp_path, monkeypatch, engines=engines) as (
         client,
         work,
         _,
     ):
-        if transport == "stdio":
-            asyncio.run(exercise(client, work, None))
-            return
         url = client._backend._url
         if flavor == "sync":
             with (

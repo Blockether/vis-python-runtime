@@ -356,9 +356,7 @@ class _Agent(Generic[_Client, _Session]):
             tools = list(tools)
             if not all(isinstance(name, str) for name in tools):
                 raise TypeError("tools must be an iterable of tool names")
-        self.client = (
-            client if client is not None else self._client_class.stdio(root=project)
-        )
+        self.client = client if client is not None else self._client_class.local()
         options = self.client._backend.session_options(project)
         self.project: str = options["root"]
         self._options: dict[str, JSONValue] = {"root": self.project}
@@ -396,7 +394,7 @@ class _Agent(Generic[_Client, _Session]):
 
 
 class Agent(_Agent[Client, Session]):
-    """Run requests in one session. The default agent owns a private process."""
+    """Run requests in one session. Without a client, it uses `Client.local()`."""
 
     _client_class = Client
 

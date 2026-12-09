@@ -1,12 +1,9 @@
-"""Check session creation, listing, and snapshots on both script transports."""
+"""Check session creation, listing, and snapshots over HTTP."""
 
 import asyncio
-import base64
 import hashlib
 import io
 import json
-import subprocess
-import sys
 import threading
 from urllib.parse import parse_qs, urlsplit
 
@@ -18,12 +15,10 @@ from blockether.vis import (
     Client,
     Extension,
     Session,
-    View,
     _contracts,
     aio,
     errors,
     types,
-    ui,
 )
 from blockether.vis.activity import Activity
 from jsonschema import validate
@@ -32,11 +27,7 @@ from test_client import compatible, endpoint
 
 _SNAPSHOT = b"VISSNAP\0\xff\x04\x00"
 _SESSION_PATH = "/v1/sessions"
-_SCHEMA = json.loads(
-    (
-        CONTRACT / "schema/gateway.json"
-    ).read_text()
-)["$defs"]
+_SCHEMA = json.loads((CONTRACT / "schema/gateway.json").read_text())["$defs"]
 _TURN = {
     "turn_id": "turn",
     "session_id": "one",
@@ -86,26 +77,6 @@ def _respond(method, path, body):
     return compatible(method, path, body)
 
 
-def _stdio(responder) -> None:
-    handshake = _SCHEMA["handshake"]["properties"]
-    print(json.dumps({"protocol": handshake["protocol"]["const"]}), flush=True)
-    for line in sys.stdin:
-        frame = json.loads(line)
-        path = frame["route"]
-        if frame.get("query"):
-            path += "?" + frame["query"]
-        status, value, *media = responder(
-            frame["method"], path, json.dumps(frame.get("body")).encode()
-        )
-        headers = {"content-type": media[0]} if media else {}
-        data = value if isinstance(value, bytes) else json.dumps(value).encode()
-        content = base64.b64encode(data).decode()
-        print(
-            json.dumps({"status": status, "headers": headers, "content": content}),
-            flush=True,
-        )
-
-
 def _exercise(client):
     with client:
         with pytest.raises(errors.GatewayError, match="invalid-request"):
@@ -142,9 +113,8 @@ async def _aexercise(client):
         assert types.final_answer(turn) == "First paragraph\n\nSecond paragraph"
 
 
-@pytest.mark.parametrize("transport", ["http", "stdio"])
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
-def test_session_create_list_and_export(transport, is_async, tmp_path):
+def test_session_create_list_and_export(is_async):
     sdk = AsyncClient if is_async else Client
 
     def exercise(client):
@@ -153,11 +123,8 @@ def test_session_create_list_and_export(transport, is_async, tmp_path):
         else:
             _exercise(client)
 
-    if transport == "http":
-        with endpoint(_respond) as (url, _):
-            exercise(sdk.gateway(url))
-    else:
-        exercise(sdk.stdio(executable=[sys.executable, __file__], root=tmp_path))
+    with endpoint(_respond) as (url, _):
+        exercise(sdk.gateway(url))
 
 
 def _older_gateway(method, path, body):
@@ -171,10 +138,9 @@ def _older_gateway(method, path, body):
     return result or (404, {})
 
 
-@pytest.mark.parametrize("transport", ["http", "stdio"])
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
 def test_older_gateway_refuses_client_extensions_before_posting_a_session(
-    transport, is_async, tmp_path
+    is_async, tmp_path
 ):
     extension = Extension("application", description="Read the application state.")
 
@@ -210,17 +176,11 @@ def test_older_gateway_refuses_client_extensions_before_posting_a_session(
         else:
             exercise(client)
 
-    if transport == "http":
-        with endpoint(_older_gateway) as (url, calls):
-            run(sdk.gateway(url))
-        assert [
-            path
-            for method, path, *_ in calls
-            if method == "POST" and path == _SESSION_PATH
-        ] == [_SESSION_PATH]
-    else:
-        executable = [sys.executable, __file__, "older"]
-        run(sdk.stdio(executable=executable, root=tmp_path))
+    with endpoint(_older_gateway) as (url, calls):
+        run(sdk.gateway(url))
+    assert [
+        path for method, path, *_ in calls if method == "POST" and path == _SESSION_PATH
+    ] == [_SESSION_PATH]
 
 
 def _callback_responder(operation):
@@ -295,12 +255,9 @@ def _callback_responder(operation):
     return respond
 
 
-@pytest.mark.parametrize("transport", ["http", "stdio"])
 @pytest.mark.parametrize("operation", ["read", "list", "events", "wait"])
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
-def test_session_requests_deliver_agent_callbacks(
-    transport, operation, is_async, tmp_path
-):
+def test_session_requests_deliver_agent_callbacks(operation, is_async, tmp_path):
     caller = threading.get_ident()
     calls = []
     extension = Extension("application", description="Read the application state.")
@@ -351,64 +308,9 @@ def test_session_requests_deliver_agent_callbacks(
             exercise(client)
 
     sdk = AsyncClient if is_async else Client
-    if transport == "http":
-        with endpoint(_callback_responder(operation)) as (url, _):
-            run(sdk.gateway(url))
-    else:
-        executable = [sys.executable, __file__, "callbacks", operation]
-        run(sdk.stdio(executable=executable, root=tmp_path))
+    with endpoint(_callback_responder(operation)) as (url, _):
+        run(sdk.gateway(url))
     assert calls == [caller]
-
-
-def test_sync_stdio_view_watches_while_agent_owns_callbacks(tmp_path):
-    delivered = threading.Event()
-    extension = Extension("application", description="Read the application state.")
-
-    @extension.tool(activity=Activity(label="Read state"))
-    def remember() -> str:
-        """Return the application state."""
-        return "ready"
-
-    executable = [sys.executable, __file__, "callbacks", "view"]
-    with Client.stdio(executable=executable, root=tmp_path) as client:
-        with Agent(tmp_path, client=client, extensions=[extension]) as agent:
-            with client.bind(session=agent.session.id):
-                View.open(
-                    "Jobs",
-                    ui.table("jobs", columns=[ui.table.column("name", "Name")]),
-                    on_event=lambda event: delivered.set(),
-                )
-                assert delivered.wait(2)
-
-
-def test_async_stdio_refuses_callback_on_another_thread(tmp_path):
-    calls = []
-    extension = Extension("application", description="Read the application state.")
-
-    @extension.tool(activity=Activity(label="Read state"))
-    async def remember() -> str:
-        """Return the application state."""
-        calls.append(threading.get_ident())
-        return "ready"
-
-    async def exercise():
-        executable = [sys.executable, __file__, "callbacks", "read"]
-        async with AsyncClient.stdio(executable=executable, root=tmp_path) as client:
-            async with AsyncAgent(
-                tmp_path, client=client, extensions=[extension]
-            ) as agent:
-                session = await agent.session
-
-                def read_elsewhere():
-                    return asyncio.run(session.read())
-
-                with pytest.raises(RuntimeError, match="calling thread"):
-                    await asyncio.to_thread(read_elsewhere)
-                assert calls == []
-                assert (await session.read()).title == "Ready"
-                assert calls == [threading.get_ident()]
-
-    asyncio.run(exercise())
 
 
 def test_final_answer_without_answer():
@@ -517,44 +419,3 @@ def test_post_decision_model_streams_content(is_async):
     assert headers["Transfer-Encoding"] == "chunked"
     assert headers["X-Content-SHA256"] == digest
     assert len(reads) > 2
-
-
-@pytest.mark.parametrize("client_name", ["Client", "AsyncClient"])
-def test_cold_stdio_does_not_load_legacy_client(client_name, tmp_path):
-    source = """import asyncio
-import sys
-
-import blockether.vis
-
-client_type = getattr(blockether.vis, sys.argv[1])
-options = {"executable": [sys.executable, sys.argv[2]], "root": sys.argv[3]}
-
-async def connect():
-    async with client_type.stdio(**options):
-        assert await blockether.vis.aio.Session.list() == {"sessions": []}
-
-if client_type is blockether.vis.AsyncClient:
-    asyncio.run(connect())
-else:
-    with client_type.stdio(**options):
-        assert blockether.vis.Session.list() == {"sessions": []}
-
-assert "blockether.vis._outside" not in sys.modules
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", source, client_name, __file__, str(tmp_path)],
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-
-
-if __name__ == "__main__":
-    if "older" in sys.argv:
-        _stdio(_older_gateway)
-    else:
-        _stdio(
-            _callback_responder(sys.argv[2]) if "callbacks" in sys.argv else _respond
-        )

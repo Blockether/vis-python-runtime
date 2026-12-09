@@ -7,7 +7,6 @@ import json
 import subprocess
 import sys
 from dataclasses import dataclass
-from textwrap import dedent
 from typing import Annotated
 from urllib.parse import parse_qs, urlsplit
 
@@ -21,7 +20,6 @@ from blockether.vis import (
     Extension,
     activity,
     aio,
-    contracts,
     testing,
     tools,
     types,
@@ -361,7 +359,7 @@ def _read_rows(rows: _ToolRows) -> str:
     return rows.rows[-1].id
 
 
-@pytest.mark.parametrize("transport", ["local", "http", "stdio"])
+@pytest.mark.parametrize("transport", ["local", "http"])
 def test_tool_records_have_the_same_shape_on_each_backend(transport, tmp_path):
     def inspect_rows():
         value = tools.get("rows_source")()
@@ -417,39 +415,9 @@ def test_tool_records_have_the_same_shape_on_each_backend(transport, tmp_path):
             return 200, {"is_accepted": True}
         return responses.get((method, path), (404, {}))
 
-    if transport == "http":
-        with endpoint(respond) as (url, _), Client.gateway(url) as client:
-            with Agent(tmp_path, client=client, extensions=[ext]) as agent:
-                agent.run("Read rows")
-    else:
-        protocol = contracts.definition(
-            "gateway", "handshake", "properties", "protocol", "const"
-        )
-        code = dedent(f"""            import base64, json, sys
-            from pathlib import Path
-            print(json.dumps({{"protocol": {protocol!r}}}), flush=True)
-            receipt = Path({str(accepted)!r})
-            responses = {responses!r}
-            for line in sys.stdin:
-                request = json.loads(line)
-                route = request["route"].split("?", 1)[0]
-                if route.endswith("/client-calls"):
-                    status, data = 200, {{"calls": [] if receipt.exists() else [{call!r}]}}
-                elif route.endswith("/call/activity"):
-                    status, data = 200, {{"is_accepted": True}}
-                elif route.endswith("/call/result"):
-                    receipt.write_text(json.dumps(request["body"]))
-                    status, data = 200, {{"is_accepted": True}}
-                else:
-                    status, data = responses.get((request["method"], route), (404, {{}}))
-                content = base64.b64encode(json.dumps(data).encode()).decode()
-                print(json.dumps({{"status": status, "headers": {{}}, "content": content}}), flush=True)
-            """)
-        with Client.stdio(
-            executable=[sys.executable, "-c", code], root=tmp_path
-        ) as client:
-            with Agent(tmp_path, client=client, extensions=[ext]) as agent:
-                agent.run("Read rows")
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        with Agent(tmp_path, client=client, extensions=[ext]) as agent:
+            agent.run("Read rows")
     assert json.loads(accepted.read_text()) == receipt
 
 

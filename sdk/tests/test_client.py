@@ -648,11 +648,7 @@ def test_activity_stream_decoder_matches_the_shared_fixture():
 
     from blockether.vis._backend._streams import _ActivityStreamDecoder
 
-    fixture = json.loads(
-        (
-            CONTRACT / "fixtures/activity-stream.json"
-        ).read_text()
-    )
+    fixture = json.loads((CONTRACT / "fixtures/activity-stream.json").read_text())
     decoder = _ActivityStreamDecoder()
     assert [decoder(frame) for frame in fixture["frames"]] == fixture["events"]
 
@@ -2696,51 +2692,3 @@ def test_async_client_close_releases_a_reading_stream():
 
     with endpoint(respond) as (url, _):
         asyncio.run(exercise(url))
-
-
-def test_close_from_another_thread_stops_a_polling_stream_at_once(tmp_path):
-    # #485: closing a polling stream must interrupt its backoff, not wait for it.
-    import sys
-    from textwrap import dedent
-
-    protocol = _HANDSHAKE["protocol"]["const"]
-    code = dedent(f"""
-        import json, sys
-        import base64
-        print(json.dumps({{'protocol': {protocol!r}}}), flush=True)
-        for line in sys.stdin:
-            request = json.loads(line)
-            if request["method"] == "POST" and request["route"] == "/v1/clients":
-                reply = {{"client_id": "lease"}}
-            elif request["route"].endswith("/events-since"):
-                reply = {{"events": [], "cursor": 0}}
-            else:
-                reply = {{"is_released": True}}
-            content = base64.b64encode(json.dumps(reply).encode()).decode()
-            print(json.dumps({{"status": 200, "headers": {{}}, "content": content}}), flush=True)
-    """)
-    with Client.stdio(executable=[sys.executable, "-c", code], root=tmp_path) as client:
-        events = _session(client, "s").events()
-        closed = []
-        failures = []
-
-        def close():
-            closed.append(time.monotonic())
-            try:
-                events.close()
-            except Exception as error:
-                failures.append(error)
-                client.close()
-
-        timer = threading.Timer(2.0, close)
-        timer.start()
-        try:
-            assert list(events) == []
-        except TransportError:
-            if not failures:
-                raise
-        finally:
-            timer.cancel()
-            timer.join()
-        assert not failures, failures
-        assert time.monotonic() - closed[0] < 0.25

@@ -384,19 +384,13 @@ def test_callback_result_limit_counts_utf8_bytes_not_escaped_text(gateway):
 
 
 @pytest.mark.parametrize("extra", [0, 1])
-def test_callback_result_posts_the_same_bytes_checked_at_the_limit(
-    gateway, extra, monkeypatch
-):
-    from types import SimpleNamespace
-
+def test_callback_result_posts_the_same_bytes_checked_at_the_limit(gateway, extra):
     from blockether.vis import _contracts
-    from blockether.vis._backend._process import _Reply
-    from blockether.vis._backend.stdio import StdioBackend
 
     client, state, _ = gateway
     limit = _contracts.definition("gateway", "client_call_result")["x-vis-max-bytes"]
-    # Python and the JVM spell these floats differently. The HTTP entity and
-    # stdio frame must preserve the spelling the SDK checked.
+    # Python and the JVM spell these floats differently. The HTTP entity must
+    # preserve the spelling the SDK checked.
     raw = b'{"result":{"numbers":[' + b"1e-06," * 159_999 + b'1e-06],"pad":"'
     tail = b'"},"status":"success"}'
     expected = raw + b"x" * (limit - len(raw) - len(tail) + extra) + tail
@@ -415,24 +409,6 @@ def test_callback_result_posts_the_same_bytes_checked_at_the_limit(
             assert json.loads(actual)["status"] == "failure"
         else:
             assert actual == expected
-            backend = StdioBackend(name="test")
-            engine = backend._engine
-            monkeypatch.setattr(engine, "_process", SimpleNamespace(stdin=object()))
-            monkeypatch.setattr(engine, "connect", lambda: None)
-            frames = []
-
-            def capture(data, deadline):
-                frames.append(json.loads(data))
-                return _Reply(200, b"{}", {})
-
-            monkeypatch.setattr(engine, "_exchange_frame", capture)
-            backend._exchange_raw(
-                "POST",
-                "/v1/sessions/:sid/client-calls/:call_id/result",
-                path={"sid": sid, "call_id": "id"},
-                body=actual,
-            )
-            assert frames[0]["body_json"] == actual.decode("utf-8")
 
 
 def test_legacy_gateway_size_refusal_settles_without_running_callback_again(gateway):

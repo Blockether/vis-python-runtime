@@ -704,56 +704,6 @@ def test_extension_task_polls_on_the_background_host_door():
             _result(task)
 
 
-def test_task_observer_shares_framed_stdio_with_the_caller(tmp_path):
-    import sys
-    from textwrap import dedent
-
-    from blockether.vis._contracts import definition
-
-    hello = {
-        "protocol": definition("gateway", "handshake")["properties"]["protocol"][
-            "const"
-        ]
-    }
-    status = {
-        state: task_status("t1", state, {"session_id": "child", "status": state})
-        for state in ("running", "cancelled")
-    }
-    code = dedent(f"""
-        import base64, json, sys
-        print(json.dumps({hello!r}), flush=True)
-        state = "running"
-        for line in sys.stdin:
-            frame = json.loads(line)
-            route = frame["route"]
-            if route == "/v1/clients":
-                data = {{"client_id": "test-lease"}}
-            elif route.endswith("/council"):
-                data = {{"default_group_id": "G", "activation_id": "active"}}
-            elif route.endswith("/agents/run"):
-                data = [{{"task_id": "t1", "id": "a1", "session_id": "child"}}]
-            elif route.endswith("/tasks/t1/cancel"):
-                assert frame["method"] == "POST"
-                state = "cancelled"
-                data = {{"requested": True}}
-            elif route.endswith("/events-since"):
-                data = {{"cursor": int(state == "cancelled"), "events": [{{"type": "task.ended", "session_id": "leader", "seq": 1,
-                                     "task": {status!r}[state]["task"]}}] if state == "cancelled" else []}}
-            else:
-                assert route.endswith("/tasks/t1") and frame["method"] == "GET"
-                data = {status!r}[state]
-            content = base64.b64encode(json.dumps(data).encode()).decode()
-            print(json.dumps({{"status": 200, "headers": {{}}, "content": content}}), flush=True)
-        """)
-    with Client.stdio(executable=[sys.executable, "-c", code], root=tmp_path) as client:
-        (task,) = _team(client).run(["Check"])
-        assert task.record().status == "running"
-        assert task.cancel()
-        with pytest.raises(CancelledError):
-            _result(task)
-        assert task.record().status == "cancelled"
-
-
 def test_foreign_task_status_is_not_accepted_as_a_child_result():
 
     def respond(method, path, body):

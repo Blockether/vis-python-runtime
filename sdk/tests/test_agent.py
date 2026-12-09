@@ -122,7 +122,7 @@ def test_run_preserves_the_canonical_turn_record(gateway, status):
 def test_startup_failure_closes_owned_engine_and_prevents_reuse(
     gateway, monkeypatch, tmp_path, route
 ):
-    monkeypatch.setattr(Client, "stdio", lambda **options: gateway.client)
+    monkeypatch.setattr(Client, "local", lambda **options: gateway.client)
     gateway.failure = route
     agent = Agent(tmp_path)
     with pytest.raises(errors.GatewayError, match="startup-failed"):
@@ -137,7 +137,7 @@ def test_startup_failure_closes_owned_engine_and_prevents_reuse(
 
 
 def test_close_without_start_and_body_exception(gateway, monkeypatch, tmp_path):
-    monkeypatch.setattr(Client, "stdio", lambda **options: gateway.client)
+    monkeypatch.setattr(Client, "local", lambda **options: gateway.client)
     agent = Agent(tmp_path)
     agent.close()
     agent.close()
@@ -168,7 +168,9 @@ def test_project_must_be_an_existing_directory(tmp_path):
 
 
 def test_missing_launcher_has_no_surviving_process(tmp_path):
-    client = Client.stdio(root=tmp_path, executable=str(tmp_path / "missing"))
+    client = Client.local(
+        home=tmp_path / "service", executable=str(tmp_path / "missing")
+    )
     with client.bind():
         with pytest.raises(errors.TransportError):
             with Agent(tmp_path, client=client):
@@ -262,7 +264,7 @@ def test_shared_layer_keeps_distinct_agents_alive(gateway):
 
 
 def test_local_layer_is_borrowed_too(tmp_path, monkeypatch):
-    client = Client.stdio(root=tmp_path)
+    client = Client.local(home=tmp_path / "service")
     close_calls = []
     close = client.close
     monkeypatch.setattr(client, "close", lambda: close_calls.append(True))

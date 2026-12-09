@@ -103,7 +103,7 @@ def _folder(home: str | os.PathLike[str] | None) -> Path:
 
 
 def _resolve(executable: str | os.PathLike[str] | Sequence[str]) -> list[str]:
-    """Return the engine argv, with the same resolution and download as `Client.stdio()`."""
+    """Return the engine argv, resolved and downloaded when missing."""
     command = (
         [os.fspath(executable)]
         if isinstance(executable, (str, os.PathLike))

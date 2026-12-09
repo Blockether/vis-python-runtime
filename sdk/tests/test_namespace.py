@@ -35,7 +35,7 @@ import blockether.vis
 assert 'blockether.vis._outside' not in sys.modules
 from blockether.vis import AsyncClient, Client, Extension, Session, state
 from blockether.vis.types import Event, Response, Turn
-assert callable(Client.stdio) and callable(AsyncClient.gateway)
+assert callable(Client.local) and callable(AsyncClient.gateway)
 assert callable(Session.get) and callable(state.get)
 assert callable(Extension) and callable(Event.from_wire)
 assert callable(Response) and callable(Turn)

@@ -95,7 +95,7 @@ def request(frame: str) -> Never:
     """Refuse session requests, including child creation, without a Vis host."""
     raise Refused(
         "Session and Council need a Vis client. Outside an extension, use "
-        "Client.gateway(), Client.stdio(), or Client.local()."
+        "Client.gateway() or Client.local()."
     )
 
 

@@ -6,7 +6,6 @@ import subprocess
 import sys
 import threading
 import time
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -26,7 +25,6 @@ from blockether.vis._backend.gateway import _LEASE_POLICY
 from local_http import LocalHTTPServer
 from test_client import endpoint
 from test_client_v08 import _respond
-from test_local import _PROTOCOL
 
 
 @pytest.mark.parametrize("name", sorted(_MODULES))
@@ -427,77 +425,6 @@ def test_async_speech_returns_binary_audio_after_the_job() -> None:
     assert len(requests) == 3
 
 
-def test_async_stdio_routes_late_replies_and_cancels_only_the_selected_request(
-    tmp_path: Path,
-) -> None:
-    entered = tmp_path / "entered"
-    code = f"""
-import base64, json, os, pathlib, sys
-print(json.dumps({{'protocol': {_PROTOCOL!r}, 'multiplex': True}}), flush=True)
-
-def reply(frame, body):
-    content = base64.b64encode(json.dumps(body).encode()).decode()
-    envelope = {{'status': 200, 'content': content}}
-    if 'id' in frame:
-        envelope['id'] = frame['id']
-    print(json.dumps(envelope), flush=True)
-
-held = None
-cancelled = False
-for line in sys.stdin:
-    frame = json.loads(line)
-    if 'cancel' in frame:
-        assert held is not None and frame['cancel'] == held['id']
-        cancelled = True
-        reply(held, {{'id': 'late'}})
-        continue
-    route = frame['route']
-    if route == '/v1/clients':
-        assert frame['body'] == {{'name': 'test-script', 'kind': 'python-sdk', 'pid': os.getppid()}}
-        reply(frame, {{'client_id': 'lease'}})
-    else:
-        assert frame['headers']['x-vis-client-id'] == 'lease'
-        name = route.rsplit('/', 1)[-1]
-        if name == 'block':
-            held = frame
-            pathlib.Path({str(entered)!r}).touch()
-            continue
-        if name == 'after':
-            assert cancelled
-        reply(frame, {{'id': name}})
-"""
-
-    async def exercise() -> None:
-        async with AsyncClient.stdio(
-            name="test-script", executable=[sys.executable, "-c", code], root=tmp_path
-        ) as client:
-            assert (await aio.Session.get("first")).id == "first"
-            process = client._backend._engine._process
-            call = asyncio.create_task(aio.Session.get("block"))
-            deadline = time.monotonic() + 2
-            while not entered.exists() and time.monotonic() < deadline:
-                await asyncio.sleep(0.01)
-            assert entered.exists()
-            try:
-                assert (
-                    await asyncio.wait_for(aio.Session.get("parallel"), 1)
-                ).id == "parallel"
-                assert not call.done()
-                call.cancel()
-                with pytest.raises(asyncio.CancelledError):
-                    await asyncio.wait_for(call, 1)
-                assert process.poll() is None
-                assert (
-                    await asyncio.wait_for(aio.Session.get("after"), 1)
-                ).id == "after"
-            finally:
-                call.cancel()
-                await asyncio.gather(call, return_exceptions=True)
-        assert process.poll() is not None
-
-    asyncio.run(exercise())
-
-
 @pytest.mark.parametrize("close_client", [False, True], ids=["stream", "client"])
 def test_async_signal_close_during_read_is_eof(close_client: bool) -> None:
     entered = threading.Event()
@@ -565,8 +492,7 @@ def test_async_run_in_thread_copies_context_without_blocking_the_loop() -> None:
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("transport", ["stdio", "local"])
-def test_real_async_cancel_and_close(tmp_path, monkeypatch, transport) -> None:
+def test_real_async_cancel_and_close(tmp_path, monkeypatch) -> None:
     from sdk_fixture import engine_command
 
     home = tmp_path / "home"
@@ -599,102 +525,38 @@ def test_real_async_cancel_and_close(tmp_path, monkeypatch, transport) -> None:
     work = tmp_path / "project"
     work.mkdir()
     options = {"executable": command, "startup_timeout": 180}
-    client = (
-        AsyncClient.stdio(root=work, **options)
-        if transport == "stdio"
-        else AsyncClient.local(home=tmp_path / "service", **options)
-    )
+    client = AsyncClient.local(home=tmp_path / "service", **options)
 
     async def exercise() -> None:
         async with client:
             session = await aio.Session.create(title="Concurrent polls", root=str(work))
             async with client.bind(session=session):
-                if transport == "stdio":
-                    backend = client._backend
-                    request = backend.arequest
-                    target = ""
-                    entered = asyncio.Event()
+                entered = asyncio.Event()
 
-                    async def observe(method, route, **options):
-                        if method == "GET" and route.endswith(target):
-                            entered.set()
-                        return await request(method, route, **options)
+                async def received(response):
+                    if response.request.url.path == "/v1/events":
+                        entered.set()
 
-                    monkeypatch.setattr(backend, "arequest", observe)
-
-                    async def cancel(suffix, read):
-                        nonlocal target
-                        target = suffix
-                        entered.clear()
-                        waiter = asyncio.create_task(read)
-                        observed = asyncio.create_task(entered.wait())
-                        try:
-                            done, _ = await asyncio.wait(
-                                (waiter, observed),
-                                timeout=3,
-                                return_when=asyncio.FIRST_COMPLETED,
-                            )
-                            if waiter in done:
-                                pytest.fail(
-                                    f"{suffix} ended before cancellation: {waiter.result()!r}"
-                                )
-                            assert observed in done, f"no request to {suffix}"
-                            waiter.cancel()
-                            with pytest.raises(asyncio.CancelledError):
-                                await asyncio.wait_for(waiter, 2)
-                            assert (await aio.Session.get(session.id)).id == session.id
-                        finally:
-                            waiter.cancel()
-                            observed.cancel()
-                            await asyncio.gather(
-                                waiter, observed, return_exceptions=True
-                            )
-
-                    shell = aio.Bash("sleep 5")
-                    await cancel("/bash/:bash-id", shell.wait())
-                    stream = aio.events.subscribe("quiet", scope="global")
-                    await cancel("/subscriptions/:subscription-id", anext(stream))
-                    assert await anext(stream, None) is None
-                    view = await aio.View.open(
-                        "Quiet view", ui.status("phase", "Ready")
-                    )
-                    try:
-                        await cancel("/:watch-id", view.changed())
-                    finally:
-                        await view.close()
-                    stream = session.events()
-                    await cancel("/events-since", anext(stream))
+                client._backend._pool.event_hooks["response"].append(received)
+                stream = session.events()
+                reader = asyncio.create_task(anext(stream))
+                try:
+                    await asyncio.wait_for(entered.wait(), 3)
+                    reader.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await reader
+                finally:
+                    reader.cancel()
+                    await asyncio.gather(reader, return_exceptions=True)
                     await stream.aclose()
-                else:
-                    entered = asyncio.Event()
-
-                    async def received(response):
-                        if response.request.url.path == "/v1/events":
-                            entered.set()
-
-                    client._backend._pool.event_hooks["response"].append(received)
-                    stream = session.events()
-                    reader = asyncio.create_task(anext(stream))
-                    try:
-                        await asyncio.wait_for(entered.wait(), 3)
-                        reader.cancel()
-                        with pytest.raises(asyncio.CancelledError):
-                            await reader
-                    finally:
-                        reader.cancel()
-                        await asyncio.gather(reader, return_exceptions=True)
-                        await stream.aclose()
             from blockether.vis._backend._service import _alive, _folder, _read
 
-            record = (
-                _read(_folder(tmp_path / "service")) if transport == "local" else None
-            )
+            record = _read(_folder(tmp_path / "service"))
             start = time.monotonic()
             await client.close()
-            if transport == "local":
-                assert record is not None
-                while _alive(record["pid"]):
-                    assert time.monotonic() - start < 6, "gateway still running"
-                    await asyncio.sleep(0.05)
+            assert record is not None
+            while _alive(record["pid"]):
+                assert time.monotonic() - start < 6, "gateway still running"
+                await asyncio.sleep(0.05)
 
     asyncio.run(exercise())

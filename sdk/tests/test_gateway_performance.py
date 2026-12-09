@@ -185,7 +185,6 @@ def test_jvm_gateway_repeated_sessions(tmp_path, monkeypatch):
     with sdk_fixture(
         tmp_path,
         monkeypatch,
-        "http",
         tool_code=tool_code,
         on_process=processes.append,
     ) as (client, work, requests):

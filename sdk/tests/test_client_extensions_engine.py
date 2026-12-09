@@ -1,4 +1,4 @@
-"""Application callback identity, discovery and lifecycle through real SDK transports.
+"""Application callback identity, discovery and lifecycle through a real SDK gateway.
 
 These use the existing isolated engine and deterministic model fixture. Set
 VIS_TEST_LOCAL_COMMAND to a matching built engine; no paid model calls are made.
@@ -8,7 +8,6 @@ import os
 import threading
 from dataclasses import dataclass
 
-import pytest
 from blockether.vis import Agent, Extension, Session
 from blockether.vis.activity import Activity, ActivityPresentation
 from test_engine import activity_rows, sdk_fixture
@@ -42,9 +41,8 @@ def tool_output(requests):
     )
 
 
-@pytest.mark.parametrize("transport", ["http", "stdio"])
 def test_application_extensions_identity_activity_and_session_lifetime(
-    tmp_path, monkeypatch, transport
+    tmp_path, monkeypatch
 ):
     calls, phases = [], []
     owner_thread = threading.get_ident()
@@ -124,7 +122,7 @@ def test_application_extensions_identity_activity_and_session_lifetime(
         Counter.increment
     )
     methods.expose(counter, name="counter")
-    with sdk_fixture(tmp_path, monkeypatch, transport, tool_code=CALLBACK_CODE) as (
+    with sdk_fixture(tmp_path, monkeypatch, tool_code=CALLBACK_CODE) as (
         client,
         work,
         requests,
@@ -205,9 +203,8 @@ def test_application_extensions_identity_activity_and_session_lifetime(
         assert len(calls) == 2 and counter._value == 4
 
 
-@pytest.mark.parametrize("transport", ["http", "stdio"])
 def test_cancelled_turn_does_not_reexecute_a_late_application_result(
-    tmp_path, monkeypatch, transport
+    tmp_path, monkeypatch
 ):
     pending = {}
     executions = []
@@ -227,7 +224,6 @@ def test_cancelled_turn_does_not_reexecute_a_late_application_result(
     with sdk_fixture(
         tmp_path,
         monkeypatch,
-        transport,
         tool_code="print(await cancel_from_application())",
     ) as (client, work, _):
         with Agent(work, client=client, extensions=[extension]) as agent:

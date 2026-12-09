@@ -439,10 +439,7 @@ print("OPEN_VALUE", await lookup("open"))
 """
 
 
-@pytest.mark.parametrize("transport", ["http", "stdio"])
-def test_application_gate_denies_one_tool_call_end_to_end(
-    tmp_path, monkeypatch, transport
-):
+def test_application_gate_denies_one_tool_call_end_to_end(tmp_path, monkeypatch):
     from test_client_extensions_engine import tool_output
     from test_engine import sdk_fixture
 
@@ -459,7 +456,7 @@ def test_application_gate_denies_one_tool_call_end_to_end(
 
     gated = extension(lookup)
     gated.hook(when="before", op="app/lookup")(guard)
-    with sdk_fixture(tmp_path, monkeypatch, transport, tool_code=GATE_CODE) as (
+    with sdk_fixture(tmp_path, monkeypatch, tool_code=GATE_CODE) as (
         client,
         work,
         requests,

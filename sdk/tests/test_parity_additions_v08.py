@@ -3,7 +3,6 @@
 import asyncio
 import base64
 import json
-import sys
 
 import pytest
 from blockether.vis import (
@@ -59,39 +58,6 @@ def test_bound_routes_and_gateway_owner(is_async):
     assert json.loads(registration)["name"] == "reporter"
     with pytest.raises(errors.NotBound):
         context.routes()
-
-
-@pytest.mark.parametrize("is_async", [False, True])
-def test_bound_routes_over_stdio(tmp_path, is_async):
-    from blockether.vis import contracts
-
-    protocol = contracts.definition(
-        "gateway", "handshake", "properties", "protocol", "const"
-    )
-    code = f"""
-import base64, json, sys
-print(json.dumps({{'protocol': {protocol!r}}}), flush=True)
-for line in sys.stdin:
-    frame = json.loads(line)
-    if frame['route'] == '/v1/clients':
-        answer = {{'client_id': 'lease'}}
-    else:
-        answer = {{'id': frame['route'].rsplit('/', 1)[-1]}}
-    content = base64.b64encode(json.dumps(answer).encode()).decode()
-    print(json.dumps({{'status': 200, 'content': content}}), flush=True)
-"""
-    command = [sys.executable, "-c", code]
-
-    async def run_async():
-        async with AsyncClient.stdio(executable=command, root=tmp_path):
-            return await aio.context.routes().get_session("one")
-
-    if is_async:
-        answer = asyncio.run(run_async())
-    else:
-        with Client.stdio(executable=command, root=tmp_path):
-            answer = context.routes().get_session("one")
-    assert answer["id"] == "one"
 
 
 @pytest.mark.parametrize("is_async", [False, True])

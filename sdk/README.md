@@ -23,12 +23,11 @@ with Agent(project=".") as agent:
     print(result["status"])
 ```
 
-The SDK starts a private Vis process with a temporary session database and removes both
-when the block ends. Tasks can incur provider charges and can change project files. To
-choose the executable or share one process between agents, use `Client.local()`. See the
-[stdio guide](https://vis.blockether.com/python-sdk.html#let-your-program-own-a-private-agent).
+The SDK starts or reuses a shared local Vis gateway (`Client.local()`) and stops it when
+the last program closes. Tasks can incur provider charges and can change project files.
+See [run a local agent](https://vis.blockether.com/python-sdk.html#run-a-local-agent).
 The first run with a new engine copy can take more than one minute. See
-[the first start of a private agent](https://vis.blockether.com/python-sdk.html#the-first-start-of-a-private-agent).
+[the first start of a local agent](https://vis.blockether.com/python-sdk.html#the-first-start-of-a-local-agent).
 
 - [Python SDK guide](https://vis.blockether.com/python-sdk.html) — run a local
   agent, continue a conversation or connect to a shared gateway.

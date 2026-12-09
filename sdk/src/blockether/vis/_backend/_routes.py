@@ -47,7 +47,6 @@ from blockether.vis._wire import to_wire
 if TYPE_CHECKING:
     from blockether.vis._backend._route_methods import AsyncRoutes, Routes
     from blockether.vis._backend.gateway import GatewayBackend
-    from blockether.vis._backend.stdio import StdioBackend
     from blockether.vis._client import _ViewStop
 
 
@@ -1156,7 +1155,10 @@ class RouteBackend:
         owner = _TaskOwner(self, route.path_params["sid"])
         if op == "Council.run":
             return _run(
-                owner, raw, len(route.body["tasks"]), is_async=self._call_owned_task_observer
+                owner,
+                raw,
+                len(route.body["tasks"]),
+                is_async=self._call_owned_task_observer,
             )
         watch = _watch(owner, raw, is_async=self._call_owned_task_observer)
         if "value" in raw:
@@ -1558,7 +1560,7 @@ class RouteBackend:
             from blockether.vis._client import _close_view
 
             _close_view(
-                cast("GatewayBackend | StdioBackend", self),
+                cast("GatewayBackend", self),
                 route.path_params["view-id"],
             )
         return result
@@ -1658,7 +1660,7 @@ class RouteBackend:
             from blockether.vis._client import _aclose_view
 
             await _aclose_view(
-                cast("GatewayBackend | StdioBackend", self),
+                cast("GatewayBackend", self),
                 route.path_params["view-id"],
             )
         return result

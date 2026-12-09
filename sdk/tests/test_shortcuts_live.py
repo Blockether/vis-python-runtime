@@ -92,16 +92,12 @@ def test_swift_shortcut_actions_against_a_real_gateway(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("JAVA_TOOL_OPTIONS", f"-Duser.home={home}")
     monkeypatch.delenv("VIS_GATEWAY_URL", raising=False)
-    protocol = json.loads(
-        (
-            CONTRACT / "schema/gateway.json"
-        ).read_text()
-    )["$defs"]["handshake"]["properties"]["protocol"]["const"]
+    protocol = json.loads((CONTRACT / "schema/gateway.json").read_text())["$defs"][
+        "handshake"
+    ]["properties"]["protocol"]["const"]
     with scripted_model() as model_url:
         (extensions / "provider.py").write_text(
             PROVIDER_EXTENSION.replace("__MODEL_URL__", repr(model_url))
-            .replace("__MANAGED__", repr(True))
-            .replace("__CREDENTIAL_HEADERS__", repr(None))
         )
         (config / "config.yml").write_text(
             json.dumps(
@@ -116,7 +112,7 @@ def test_swift_shortcut_actions_against_a_real_gateway(tmp_path, monkeypatch):
         command = shlex.split(raw)
         if len(command) == 1:
             command.append(f"-Duser.home={home}")
-        with real_client("http", command, work) as client:
+        with real_client(command, work) as client:
             env = {
                 **os.environ,
                 "VIS_SHORTCUTS_LIVE_URL": client._backend._url,

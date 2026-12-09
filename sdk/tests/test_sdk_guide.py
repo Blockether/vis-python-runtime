@@ -9,7 +9,6 @@ import subprocess
 import sys
 import textwrap
 import time
-from contextvars import Context
 from pathlib import Path
 from types import ModuleType
 from urllib.parse import parse_qs, urlsplit
@@ -183,8 +182,7 @@ def test_local_recipe_uses_default_project_and_closes_its_engine(
     url, calls, _, _ = gateway
     monkeypatch.chdir(tmp_path)
 
-    def local_engine(*, root):
-        assert root == "."
+    def local_engine(**_):
         client = Client.gateway(url)
         monkeypatch.setattr(
             client._backend,
@@ -193,7 +191,7 @@ def test_local_recipe_uses_default_project_and_closes_its_engine(
         )
         return client
 
-    monkeypatch.setattr(Client, "stdio", staticmethod(local_engine))
+    monkeypatch.setattr(Client, "local", staticmethod(local_engine))
     recipe("local_task").main()
     assert "Status: completed" in capsys.readouterr().out
     assert calls[-1][:2] == ("DELETE", "/v1/clients/sdk-lease")
@@ -304,30 +302,13 @@ def test_async_recipe_returns_the_end_of_its_turn_or_none_when_quiet(recipe):
         asyncio.run(check(url))
 
 
-@pytest.mark.parametrize("transport", ["http", "stdio"])
-def test_recipes_complete_against_real_engine(
-    recipe, tmp_path, monkeypatch, capsys, transport
-):
+def test_recipes_complete_against_real_engine(recipe, tmp_path, monkeypatch, capsys):
     with sdk_fixture(
-        tmp_path, monkeypatch, transport, tool_code='print("Guide tool completed")'
+        tmp_path, monkeypatch, tool_code='print("Guide tool completed")'
     ) as (client, work, requests):
         monkeypatch.chdir(work)
-        if transport == "http":
-            connection_environment(monkeypatch, client, work)
-            recipe("gateway_task").main()
-        else:
-            stdio = Client.stdio
-            with monkeypatch.context() as local_patch:
-                local_patch.setattr(
-                    Client,
-                    "stdio",
-                    staticmethod(
-                        lambda **opts: stdio(
-                            executable=client._backend._engine._command, **opts
-                        )
-                    ),
-                )
-                Context().run(recipe("local_task").main)
+        connection_environment(monkeypatch, client, work)
+        recipe("gateway_task").main()
         with Agent(work, client=client) as agent:
             session_id = agent.session.id
             first = agent.run("Run the guide fixture.")
@@ -339,24 +320,16 @@ def test_recipes_complete_against_real_engine(
                 "SDK flow completed"
                 in agent.session.transcript(format="md").content.decode()
             )
-            if transport == "stdio":
-                borrowed_process = agent.client._backend._engine._process
-        if transport == "http":
-            # Closing Agent must leave the existing gateway and saved session usable.
-            with Client.gateway(client._backend._url, token=client._backend._token):
-                saved = Session.get(session_id)
-                assert (
-                    "SDK flow completed"
-                    in saved.transcript(format="md").content.decode()
-                )
-                assert (
-                    saved.send("Continue after Agent closed.").wait(timeout=60)[
-                        "status"
-                    ]
-                    == "completed"
-                )
-        else:
-            assert borrowed_process.poll() is None
+        # Closing Agent must leave the existing gateway and saved session usable.
+        with Client.gateway(client._backend._url, token=client._backend._token):
+            saved = Session.get(session_id)
+            assert (
+                "SDK flow completed" in saved.transcript(format="md").content.decode()
+            )
+            assert (
+                saved.send("Continue after Agent closed.").wait(timeout=60)["status"]
+                == "completed"
+            )
         output = capsys.readouterr().out
         assert "Status: completed" in output
         assert "SDK flow completed" in output
@@ -396,10 +369,7 @@ def test_capability_recipe_declares_local_function_and_activity(recipe):
         assert module.quote_activity(phase=phase, result=None) is None
 
 
-@pytest.mark.parametrize("transport", ["http", "stdio"])
-def test_capability_recipe_runs_in_application(
-    recipe, tmp_path, monkeypatch, capsys, transport
-):
+def test_capability_recipe_runs_in_application(recipe, tmp_path, monkeypatch, capsys):
     code = """
 print(apropos(r"^delivery_quote$"))
 print(doc("delivery_quote"))
@@ -409,7 +379,7 @@ try:
 except Exception as error:
     print("INVALID_WEIGHT", "positive" in str(error))
 """
-    with sdk_fixture(tmp_path, monkeypatch, transport, tool_code=code) as (
+    with sdk_fixture(tmp_path, monkeypatch, tool_code=code) as (
         client,
         work,
         requests,
@@ -473,46 +443,27 @@ def live_project(tmp_path, monkeypatch):
     return work, shlex.split(os.environ["VIS_TEST_LOCAL_COMMAND"]), state
 
 
-@pytest.mark.parametrize("transport", ["http", "stdio"])
-def test_live_python_recipes(recipe, live_project, monkeypatch, capsys, transport):
+def test_live_python_recipes(recipe, live_project, monkeypatch, capsys):
     work, command, state = live_project
     monkeypatch.chdir(work)
     before = (work / "README.md").read_bytes()
-    if transport == "stdio":
-        # Execute the literal default launcher + project recipe, not an Agent double.
-        assert len(command) == 1, (
-            "the live quickstart test needs one installed launcher path"
-        )
-        monkeypatch.setenv(
-            "PATH", str(Path(command[0]).parent) + os.pathsep + os.environ["PATH"]
-        )
-        recipe("local_task").main()
-        with Agent() as agent:
+    with real_client(command, state) as client:
+        connection_environment(monkeypatch, client, work)
+        recipe("gateway_task").main()
+        with Agent(work, client=client) as agent:
             turn = agent.send(
                 "Use Python to compute 7 * 6. Print the result, then reply SDK_GUIDE_OK 42. Do not read or change files."
             )
             result = recipe("progress").watch_turn(agent.session, turn)
             assert result["status"] == "completed"
             assert "SDK_GUIDE_OK 42" in json.dumps(result["content"])
-    else:
-        with real_client("http", command, state) as client:
-            connection_environment(monkeypatch, client, work)
-            recipe("gateway_task").main()
-            with Agent(work, client=client) as agent:
-                turn = agent.send(
-                    "Use Python to compute 7 * 6. Print the result, then reply SDK_GUIDE_OK 42. Do not read or change files."
-                )
-                result = recipe("progress").watch_turn(agent.session, turn)
-                assert result["status"] == "completed"
-                assert "SDK_GUIDE_OK 42" in json.dumps(result["content"])
     output = capsys.readouterr().out
     assert "Status: completed" in output
     assert "sdk-fixture-token" not in output
     assert (work / "README.md").read_bytes() == before
 
 
-@pytest.mark.parametrize("transport", ["http", "stdio"])
-def test_live_agent_repairs_python_project(live_project, monkeypatch, transport):
+def test_live_agent_repairs_python_project(live_project, monkeypatch):
     """Dogfood file inspection, editing and tests with a real provider, opt-in only."""
     work, command, state = live_project
     monkeypatch.chdir(work)
@@ -569,7 +520,7 @@ def test_live_agent_repairs_python_project(live_project, monkeypatch, transport)
         test_command, cwd=work, capture_output=True, text=True, timeout=15
     )
     assert baseline.returncode != 0 and "FAILED" in baseline.stderr
-    with real_client(transport, command, state):
+    with real_client(command, state):
         session = Session.create(root=str(work), channel="app")
         try:
             turn = session.send(
@@ -639,7 +590,6 @@ def test_native_guide_packages_and_runs(tmp_path, monkeypatch):
     with sdk_fixture(
         tmp_path / "execution",
         monkeypatch,
-        "stdio",
         tool_code='print("Packaged guide tool completed")',
     ) as (_, work, requests):
         turn = Session.create(root=str(work)).send("Run the packaged guide fixture.")

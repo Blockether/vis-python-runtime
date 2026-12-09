@@ -36,7 +36,6 @@ from blockether.vis._backend._routes import RouteRequest, _task_reader
 from blockether.vis._backend._service import _HOST, _Record, _targets
 from blockether.vis._backend._transport import Response, _duration
 from blockether.vis._backend.gateway import GatewayBackend
-from blockether.vis._backend.stdio import StdioBackend
 from blockether.vis._binding import Binding
 
 if TYPE_CHECKING:
@@ -151,7 +150,7 @@ class _ViewStop(threading.Event):
 
 
 def _watch_view(
-    backend: GatewayBackend | StdioBackend,
+    backend: GatewayBackend,
     route: RouteRequest,
     view: dict[str, Any],
     callback: _EventRelay,
@@ -376,7 +375,7 @@ async def _await_callback(awaitable: Awaitable[Any]) -> Any:
     return await awaitable
 
 
-def _close_view(backend: GatewayBackend | StdioBackend, ident: str) -> None:
+def _close_view(backend: GatewayBackend, ident: str) -> None:
     if (item := backend._views.pop(ident, None)) is not None:
         stop, thread = item
         stop.set()
@@ -385,7 +384,7 @@ def _close_view(backend: GatewayBackend | StdioBackend, ident: str) -> None:
             thread.join(timeout=min(0.5, backend.timeout))
 
 
-async def _aclose_view(backend: GatewayBackend | StdioBackend, ident: str) -> None:
+async def _aclose_view(backend: GatewayBackend, ident: str) -> None:
     if (item := backend._views.pop(ident, None)) is not None:
         stop, task = item
         stop.set()
@@ -398,7 +397,7 @@ async def _aclose_view(backend: GatewayBackend | StdioBackend, ident: str) -> No
 class _Client:
     _flavor: Literal["sync", "async"]
 
-    def __init__(self, backend: GatewayBackend | StdioBackend) -> None:
+    def __init__(self, backend: GatewayBackend) -> None:
         self._backend = backend
         backend._views = {}
         self._binding = _binding.Binding(backend, self._flavor, owner=backend.name)
@@ -445,27 +444,6 @@ class _Client:
         backend._local_service = service
         return cls(backend)
 
-    @classmethod
-    def stdio(
-        cls,
-        *,
-        name: str | None = None,
-        executable: str | PathLike[str] | Sequence[str] = "vis-agent",
-        root: str | PathLike[str] = ".",
-        timeout: float = 30,
-        startup_timeout: float = 120,
-    ) -> Self:
-        """Prepare a client that owns a private engine process."""
-        return cls(
-            StdioBackend(
-                name=_name(name),
-                executable=executable,
-                root=root,
-                timeout=timeout,
-                startup_timeout=startup_timeout,
-            )
-        )
-
     def _narrow(self, session: Any, extension: Any) -> Binding:
         active = _binding.current.get()
         current = (
@@ -507,7 +485,7 @@ class Client(_Client):
 
     _flavor = "sync"
 
-    def __init__(self, backend: GatewayBackend | StdioBackend) -> None:
+    def __init__(self, backend: GatewayBackend) -> None:
         super().__init__(backend)
         self.routes: Routes = Routes(self)
         backend._sdk_routes = self.routes
@@ -579,7 +557,7 @@ class AsyncClient(_Client):
 
     _flavor = "async"
 
-    def __init__(self, backend: GatewayBackend | StdioBackend) -> None:
+    def __init__(self, backend: GatewayBackend) -> None:
         super().__init__(backend)
         self.routes: AsyncRoutes = AsyncRoutes(self)
         backend._sdk_routes = self.routes

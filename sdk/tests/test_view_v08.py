@@ -3,7 +3,6 @@
 import asyncio
 import inspect
 import json
-import sys
 import threading
 from urllib.parse import parse_qs, urlsplit
 
@@ -12,7 +11,6 @@ from blockether.vis import AsyncClient, Client, View, aio, errors, testing, ui
 from blockether.vis._contracts import validate
 from test_client import endpoint
 from test_client_v08 import _respond
-from test_local import _PROTOCOL
 
 ROOT = "/v1/sessions/one/views/live"
 VALIDATE = {
@@ -77,51 +75,28 @@ def _answer(method, path, body, view):
     return None
 
 
-@pytest.fixture(params=["http", "stdio"])
-def connect(request, tmp_path):
-    if request.param == "http":
-        view = {}
-        changed = threading.Event()
+@pytest.fixture
+def connect():
+    view = {}
+    changed = threading.Event()
 
-        def response(method, path, body):
-            if path == ROOT + "/view/events?after=0&include_validations=true":
+    def response(method, path, body):
+        if path == ROOT + "/view/events?after=0&include_validations=true":
 
-                def stream(out):
-                    if changed.wait(2):
-                        for event in (VALIDATE, EVENT):
-                            out.write(("data: " + json.dumps(event) + "\n\n").encode())
-                            out.flush()
+            def stream(out):
+                if changed.wait(2):
+                    for event in (VALIDATE, EVENT):
+                        out.write(("data: " + json.dumps(event) + "\n\n").encode())
+                        out.flush()
 
-                return 200, stream, "text/event-stream"
-            result = _answer(method, path, json.loads(body) if body else None, view)
-            if method == "PATCH" and result is not None:
-                changed.set()
-            return (200, result) if result is not None else _respond(method, path, body)
+            return 200, stream, "text/event-stream"
+        result = _answer(method, path, json.loads(body) if body else None, view)
+        if method == "PATCH" and result is not None:
+            changed.set()
+        return (200, result) if result is not None else _respond(method, path, body)
 
-        with endpoint(response) as (url, _):
-            yield lambda cls: cls.gateway(url)
-    else:
-        module = __file__
-        program = f"""
-import base64, json, pathlib, runpy, sys
-sys.path.insert(0, str(pathlib.Path({module!r}).parent))
-answer = runpy.run_path({module!r})['_answer']
-view = {{}}
-print(json.dumps({{'protocol': {_PROTOCOL!r}}}), flush=True)
-for line in sys.stdin:
-    request = json.loads(line)
-    route = request['route']
-    query = request.get('query')
-    if query:
-        route += '?' + query
-    body = ({{'client_id': 'lease'}} if route == '/v1/clients' else
-            answer(request['method'], route, request.get('body'), view) or {{}})
-    content = base64.b64encode(json.dumps(body).encode()).decode()
-    print(json.dumps({{'status': 200, 'content': content}}), flush=True)
-"""
-        yield lambda cls: cls.stdio(
-            executable=[sys.executable, "-c", program], root=tmp_path
-        )
+    with endpoint(response) as (url, _):
+        yield lambda cls: cls.gateway(url)
 
 
 def _table():

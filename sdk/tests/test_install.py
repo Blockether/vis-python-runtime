@@ -109,7 +109,7 @@ def command_for(isolated, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(subprocess, "Popen", start)
-        worker = Client.stdio(root=isolated)
+        worker = Client.local(home=isolated / "service")
         try:
             with pytest.raises(_WorkerStart) as started:
                 worker.connect()
@@ -216,10 +216,10 @@ def test_install_downloads_now_and_force_downloads_again(isolated, monkeypatch):
 
 def test_local_engine_reports_a_failed_download(isolated, monkeypatch):
     monkeypatch.setenv("VIS_NO_AUTO_INSTALL", "1")
-    engine = Client.stdio(root=isolated)
+    engine = Client.local(home=isolated / "service")
     with pytest.raises(
         errors.TransportError,
-        match="could not start local engine: .*VIS_NO_AUTO_INSTALL",
+        match="could not start shared local gateway: .*VIS_NO_AUTO_INSTALL",
     ):
         engine.connect()
     engine.close()

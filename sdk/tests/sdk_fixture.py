@@ -12,7 +12,6 @@ import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
 from itertools import count
-from pathlib import Path
 
 import httpx
 import pytest
@@ -64,14 +63,13 @@ def enrich(provider, router_opts):
             for m in provider["models"]]
 
 
-@ext.provider("sdk-fixture", "SDK fixture", is_managed=__MANAGED__,
+@ext.provider("sdk-fixture", "SDK fixture", is_managed=True,
     preset=ProviderPreset(base_url="http://127.0.0.1:1/v1", api_style="openai",
         default_models=["sdk-test"], llm_headers={"X-SDK-Preset": "kept"},
         extra_body={"sdk_marker": {"keep_this_key": "preserved"}}),
     status_fn=lambda: ProviderStatus(True), enrich_models_fn=enrich)
 def credential():
-    return ProviderCredential("fixture-provider", api_url=__MODEL_URL__,
-        llm_headers=__CREDENTIAL_HEADERS__)
+    return ProviderCredential("fixture-provider", api_url=__MODEL_URL__)
 """
 
 
@@ -180,27 +178,7 @@ def model_endpoint(*, tool_code=None, before_reply=None, refuse=None, stall=None
 
 
 @contextmanager
-def real_client(transport, command, work, *, on_process=None):
-    if transport == "stdio":
-        engine = Client.stdio(
-            executable=command, root=work, timeout=60, startup_timeout=180
-        )
-        process = None
-        home = None
-        try:
-            with engine:
-                # Observe the child only to verify its teardown, not to use the SDK.
-                worker = engine._backend._engine
-                process, home = worker._process, worker._home
-                if on_process is not None:
-                    on_process(process)
-                yield engine
-        finally:
-            if process is not None:
-                assert process.poll() is not None
-            if home is not None:
-                assert not Path(home.name).exists()
-        return
+def real_client(command, work, *, on_process=None):
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
@@ -291,14 +269,14 @@ def engine_command(patch, home):
     return command
 
 
-def write_config(home, transport, *, council=False, subagents=False):
+def write_config(home, *, council=False, subagents=False):
     """Write the global configuration of an engine that is not started yet."""
     config = home / ".vis"
     config.mkdir(parents=True)
     (config / "config.yml").write_text(
         json.dumps(
             {
-                "providers": [] if transport == "http" else [{"id": "sdk-fixture"}],
+                "providers": [],
                 "toggles": {"council": council, "subagents": subagents},
                 "default_provider": "sdk-fixture",
                 "default_model": "sdk-test",
@@ -311,7 +289,6 @@ def write_config(home, transport, *, council=False, subagents=False):
 def sdk_fixture(
     tmp_path,
     monkeypatch,
-    transport,
     *,
     council=False,
     subagents=False,
@@ -325,18 +302,17 @@ def sdk_fixture(
 ):
     """Yield a client, a project and the model requests of one test.
 
-    With `engines`, the client is the shared engine of this transport and Council
-    toggle. Without it, the test starts and stops its own engine.
+    With `engines`, the client is the shared engine of this Council toggle. Without it, the test starts and stops its own engine.
     """
     if engines is None:
         home = tmp_path / "home"
         command = engine_command(monkeypatch, home)
-        write_config(home, transport, council=council, subagents=subagents)
+        write_config(home, council=council, subagents=subagents)
     else:
         assert not subagents and on_process is None, (
             "a shared engine has no such option"
         )
-        home, client = engines(transport, council)
+        home, client = engines(council)
         engine_command(monkeypatch, home)
     work = tmp_path / "project"
     extensions = work / ".vis" / "extensions"
@@ -350,18 +326,12 @@ def sdk_fixture(
         model_url,
         requests,
     ):
-        managed = transport == "http"
         (extensions / "provider.py").write_text(
             PROVIDER_EXTENSION.replace("__MODEL_URL__", repr(model_url))
-            .replace("__MANAGED__", repr(managed))
-            .replace(
-                "__CREDENTIAL_HEADERS__",
-                repr(None if managed else {"X-SDK-Credential": "kept"}),
-            )
         )
         if engines is not None:
             with client.bind():
                 yield client, work, requests
             return
-        with real_client(transport, command, work, on_process=on_process) as client:
+        with real_client(command, work, on_process=on_process) as client:
             yield client, work, requests
