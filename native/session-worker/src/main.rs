@@ -106,6 +106,8 @@ fn serve() -> Result<()> {
             None | Some("") => peer.complete(&message, line),
             Some("cancel") => cancel.send(message).context("The cancel lane stopped.")?,
             Some("dump_stacks") => peer.answer(&message, session.dump_stacks())?,
+            // The lane runs the parked block, so the reader answers the park.
+            Some("park_eval" | "resume_eval") => peer.answer(&message, session.park(&message))?,
             Some("eval") if !session.enqueue(&message) => peer.answer(
                 &message,
                 session::failure(

@@ -211,6 +211,37 @@
                           (is (true? (get-in frame ["value" "settled"])))))))))]
     (try (is (not= ::timeout (deref run 10000 ::timeout))) (finally (future-cancel run)))))
 
+(defn- parked-call!
+  "Hold the active eval at a host call while the reader parks and resumes it."
+  [{:keys [sequence] :as worker}]
+  (let [run (future
+              (let [send (fn [op fields]
+                           (let [id (swap! sequence inc)]
+                             (send! worker (assoc fields "id" id "op" op))
+                             id))
+                    read #(when-let [line (.readLine ^BufferedReader (:reader worker))]
+                            (json/read-str line))
+                    active (send "eval" {"block" "parked" "source" "sample_answer('wait')"})
+                    call (read)
+                    park (send "park_eval" {"block" "parked" "budget_ms" 1000})]
+                (is (= "parked" (get call "call")))
+                (is (= {"id" park "value" {"park" park}} (read)))
+                (let [again (send "park_eval" {"block" "parked" "budget_ms" 1000})]
+                  (is (= [again "invalid_park"] ((juxt #(get % "id") #(get-in % ["error" "code"])) (read)))))
+                (let [resume (send "resume_eval" {"block" "parked" "park" park})]
+                  (is (= {"id" resume "value" {"park" park}} (read))))
+                (send! worker {"id" (get call "id") "value" nil})
+                (loop []
+                  (let [frame (read)]
+                    (if (= "output" (get frame "event"))
+                      (recur)
+                      (do (is (= active (get frame "id")))
+                          (is (nil? (get-in frame ["value" "error"])))))))
+                (let [late (send "park_eval" {"block" "parked" "budget_ms" 1000})]
+                  (is (= "unknown_call" (get-in (read) ["error" "code"])))
+                  late)))]
+    (try (is (not= ::timeout (deref run 10000 ::timeout))) (finally (future-cancel run)))))
+
 (harness/defbuilt-test
   session-package-test
   (if-let [package (System/getenv "VIS_PYTHON_SESSION_PACKAGE")]
@@ -256,6 +287,7 @@
             (is (contains? (set (get hello "capabilities")) "session_context"))
             (is (contains? (set (get hello "capabilities")) "prompt_sections"))
             (is (contains? (set (get hello "capabilities")) "chunked_session"))
+            (is (contains? (set (get hello "capabilities")) "eval_park"))
             (is (contains? (set (get hello "capabilities")) "format_source")))
           ;; A new worker reads the bytecode that the package build compiled, and
           ;; writes none. Its scratch is new, so a compile there is never reused.
@@ -450,6 +482,7 @@
                                "t = threading.Thread(target=outside_block); t.start(); t.join()"))
                         "stdout")))
             (queued-cancel! worker)
+            (parked-call! worker)
             (is (= {} (value! worker "bind_tools" "add" [] "remove" ["sample/answer"])))
             (is (= "False\n"
                    (get (value-with-output! worker

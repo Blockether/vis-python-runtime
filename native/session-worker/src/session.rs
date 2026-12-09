@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, c_char, c_int};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 use std::{fs, panic, ptr, thread, time::Duration};
 
 const OUTPUT: &str = "__vis_package_output__";
@@ -17,6 +18,8 @@ const OUTPUT: &str = "__vis_package_output__";
 // 4096 frames for one request; keep room for host calls.
 const OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const OUTPUT_FRAMES: usize = 2048;
+/// The longest park the host may ask for, as in the session protocol schema.
+const PARK_BUDGET_MS: u64 = 1_810_000;
 const SHIMS: &[&str] = &[
     "attach",
     "get_attachment",
@@ -55,6 +58,8 @@ struct Block {
     frames: usize,
     truncated: bool,
     cancelled: bool,
+    /// The open park: its ID and when its budget ends.
+    park: Option<(u64, Instant)>,
 }
 
 #[derive(Default)]
@@ -125,6 +130,7 @@ impl Session {
             "prompt_sections",
             "migrate_state",
             "chunked_session",
+            "eval_park",
         ];
         if let Some(stacks) = stacks {
             self.stack_sample
@@ -252,6 +258,7 @@ impl Session {
                 frames: OUTPUT_FRAMES,
                 truncated: false,
                 cancelled: false,
+                park: None,
             });
         }
         let result = bridge.eval(id, &source);
@@ -274,6 +281,15 @@ impl Session {
             settled["value"] = result["value"].clone();
         }
         Ok(value(settled))
+    }
+
+    /// Answer park_eval or resume_eval for the active block.
+    ///
+    /// The host parks a block while one host call waits outside the guest, so that
+    /// wait does not spend the block budget. The worker keeps no eval timer of its
+    /// own, so it only checks the park and acknowledges it.
+    pub fn park(&self, message: &Value) -> Value {
+        park(&mut self.lifecycle.lock().unwrap(), message, Instant::now())
     }
 
     pub fn cancel(&self, message: &Value) -> Result<Value> {
@@ -494,6 +510,55 @@ impl Session {
     }
 }
 
+fn park(state: &mut Lifecycle, message: &Value, now: Instant) -> Value {
+    let pausing = message["op"] == "park_eval";
+    let fields: HashSet<&str> = message
+        .as_object()
+        .map(|frame| frame.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    let block = message["block"].as_str().filter(|id| !id.trim().is_empty());
+    let id = message["id"].as_u64();
+    let budget = message["budget_ms"]
+        .as_u64()
+        .filter(|ms| (1..=PARK_BUDGET_MS).contains(ms));
+    let park = message["park"].as_u64();
+    let valid = block.is_some()
+        && id.is_some()
+        && if pausing {
+            fields == HashSet::from(["id", "op", "block", "budget_ms"]) && budget.is_some()
+        } else {
+            fields == HashSet::from(["id", "op", "block", "park"]) && park.is_some()
+        };
+    if !valid {
+        return failure(
+            "invalid_request",
+            "Give the eval block and a valid park duration or ID.",
+        );
+    }
+    let Some(active) = state
+        .active
+        .as_mut()
+        .filter(|active| Some(active.id.as_str()) == block && !active.cancelled)
+    else {
+        return failure("unknown_call", "The eval block is not active.");
+    };
+    if pausing {
+        if active.park.is_some() {
+            return failure("invalid_park", "The eval block cannot enter a park.");
+        }
+        let (id, budget) = (id.unwrap(), budget.unwrap());
+        active.park = Some((id, now + Duration::from_millis(budget)));
+        return value(json!({"park": id}));
+    }
+    match active.park {
+        Some((open, until)) if Some(open) == park && now < until => {
+            active.park = None;
+            value(json!({"park": open}))
+        }
+        _ => failure("invalid_park", "The requested eval park is not active."),
+    }
+}
+
 fn unsupported() -> Value {
     failure("unsupported_op", "This session operation is not supported.")
 }
@@ -686,5 +751,74 @@ mod format_tests {
             "x = await answer(\"yes\")\n"
         );
         assert_eq!(format_source("x=["), "x=[");
+    }
+}
+
+#[cfg(test)]
+mod park_tests {
+    use super::{Block, Lifecycle, park};
+    use serde_json::json;
+    use std::time::{Duration, Instant};
+
+    fn active(id: &str) -> Lifecycle {
+        Lifecycle {
+            active: Some(Block {
+                id: id.into(),
+                thread: String::new(),
+                bytes: 0,
+                frames: 0,
+                truncated: false,
+                cancelled: false,
+                park: None,
+            }),
+            ..Lifecycle::default()
+        }
+    }
+
+    fn code(reply: &serde_json::Value) -> &str {
+        reply["error"]["code"].as_str().unwrap_or_default()
+    }
+
+    #[test]
+    fn parks_and_resumes_the_active_block_once() {
+        let mut state = active("b");
+        let now = Instant::now();
+        let pause = json!({"id": 4, "op": "park_eval", "block": "b", "budget_ms": 1000});
+        let resume = json!({"id": 5, "op": "resume_eval", "block": "b", "park": 4});
+        assert_eq!(park(&mut state, &pause, now), json!({"value": {"park": 4}}));
+        let again = json!({"id": 6, "op": "park_eval", "block": "b", "budget_ms": 1000});
+        assert_eq!(code(&park(&mut state, &again, now)), "invalid_park");
+        let wrong = json!({"id": 7, "op": "resume_eval", "block": "b", "park": 6});
+        assert_eq!(code(&park(&mut state, &wrong, now)), "invalid_park");
+        assert_eq!(
+            park(&mut state, &resume, now),
+            json!({"value": {"park": 4}})
+        );
+        assert_eq!(code(&park(&mut state, &resume, now)), "invalid_park");
+    }
+
+    #[test]
+    fn refuses_other_blocks_bad_frames_and_spent_parks() {
+        let now = Instant::now();
+        let mut idle = Lifecycle::default();
+        let pause = json!({"id": 4, "op": "park_eval", "block": "b", "budget_ms": 10});
+        assert_eq!(code(&park(&mut idle, &pause, now)), "unknown_call");
+        let mut state = active("b");
+        for frame in [
+            json!({"id": 4, "op": "park_eval", "block": "b", "budget_ms": 0}),
+            json!({"id": 4, "op": "park_eval", "block": "b", "budget_ms": 1_810_001}),
+            json!({"id": 4, "op": "park_eval", "block": "b", "budget_ms": 10, "x": 1}),
+            json!({"id": 4, "op": "resume_eval", "block": "b"}),
+        ] {
+            assert_eq!(code(&park(&mut state, &frame, now)), "invalid_request");
+        }
+        let other = json!({"id": 4, "op": "park_eval", "block": "c", "budget_ms": 10});
+        assert_eq!(code(&park(&mut state, &other, now)), "unknown_call");
+        park(&mut state, &pause, now);
+        let resume = json!({"id": 5, "op": "resume_eval", "block": "b", "park": 4});
+        let late = now + Duration::from_millis(10);
+        assert_eq!(code(&park(&mut state, &resume, late)), "invalid_park");
+        state.active.as_mut().unwrap().cancelled = true;
+        assert_eq!(code(&park(&mut state, &pause, now)), "unknown_call");
     }
 }
