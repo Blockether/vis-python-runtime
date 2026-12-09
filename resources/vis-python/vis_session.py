@@ -21,15 +21,16 @@ def binding_names():
 
 def declared_bindings(namespace):
     """The admitted callables with a declared Python signature that a block can reach."""
-    for call in _tools.values():
+    for tool, call in _tools.items():
         if not hasattr(call, "__signature__"):
             continue
-        head, *tail = call._vis_path
+        path = tuple(tool.split(".")) if tool.startswith("council.") else call._vis_path
+        head, *tail = path
         current = namespace.get(head)
         if tail:
             current = vars(current).get(tail[0]) if type(current) is SimpleNamespace else None
         if current is call._vis_public:
-            yield ".".join(call._vis_path), call
+            yield ".".join(path), call
 
 
 def _protect_bindings(namespace):

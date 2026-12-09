@@ -152,7 +152,8 @@ def bindings(namespace, doc, apropos):
         name = name(target) if callable(name) else getattr(target, "name", None)
         if name is None:
             name = next(
-                (name for name, tool in __import__("vis_session").declared_bindings(namespace) if target is tool),
+                (name for name, tool in __import__("vis_session").declared_bindings(namespace)
+                 if target is tool or target is tool._vis_public),
                 getattr(target, "__name__", target),
             )
         name = "" if name is None else str(name)

@@ -1,6 +1,7 @@
 """Session, Council, and MCP names built from admitted tools and block facts."""
 
 import builtins
+import inspect
 from types import SimpleNamespace
 
 
@@ -38,6 +39,15 @@ def wrap(row, invoke):
 
     call.__name__ = "_" + invoke.__name__ if tool.startswith("council.") else invoke.__name__
     call.__doc__ = row["summary"]
+    if tool.startswith("council."):
+        call.__signature__ = inspect.Signature([
+            inspect.Parameter(
+                p["name"],
+                inspect.Parameter.POSITIONAL_OR_KEYWORD if p["required"] else inspect.Parameter.KEYWORD_ONLY,
+                default=inspect.Parameter.empty if p["required"] else p.get("default"),
+            )
+            for p in row["contract"]["parameters"]
+        ])
     return call
 
 
@@ -46,6 +56,8 @@ _council = None
 
 def bind_council(namespace, tools, slots):
     members = {id.split(".", 1)[1]: call._vis_public for id, call in tools.items() if id.startswith("council.")}
+    for name, public in members.items():
+        tools["council." + name].__signature__ = inspect.signature(public)
     global _council
     if members:
         _council = SimpleNamespace(**members)
