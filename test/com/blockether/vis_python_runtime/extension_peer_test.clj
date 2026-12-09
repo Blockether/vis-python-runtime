@@ -99,7 +99,8 @@
       (let [call
             {"op" "call" "kind" "tool" "target" "greet" "arguments" {"name" "Ada" "suffix" "."}}]
         (is (= {"bound" ["greet"]} (get (send! 2 (assoc request "op" "bind")) "value")))
-        (is (= "Hello, Ada." (get (send! 3 call) "value")))
+        (is (= {"code" "extension-error" "message" "Browser missing"}
+               (get (send! 3 (assoc call "arguments" {"name" "missing"})) "error")))
         (is (= "unknown-target" (get-in (send! 4 (assoc call "target" "hidden")) ["error" "code"])))
         (is (= "Hello, Ada!" (get (send! 5 (assoc call "arguments" {"name" "Ada"})) "value")))
         (is (= "extension-error"
@@ -385,7 +386,10 @@
                (str "import ssl\n" "context = ssl.create_default_context()\n"
                     "assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED\n"
                     "assert not context.verify_flags & ssl.VERIFY_X509_STRICT\n"
-                    "def greet(person, /, *, suffix='!'): return f'Hello, {person}{suffix}'\n"
+                    "class Missing(Exception): code = None\n"
+                    "def greet(person, /, *, suffix='!'):\n"
+                    "    if person == 'missing': raise Missing('Browser missing')\n"
+                    "    return f'Hello, {person}{suffix}'\n"
                     "def hidden(): return 'Not declared.'\n"))
          (when-not windows?
            (let [request (assoc request

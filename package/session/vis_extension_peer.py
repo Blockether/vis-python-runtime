@@ -189,8 +189,9 @@ def log_call_trace(error):
 def error_reply(error, *, calling=False):
     if calling:
         log_call_trace(error)
+    code = getattr(error, "code", None)
     return {
-        "code": getattr(error, "code", "extension-error"),
+        "code": code if isinstance(code, str) and code.strip() and len(code) <= 256 else "extension-error",
         "message": error_message(error),
     }
 
