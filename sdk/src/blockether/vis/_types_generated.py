@@ -2688,6 +2688,7 @@ class SessionShelfRest(TypedDict):
 
 
 class SessionList(TypedDict):
+    order: NotRequired[Literal["recent", "created", "name"]]
     sessions: list[SessionRecord]
     session_groups: NotRequired[list[SessionGroupRecord]]
     session_group_page: NotRequired[SessionGroupPage]
@@ -4010,6 +4011,7 @@ class SessionArchive(TypedDict):
 
 
 class SessionSearch(TypedDict):
+    order: NotRequired[Literal["recent", "created", "name"]]
     query: NotRequired[str]
     sessions: list[SessionRecord]
     total: NotRequired[int]
