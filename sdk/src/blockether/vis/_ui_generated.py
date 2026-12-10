@@ -13,6 +13,7 @@ from blockether.vis._ui_types import (
     CanvasItemOptions,
     CanvasValue,
     _CanvasAfter,
+    _EachSort,
     _MediaInput,
 )
 from blockether.vis._wire import JSONInput, JSONValue
@@ -175,6 +176,7 @@ def _ui_button(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     on: Sequence[Mapping[str, JSONInput]] | None = None,
+    is_local: bool | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """Build a button for an operator action. Accepted presses increment `clicks` in
@@ -186,6 +188,7 @@ def _ui_button(
     of the same owner. A press also shows that app.
 
     Read `clicks` in `view.state()`. Use `reveals="key"` to show another app.
+    Set `is_local=True` to run `on` in the client without sending an event.
     """
     _vis.ui._command_icon(spec.get("icon"))
     _vis.ui._check_button_variant(node_id, variant)
@@ -201,6 +204,7 @@ def _ui_button(
             bind=bind,
             hint=hint,
             on=None if on is None else list(on),
+            is_local=is_local,
         ),
     )
 
@@ -636,6 +640,8 @@ def _ui_each(
     key: str,
     *children: Mapping[str, object],
     empty: str | None = None,
+    sort: _EachSort | None = None,
+    is_reorderable: bool | None = None,
     is_growing: bool | None = None,
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
@@ -644,6 +650,8 @@ def _ui_each(
     """Repeat the children for each item of an expression's list. `key` is a path
     into each item, like `/id`, that names the item. In the children, `$item`
     reads the item and `$index` its place. `empty` shows when the list is empty.
+    `sort` names a state path and item keys for local sorting with `$sort`.
+    With literal `items`, set `is_reorderable=True` to receive reorder events.
     """
     return _vis.ui._container(
         "each",
@@ -652,6 +660,8 @@ def _ui_each(
         items=items,
         key=key,
         empty=empty,
+        sort=sort,
+        is_reorderable=is_reorderable,
         is_growing=is_growing,
         when=when,
         bind=bind,
@@ -1362,6 +1372,8 @@ def _ui_table(
     node_id: object,
     columns: Sequence[dict[str, JSONValue]] | None = None,
     *,
+    is_sortable: bool | None = None,
+    is_reorderable: bool | None = None,
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
@@ -1375,6 +1387,8 @@ def _ui_table(
 
     Set `order` to `{'by': column_id, 'dir': 'desc'}` to sort by a column in
     descending order. Use `is_selectable=True` to permit selection.
+    Set `is_sortable=True` to allow a local sort by column. Set
+    `is_reorderable=True` to receive reorder events; the owner moves the row.
     """
     _vis.ui._check_table_columns(node_id, columns)
     return _vis.ui._live_node(
@@ -1383,6 +1397,8 @@ def _ui_table(
         dict(
             spec,
             columns=columns,
+            is_sortable=is_sortable,
+            is_reorderable=is_reorderable,
             when=when,
             bind=bind,
             hint=hint,

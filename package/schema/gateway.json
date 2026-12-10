@@ -776,6 +776,14 @@
               "description": "The maximum number of log bytes in each page."
             },
             {
+              "name": "stream",
+              "in": "query",
+              "schema": {
+                "enum": ["out", "stdout", "stderr"]
+              },
+              "description": "The output to read: out for both streams in order (the default), stdout or stderr."
+            },
+            {
               "name": "max_pages",
               "in": "query",
               "schema": {
@@ -17692,13 +17700,11 @@
             "disconnected",
             "invalid",
             "missing_values",
-            "not_board",
             "not_cancellable",
-            "not_editable",
+            "not_reorderable",
             "stale",
             "stale_revision",
             "unbound",
-            "unknown_column",
             "unknown_item",
             "unknown_node",
             "unsupported"
@@ -22204,8 +22210,7 @@
             "activate",
             "change",
             "draft",
-            "edit",
-            "move",
+            "reorder",
             "select",
             "shortcut",
             "submit",
@@ -22244,14 +22249,6 @@
           "type": "string",
           "minLength": 1
         },
-        "column": {
-          "type": "string",
-          "minLength": 1
-        },
-        "index": {
-          "type": "integer",
-          "minimum": 0
-        },
         "is_set": {
           "type": "boolean"
         },
@@ -22283,6 +22280,16 @@
         },
         "is_removed": {
           "type": "boolean"
+        },
+        "copy": {
+          "$ref": "view.json#/$defs/each_copy"
+        },
+        "before_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
         }
       },
       "required": [

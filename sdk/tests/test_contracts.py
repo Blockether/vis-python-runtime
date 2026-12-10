@@ -507,12 +507,11 @@ class _Renderer:
                 type(node["const"]).__name__.replace("int", "integer"), "JSONValue"
             )
         if "enum" in node:
-            if all(isinstance(value, str) for value in node["enum"]):
-                return (
-                    "Literal["
-                    + ", ".join(json.dumps(value) for value in node["enum"])
-                    + "]"
-                )
+            values = node["enum"]
+            if all(value is None or isinstance(value, str) for value in values):
+                strings = [json.dumps(value) for value in values if value is not None]
+                members = ["Literal[" + ", ".join(strings) + "]"] if strings else []
+                return " | ".join([*members, *(["None"] if None in values else [])])
             return "JSONValue"
         for key in ("anyOf", "oneOf"):
             if key in node:

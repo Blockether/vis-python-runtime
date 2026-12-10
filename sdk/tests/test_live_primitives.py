@@ -1422,3 +1422,63 @@ def test_canvas_removes_a_card_by_its_normalized_id(monkeypatch, host_kind):
         board = view["board"]
         board.remove("a")
         assert board.cards == {}
+
+
+@pytest.mark.parametrize("host_kind", ["outside", "recorder"])
+def test_live_sort_declarations(host_kind):
+    button = vis.ui.button(
+        "sort", "Sort by name", is_local=True, on=[{"$sort": ["/sort", "name"]}]
+    )
+    items = {"$lit": [{"id": "a", "name": "A"}]}
+    sort = {"state": "/sort", "keys": {"name": {"path": "/name"}}}
+    each = vis.ui.each(
+        "items",
+        items,
+        "/id",
+        vis.ui.button("open", "Open"),
+        sort=sort,
+        is_reorderable=True,
+    )
+    table = vis.ui.table(
+        "table",
+        [vis.ui.table.column("name", "Name")],
+        is_sortable=True,
+        is_reorderable=True,
+    )
+    with vis.View.open("Lists", button, each, table, state={"sort": None}) as view:
+        buttons, lists, tables = view.state()["nodes"]
+        assert buttons["is_local"] is True
+        assert buttons["on"] == [{"$sort": ["/sort", "name"]}]
+        assert lists["sort"] == sort
+        assert lists["items"] == items
+        assert lists["is_reorderable"] is True
+        assert tables["is_sortable"] is True
+        assert tables["is_reorderable"] is True
+
+
+@pytest.mark.parametrize("before_id", ["b", None])
+def test_view_reorder_event_keeps_item_and_destination(before_id):
+    wire = {
+        "type": "reorder",
+        "seq": 1,
+        "at": 0,
+        "node_id": "list",
+        "item_id": "a",
+        "before_id": before_id,
+    }
+    _contracts.validate("gateway", "sdk_view_event", wire)
+    event = vis.ui.ViewEvent._from_wire(wire)
+    assert (event.type, event.node_id, event.item_id, event.before_id) == (
+        "reorder",
+        "list",
+        "a",
+        before_id,
+    )
+
+
+def test_view_activate_event_keeps_template_and_copy():
+    copy = {"each_id": "list", "key": "path/with/slashes"}
+    wire = {"type": "activate", "seq": 1, "at": 0, "node_id": "open", "copy": copy}
+    _contracts.validate("gateway", "sdk_view_event", wire)
+    event = vis.ui.ViewEvent._from_wire(wire)
+    assert (event.type, event.node_id, event.copy) == ("activate", "open", copy)

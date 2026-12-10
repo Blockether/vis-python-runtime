@@ -444,17 +444,10 @@
             {
               "type": "object",
               "additionalProperties": false,
-              "maxProperties": 3,
+              "maxProperties": 2,
               "properties": {
                 "format_id": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 128},
-                "format_version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-                "migrates_from": {
-                  "description": "Old runtime archive digests that this package can migrate.",
-                  "type": "array",
-                  "maxItems": 64,
-                  "uniqueItems": true,
-                  "items": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64}
-                }
+                "format_version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
               },
               "required": ["format_id", "format_version"]
             },
@@ -474,7 +467,7 @@
           "maxProperties": 2,
           "properties": {
             "core": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 32768, "x-vis-max-bytes": 32768},
-            "capabilities": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 32768, "x-vis-max-bytes": 32768}
+            "capabilities": {"description": "Sandbox rules as a Mustache template: variables, sections and inverted sections. {{name}} puts in a text fact; {{#name}}...{{/name}} keeps text when a flag is true, {{^name}}...{{/name}} when it is false. A line with only a section tag is removed. Nothing is HTML-escaped; an unknown name stays as written. Facts: shell (the host shell verb), shell_setting (its setting label), shell_on and windows (flags).", "$ref": "common.json#/$defs/non_blank_string", "maxLength": 32768, "x-vis-max-bytes": 32768}
           },
           "required": ["core", "capabilities"]
         }

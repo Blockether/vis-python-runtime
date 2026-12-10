@@ -93,6 +93,7 @@ from blockether.vis._ui_types import (
     CanvasItemFields,
     CanvasItemOptions,
     CanvasValue,
+    _EachCopy,
 )
 from blockether.vis._wire import JSONInput, JSONValue
 
@@ -588,7 +589,7 @@ class CanvasCardOptions(CanvasItemOptions, total=False):
 
 @dataclass(frozen=True)
 class ViewEvent:
-    """One human action on a live view: `change`, `submit`, `activate`, `select`, `shortcut` or `draft`.
+    """One human action on a live view.
 
     `value` is the new value of a changed input; a secret input gives only
     `is_set`. `values` holds every input that a submit button collected.
@@ -601,6 +602,10 @@ class ViewEvent:
     A pressed app shortcut gives `action`, the id that the shortcut sends, and
     `key`, the key that the person pressed. A shortcut that names a node gives an
     `activate` event of that node instead.
+    An `activate` in an `each` gives the template `node_id` and `copy`, with
+    `each_id` and the item `key`. A `reorder` gives `item_id` and `before_id`,
+    which is None for a move to the end. Move the item in the owner's list and
+    publish the new items or rows.
     A selection in a selectable table gives `item_ids`, the selected row ids.
     A draft that a person changed in a thread of an app gives `thread_id`. The event
     has no text: read the draft from `state()` of the app. A canvas draft has an
@@ -620,6 +625,8 @@ class ViewEvent:
     item_ids: list[str] | None = None
     thread_id: str | None = None
     item_id: str | None = None
+    before_id: str | None = None
+    copy: _EachCopy | None = None
 
     @classmethod
     def _from_wire(cls, raw: Mapping[str, Any]) -> Self:
@@ -639,6 +646,8 @@ class ViewEvent:
             item_ids=None if item_ids is None else list(item_ids),
             thread_id=raw.get("thread_id"),
             item_id=raw.get("item_id"),
+            before_id=raw.get("before_id"),
+            copy=raw.get("copy"),
         )
 
 

@@ -62,11 +62,21 @@ class ViewSubmissionComment(TypedDict):
     body: str
 
 
+class ViewEachCopy(TypedDict):
+    """The copy of an `each` template that the person pressed. `node_id` is then the
+    template id.
+    """
+
+    each_id: CommonNonBlankString
+    key: str
+
+
 class SdkViewEvent(TypedDict):
     type: Literal[
         "activate",
         "change",
         "draft",
+        "reorder",
         "select",
         "shortcut",
         "submit",
@@ -87,6 +97,8 @@ class SdkViewEvent(TypedDict):
     comments: NotRequired[list[ViewSubmissionComment]]
     request_id: NotRequired[str]
     is_removed: NotRequired[bool]
+    copy: NotRequired[ViewEachCopy]
+    before_id: NotRequired[str | None]
 
 
 ViewSettlementReason: TypeAlias = Literal[
@@ -263,7 +275,13 @@ class ViewComponentVariant8(TypedDict):
     bind: NotRequired[ViewBind]
     hint: NotRequired[ViewHint]
     lines: list[str]
-    line_tones: NotRequired[list[JSONValue]]
+    line_tones: NotRequired[list[Literal[
+        "idle",
+        "running",
+        "ok",
+        "warn",
+        "error",
+    ] | None]]
     window_lines: int
     total_lines: NotRequired[int]
     default_expanded: NotRequired[bool]
@@ -319,6 +337,8 @@ class ViewComponentVariant9(TypedDict):
     order: ViewTableOrder | ViewComponentVariant9Order2
     is_selectable: NotRequired[bool]
     selected_ids: NotRequired[list[CommonNonBlankString]]
+    is_sortable: NotRequired[bool]
+    is_reorderable: NotRequired[bool]
 
 
 ViewLinkTarget: TypeAlias = Literal["attachment", "path", "url"]
@@ -678,7 +698,15 @@ ViewActionVariant2 = TypedDict(
 )
 
 
-ViewAction: TypeAlias = ViewActionVariant1 | ViewActionVariant2
+ViewActionVariant3 = TypedDict(
+    "ViewActionVariant3",
+    {
+        "$sort": "list[JSONValue]",
+    },
+)
+
+
+ViewAction: TypeAlias = ViewActionVariant1 | ViewActionVariant2 | ViewActionVariant3
 
 
 ViewActions: TypeAlias = list[ViewAction]
@@ -692,6 +720,7 @@ class ViewComponentVariant25(TypedDict):
     bind: NotRequired[ViewBind]
     hint: NotRequired[ViewHint]
     on: NotRequired[ViewActions]
+    is_local: NotRequired[bool]
     label: CommonNonBlankString
     action: Literal["activate", "submit"]
     variant: NotRequired[Literal["primary", "secondary", "destructive"]]
@@ -1297,10 +1326,24 @@ class ViewComponentVariant40(TypedDict):
     is_multiple: NotRequired[bool]
 
 
+class ViewEachSort(TypedDict):
+    """Local sorting of an `each`. The `state` slot holds null for the owner's order,
+    or `{"by": key, "dir": "asc" | "desc"}`. `$sort` actions change it. The sort is
+    stable; a missing value or a value of another kind sorts last. Text compares by
+    UTF-16 code units, numbers as numbers. `$index` stays the place in the owner's
+    order.
+    """
+
+    state: ViewStatePath
+    keys: dict[str, JSONValue]
+
+
 class ViewComponentVariant41(TypedDict):
     """Repeats its children for each item of the `items` list. The client builds one
     copy per item, keyed by the `key` path of the item; a child's id becomes `<each
-    id>/<key>/<child id>`. At most 500 items show.
+    id>/<key>/<child id>`. A press in a copy sends the template id and `copy`: the
+    each id and the item key. Only buttons and cards act in a copy. At most 500
+    items show.
     """
 
     id: CommonNonBlankString
@@ -1310,6 +1353,8 @@ class ViewComponentVariant41(TypedDict):
     items: ViewExpr
     key: ViewStatePath
     empty: NotRequired[CommonNonBlankString]
+    sort: NotRequired[ViewEachSort]
+    is_reorderable: NotRequired[bool]
     children: list[ViewComponent]
     when: NotRequired[ViewExpr]
     bind: NotRequired[ViewBind]
@@ -1920,7 +1965,22 @@ class ViewOutcome(TypedDict):
     seq: NotRequired[int]
     revision: NotRequired[str]
     node_id: NotRequired[str]
-    reason: NotRequired[JSONValue]
+    reason: NotRequired[Literal[
+        "closed",
+        "conflict",
+        "disabled",
+        "disconnected",
+        "invalid",
+        "missing_values",
+        "not_cancellable",
+        "not_reorderable",
+        "stale",
+        "stale_revision",
+        "unbound",
+        "unknown_item",
+        "unknown_node",
+        "unsupported",
+    ] | None]
 
 
 class ProtocolCompatibility(TypedDict):
