@@ -5,7 +5,6 @@ import math
 import os
 import re
 import select
-import socket
 import sys
 import threading
 import time
@@ -18,7 +17,7 @@ try:
 
     install(SOURCE_DIR)
     from session_contract import CODEC, PARAM_KINDS
-    from session_platform import Platform, connect
+    from session_platform import SEND_FLAGS, Platform, connect_control, control_reader
 finally:
     del sys.path[0]
 
@@ -245,7 +244,7 @@ class Wire:
 
     def read(self):
         try:
-            with self.sock.makefile("rb") as reader:
+            with control_reader(self.sock) as reader:
                 while line := reader.readline(self.limits["frame_bytes"] + 1):
                     limits = self.limits
                     require(line.endswith(b"\n") and len(line) <= limits["frame_bytes"])
@@ -382,7 +381,7 @@ class Wire:
         remaining = memoryview(data)
         while remaining:
             try:
-                sent = self.sock.send(remaining, socket.MSG_DONTWAIT)
+                sent = self.sock.send(remaining, SEND_FLAGS)
                 if not sent:
                     raise OSError("Closed control writer.")
                 remaining = remaining[sent:]
@@ -766,17 +765,14 @@ class Peer:
 
 def main():
     if (
-        os.name == "nt"
-        or sys.implementation.name != "cpython"
+        sys.implementation.name != "cpython"
         or sys.version_info < (3, 12)
-        or "t" in sys.abiflags
+        or "t" in getattr(sys, "abiflags", "")
+        or not getattr(sys, "_is_gil_enabled", lambda: True)()
     ):
-        raise RuntimeError("The session peer needs a GIL-enabled Python 3.12+ on Unix.")
+        raise RuntimeError("The session peer needs GIL-enabled CPython 3.12+.")
     path, scratch = sys.argv[1:]
-    sock = connect(path)
-    sock.settimeout(None)
-    if hasattr(socket, "SO_NOSIGPIPE"):
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_NOSIGPIPE, 1)
+    sock = connect_control(path)
     platform = Platform(path, scratch, SOURCE_DIR)
     Peer(Wire(sock), platform).run()
 

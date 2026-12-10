@@ -1,10 +1,48 @@
 """Private Unix channel, bulk stream, and network-off asyncio wakeup."""
 
 import io
+import os
+import select
 import socket
+import struct
 import sys
 
 from session_policy import Policy
+
+WINDOWS = os.name == "nt"
+WINDOWS_AF_UNIX = 1
+CONNECT_TIMEOUT = 4
+SEND_FLAGS = 0 if WINDOWS else socket.MSG_DONTWAIT
+
+if WINDOWS and not hasattr(socket, "AF_UNIX"):
+    import ctypes
+
+    # Load the fixed Winsock functions before installing the guest audit hook.
+    _winsock = ctypes.WinDLL("ws2_32.dll")
+    _ws_connect = _winsock.connect
+    _ws_connect.argtypes = (ctypes.c_size_t, ctypes.c_char_p, ctypes.c_int)
+    _ws_connect.restype = ctypes.c_int
+
+
+def _connect_windows(sock, path):
+    # Match the UTF-8 filesystem sockaddr_un that uds_windows uses.
+    encoded = os.fsencode(path)
+    if not 0 < len(encoded) < 108 or b"\0" in encoded:
+        raise OSError("The control socket path must use 1 to 107 bytes without NUL.")
+    address = struct.pack("=H", WINDOWS_AF_UNIX) + encoded + b"\0"
+    if _ws_connect(sock.fileno(), address, len(address)) == 0:
+        return
+    error = _winsock.WSAGetLastError()
+    if error != 10035:  # WSAEWOULDBLOCK: settimeout made the socket nonblocking.
+        raise ctypes.WinError(error)
+    _, writable, failed = select.select([], [sock], [sock], CONNECT_TIMEOUT)
+    if not writable and not failed:
+        raise TimeoutError("Control socket connection stalled.")
+    error = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+    if error:
+        raise ctypes.WinError(error)
+    if not writable:
+        raise OSError("Control socket connection failed.")
 
 
 class WakeupPipe(io.FileIO):
@@ -16,10 +54,53 @@ class WakeupPipe(io.FileIO):
 
 
 def connect(path):
-    sock = socket.socket(socket.AF_UNIX)
+    family = getattr(socket, "AF_UNIX", None)
+    if family is None and not WINDOWS:
+        raise OSError("This Python does not support Unix sockets.")
+    sock = socket.socket(
+        WINDOWS_AF_UNIX if family is None else family, socket.SOCK_STREAM
+    )
     try:
-        sock.settimeout(4)
-        sock.connect(path)
+        sock.settimeout(CONNECT_TIMEOUT)
+        if family is None:
+            _connect_windows(sock, path)
+        else:
+            sock.connect(path)
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
+class ControlInput(io.RawIOBase):
+    def __init__(self, sock):
+        self.sock = sock
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        while True:
+            try:
+                return self.sock.recv_into(buffer)
+            except BlockingIOError:
+                select.select([self.sock], [], [])
+
+
+def control_reader(sock):
+    # Winsock has no per-send MSG_DONTWAIT; keep the socket nonblocking and
+    # wait for reads separately. No reader/writer changes the other's timeout.
+    if WINDOWS:
+        return io.BufferedReader(ControlInput(sock))
+    return sock.makefile("rb")
+
+
+def connect_control(path):
+    sock = connect(path)
+    try:
+        sock.setblocking(not WINDOWS)
+        if hasattr(socket, "SO_NOSIGPIPE"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_NOSIGPIPE, 1)
     except BaseException:
         sock.close()
         raise

@@ -3,12 +3,15 @@
 import hashlib
 import json
 import os
+import select
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = Path(
@@ -16,6 +19,7 @@ CONTRACT = Path(
 )
 FIXTURES = CONTRACT / "fixtures/runtime-session"
 CODEC = {"id": "vis-python-data", "version": 1}
+SOCKET_TMP = None if os.name == "nt" else "/tmp"
 
 
 def fixtures(kind):
@@ -62,14 +66,101 @@ def schema_validator():
     return check
 
 
+class Transport(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(ROOT / "resources/vis-python"))
+        try:
+            import session_platform
+        finally:
+            sys.path.pop(0)
+        cls.platform = session_platform
+
+    def test_selects_python_unix_socket_when_available(self):
+        api = Mock(AF_UNIX=42, SOCK_STREAM=1)
+        with patch.object(self.platform, "socket", api):
+            sock = self.platform.connect("control")
+        api.socket.assert_called_once_with(42, 1)
+        sock.settimeout.assert_called_once_with(4)
+        sock.connect.assert_called_once_with("control")
+
+    def test_selects_winsock_when_python_lacks_unix_socket(self):
+        api = Mock(spec=["socket", "SOCK_STREAM"], SOCK_STREAM=1)
+        with (
+            patch.object(self.platform, "socket", api),
+            patch.object(self.platform, "WINDOWS", True),
+            patch.object(self.platform, "_connect_windows") as fallback,
+        ):
+            sock = self.platform.connect("control")
+        api.socket.assert_called_once_with(1, 1)
+        fallback.assert_called_once_with(sock, "control")
+        sock.connect.assert_not_called()
+
+    def test_descriptor_enables_session_on_windows(self):
+        manifest = ROOT / "package/session/vis-runtime.json"
+        descriptor = json.loads(manifest.read_text(encoding="utf-8"))
+        for platform in ("windows-x64", "windows-arm64"):
+            with self.subTest(platform=platform):
+                override = descriptor.get("platforms", {}).get(platform, {})
+                self.assertNotIn("session", override.get("unavailable", []))
+
+
+def bind_listener(path):
+    family = getattr(socket, "AF_UNIX", None)
+    listener = socket.socket(1 if family is None else family, socket.SOCK_STREAM)
+    try:
+        listener.settimeout(4)
+        if family is None:
+            # Python 3.12 on Windows may not expose AF_UNIX address handling.
+            import ctypes
+
+            address = struct.pack("=H", 1) + os.fsencode(path) + b"\0"
+            winsock = ctypes.WinDLL("ws2_32.dll")
+            bind = winsock.bind
+            bind.argtypes = (ctypes.c_size_t, ctypes.c_char_p, ctypes.c_int)
+            bind.restype = ctypes.c_int
+            if bind(listener.fileno(), address, len(address)) != 0:
+                raise ctypes.WinError(winsock.WSAGetLastError())
+        else:
+            listener.bind(str(path))
+        listener.listen()
+    except BaseException:
+        listener.close()
+        raise
+    return listener
+
+
+def accept_peer(listener):
+    if hasattr(socket, "AF_UNIX"):
+        sock, _ = listener.accept()
+        return sock
+
+    # Older CPython does not recognize this listener's sockaddr family in accept.
+    import ctypes
+
+    if not select.select([listener], [], [], 4)[0]:
+        raise TimeoutError("Peer did not connect.")
+    winsock = ctypes.WinDLL("ws2_32.dll")
+    accept = winsock.accept
+    accept.argtypes = (ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p)
+    accept.restype = ctypes.c_size_t
+    handle = accept(listener.fileno(), None, None)
+    if handle == ctypes.c_size_t(-1).value:
+        raise ctypes.WinError(winsock.WSAGetLastError())
+    try:
+        sock = socket.socket(1, socket.SOCK_STREAM, 0, fileno=handle)
+    except BaseException:
+        socket.close(handle)
+        raise
+    sock.set_inheritable(False)
+    return sock
+
+
 class Host:
     def __init__(self, path, python=sys.executable, entry=None, check=None):
         self.check = check
         self.requests = {}
-        self.listener = socket.socket(socket.AF_UNIX)
-        self.listener.settimeout(4)
-        self.listener.bind(str(path / "s"))
-        self.listener.listen()
+        self.listener = bind_listener(path / "s")
         package = os.environ.get("VIS_PYTHON_SESSION_PACKAGE")
         root = Path(package).resolve() if package else ROOT / "resources"
         entry = entry or root / "vis-python/session_peer.py"
@@ -86,7 +177,7 @@ class Host:
             raise
 
     def accept(self):
-        sock, _ = self.listener.accept()
+        sock = accept_peer(self.listener)
         sock.settimeout(4)
         return sock
 
@@ -122,7 +213,6 @@ class Host:
             self.process.wait()
 
 
-@unittest.skipIf(os.name == "nt", "session launch is not qualified on Windows")
 class SessionPeer(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -137,7 +227,7 @@ class SessionPeer(unittest.TestCase):
                 self.check(case["frame"], case.get("definition"))
 
     def host(self, *, hello=True):
-        temp = tempfile.TemporaryDirectory(prefix="vis-peer-", dir="/tmp")
+        temp = tempfile.TemporaryDirectory(prefix="vis-peer-", dir=SOCKET_TMP)
         self.addCleanup(temp.cleanup)
         host = Host(Path(temp.name), check=self.check)
         self.addCleanup(host.close)
@@ -311,7 +401,9 @@ class SessionPeer(unittest.TestCase):
             (cache,) = (sources / "__pycache__").glob("session_eval.*.pyc")
             # Keep the checked header intact but make the body unreadable.
             cache.write_bytes(cache.read_bytes()[:16] + b"invalid")
-            with tempfile.TemporaryDirectory(dir="/tmp", prefix="vis-peer-") as scratch:
+            with tempfile.TemporaryDirectory(
+                dir=SOCKET_TMP, prefix="vis-peer-"
+            ) as scratch:
                 host = Host(
                     Path(scratch), entry=sources / "session_peer.py", check=self.check
                 )
@@ -390,7 +482,7 @@ except RuntimeError:
         self.assertFalse(host.buffer)
         host.control.settimeout(0.1)
         with self.assertRaises(TimeoutError):
-            host.control.recv(1, socket.MSG_PEEK)
+            host.control.recv(1)
         host.control.settimeout(4)
         host.send({"id": cancel["id"], "value": "accepted"})
         host.send(

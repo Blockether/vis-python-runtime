@@ -50,18 +50,6 @@
       "${scratch_dir}"
     ]
   },
-  "platforms": {
-    "windows-arm64": {
-      "unavailable": [
-        "session"
-      ]
-    },
-    "windows-x64": {
-      "unavailable": [
-        "session"
-      ]
-    }
-  },
   "cli": {
     "operation": "cli",
     "help": "Run a Python command. Review the terminal and working directory grants before use.",
