@@ -353,3 +353,60 @@ def test_shipping_skips_interpreters_below_312(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("VIS_CODE_PYTHONS", str(old))
     build.ship_guest_code(tmp_path)
     assert "3.9" in capsys.readouterr().err
+
+
+def test_anext_with_default_starts_one_host_read_while_the_reply_is_pending():
+    _run_guest(r"""
+import asyncio
+import json
+
+import vis_runtime
+import vis_session
+
+starts = []
+waits = {}
+
+def page(text, more):
+    return {"__vis_page__": {
+        "text": text, "next_offset": 1,
+        "next": {"door": "page_next", "token": "test"} if more else None,
+        "all": {"door": "page_all", "token": "test"}, "data": {},
+    }}
+
+def host_call(operation, payload):
+    if operation == "__vis_rpc_start__":
+        request = json.loads(payload)
+        starts.append(request["tool"])
+        ident = str(len(starts))
+        first = request["tool"] == "session.show"
+        # A live host answers a page read only after a few takes.
+        waits[ident] = [None, None, {"value": page("one" if first else "two", first)}]
+        return ident
+    if operation == "__vis_rpc_cancel__":
+        return ""
+    reply = waits[payload].pop(0)
+    return "" if reply is None else json.dumps(reply)
+
+vis_session.host_call = host_call
+namespace = {}
+vis_runtime.install(namespace)
+namespace["__vis_loop_factory__"] = asyncio.new_event_loop
+rows = [{"tool": "session." + name, "summary": name, "contract": {"parameters": [
+    {"name": field, "required": True}, {"name": "kw", "kind": "var_keyword"},
+]}} for name, field in (("show", "path"), ("page", "request"))]
+vis_session.bind_tools(namespace, json.dumps([rows, []]))
+namespace["__vis_run_async__"]('''
+page = await show("a.txt")
+following = await anext(page, None)
+assert following == "two", following
+assert await anext(following, None) is None
+assert await anext(following, "end") == "end"
+try:
+    await anext(following)
+except StopAsyncIteration:
+    pass
+else:
+    raise AssertionError("anext without a default must raise at the end")
+''')
+assert starts == ["session.show", "session.page"], starts
+""")

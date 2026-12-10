@@ -4930,6 +4930,31 @@ eval = __vis_builtin_shim__(__vis_real_eval__, __vis_eval__)
 exec = __vis_builtin_shim__(__vis_real_exec__, __vis_exec__)
 
 
+__vis_anext_missing__ = object()
+
+
+def anext(iterator, default=__vis_anext_missing__):
+    """Return an awaitable for the next item of an async iterator, or default at its end."""
+    # The builtin with a default calls __await__ of the step again on each
+    # resume, so a host read that needs more than one take never finishes.
+    # The step starts now, as the builtin does, so gathered reads overlap.
+    try:
+        step = type(iterator).__anext__
+    except AttributeError:
+        raise TypeError("'%s' object is not an async iterator" % type(iterator).__name__) from None
+    pending = step(iterator)
+    if default is __vis_anext_missing__:
+        return pending
+
+    async def settle():
+        try:
+            return await pending
+        except StopAsyncIteration:
+            return default
+
+    return settle()
+
+
 def locals():
     # At module level `locals() is globals()` — `'{x}'.format(**locals())` and
     # `locals()['x']` are module idioms. In a block body report globals; inside a
