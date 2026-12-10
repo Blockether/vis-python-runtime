@@ -26,7 +26,8 @@ def stage(target, guest_sources):
         copy(source, target / source.name)
 
     if not guest_sources:
-        copy(ROOT / "resources/vis-python/tls_policy.py", target / "vis-python/tls_policy.py")
+        for name in ("tls_policy.py", "vis_bytecode.py"):
+            copy(ROOT / "resources/vis-python" / name, target / "vis-python" / name)
 
     sdk = ROOT / "sdk/src/blockether/vis"
     files = {

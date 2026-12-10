@@ -134,6 +134,31 @@ fn runs_system_python_over_the_worker_protocol() {
         &source.join("package/schema"),
         &runtime.join("sdk/blockether/vis/_data/schema"),
     );
+    assert!(
+        Command::new(&python)
+            .args(["-I", "-B"])
+            .arg(source.join("scripts/ship-session-code.py"))
+            .arg(&runtime)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let truncated = runtime
+        .join("vis-python/__pycache__")
+        .read_dir()
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("tls_policy.")
+        })
+        .unwrap();
+    // Keep the checked-hash header and source; remove only the marshalled code.
+    let bytes = std::fs::read(&truncated).unwrap();
+    assert_eq!(&bytes[4..8], &[3, 0, 0, 0]);
+    std::fs::write(&truncated, &bytes[..16]).unwrap();
     let secret = root.join("outside.txt");
     std::fs::write(&secret, "outside the policy").unwrap();
     let socket = root.join("sock");

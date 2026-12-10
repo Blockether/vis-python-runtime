@@ -17,8 +17,11 @@ from pathlib import Path
 from threading import Condition, Lock, Thread, get_ident
 
 # Isolated mode excludes the script directory. Import only from the verified runtime.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_runtime = Path(__file__).resolve().parent
+_guest = _runtime / "vis-python"
+sys.path[:0] = [str(_runtime), str(_guest)]
 try:
+    from vis_bytecode import install as install_bytecode
     from vis_extension_access import AccessRequests, active_access
     from vis_extension_dependencies import (
         Fault,
@@ -30,12 +33,12 @@ try:
     from vis_extension_discovery import discover_loose, loose_entry
     from vis_extension_socket import connect_control
 finally:
-    sys.path.pop(0)
+    del sys.path[:2]
+install_bytecode(_guest, _runtime / "sdk")
 
 
 def configure_tls(request):
-    guest = Path(__file__).resolve().parent / "vis-python"
-    sys.path.insert(0, str(guest))
+    sys.path.insert(0, str(_guest))
     try:
         import tls_policy
     finally:

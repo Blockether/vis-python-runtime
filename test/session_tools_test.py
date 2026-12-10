@@ -105,6 +105,7 @@ assert not replies and calls[-1] == "__vis_rpc_cancel__"
 def test_shipped_code_relocates_and_falls_back(tmp_path):
     program = r"""
 import importlib.util
+import marshal
 import os
 import pathlib
 import subprocess
@@ -146,15 +147,34 @@ def check_filenames(code):
 check_filenames(vis_runtime.sandbox_code())
 assert not compiles
 vis_runtime._MODULE_CODE.clear()
-cache.write_bytes(b"not bytecode")
-check_filenames(vis_runtime.sandbox_code())
-assert compiles == ["async_runtime"]
-vis_runtime._MODULE_CODE.clear()
+for count, body in enumerate((b"not bytecode", marshal.dumps(None)), 1):
+    cache.write_bytes(body)
+    check_filenames(vis_runtime.sandbox_code())
+    assert compiles == ["async_runtime"] * count
+    vis_runtime._MODULE_CODE.clear()
+pyc.write_bytes(pyc.read_bytes()[:16])
 build.ship_guest_code(package)
 with origin.open("ab") as file:
     file.write(b"\n# source changed\n")
 check_filenames(vis_runtime.sandbox_code())
-assert compiles == ["async_runtime", "async_runtime"]
+assert compiles == ["async_runtime"] * 3
+
+# The extension peer also imports the shipped Python caches.
+for source, body in [(sources / "tls_policy.py", b""),
+                     (package / "sdk/blockether/vis/__init__.py", marshal.dumps(None))]:
+    cached = pathlib.Path(importlib.util.cache_from_source(str(source)))
+    cached.write_bytes(cached.read_bytes()[:16] + body)
+subprocess.run([sys.executable, "-I", "-B", "-c", '''
+import runpy
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+peer = runpy.run_path(str(root / 'vis_extension_peer.py'))
+peer['configure_tls']({})
+sys.path.insert(0, str(root / 'sdk'))
+from blockether import vis
+assert vis.__file__ == str(root / 'sdk/blockether/vis/__init__.py')
+''', package], check=True)
 """
     result = subprocess.run(
         [sys.executable, "-I", "-B", "-c", program, str(GUEST.parents[1]), str(tmp_path)],

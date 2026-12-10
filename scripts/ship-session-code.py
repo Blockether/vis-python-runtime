@@ -28,6 +28,10 @@ def main(package):
     os.environ.pop("VIS_PYTHON_SANDBOX_MODULE", None)
     sources = package / "vis-python"
     sys.path.insert(0, str(sources))
+    # Keep the loader itself source-only, even when refreshing an existing package.
+    from vis_bytecode import install
+
+    install(sources, package / "sdk")
     import vis_runtime
 
     vis_runtime.ship_code(sources)

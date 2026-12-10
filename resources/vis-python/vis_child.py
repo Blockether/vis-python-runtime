@@ -27,7 +27,11 @@ def main():
     with open(os.devnull, "rb") as null:
         os.dup2(null.fileno(), 0)
     os.dup2(2, 1)
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    guest = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, guest)
+    from vis_bytecode import install
+
+    install(guest, os.path.join(os.path.dirname(guest), "sdk"))
     from vis_child_channel import Session
 
     def confine(policy):
