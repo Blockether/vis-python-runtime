@@ -34,7 +34,6 @@ from typing import (
 from ._activity_runtime import activity_call, activity_spec
 from ._wire import JSONValue
 from .activity import Activity
-from .ui import _app_surfaces
 
 SymbolTag: TypeAlias = Literal["observation", "mutation", "verification", "external"]
 _DEFAULT_SYMBOL_TAG: SymbolTag = "observation"
@@ -1872,7 +1871,18 @@ class SessionApp:
                     "vis.SessionApp icon must be one of " + ", ".join(icons)
                 )
         if self.surfaces is not None:
-            object.__setattr__(self, "surfaces", _app_surfaces(self.surfaces))
+            from blockether.vis import _contracts
+
+            rules = _contracts.definition("view", "app_surfaces")["properties"]
+            if not isinstance(self.surfaces, dict) or set(self.surfaces) - rules.keys():
+                raise TypeError("vis.SessionApp surfaces must map inline and session")
+            for key, value in self.surfaces.items():
+                rule = rules[key]
+                if rule.get("type") == "boolean" and not isinstance(value, bool):
+                    raise TypeError(f"vis.SessionApp surfaces {key} must be Boolean")
+                if "enum" in rule and value not in rule["enum"]:
+                    raise TypeError(f"vis.SessionApp surfaces {key} is not valid")
+            object.__setattr__(self, "surfaces", dict(self.surfaces))
         if self.roles is not None:
             from blockether.vis import _contracts
 
