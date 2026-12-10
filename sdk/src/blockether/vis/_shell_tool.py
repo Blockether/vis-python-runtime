@@ -125,7 +125,7 @@ class _ToolShellTask(HostFuture[ShellResult]):
         return ShellResult(value, self._read_logs)
 
     def _read_logs(self, spec: ShellLogOptions) -> Mapping[str, JSONValue]:
-        return self._op("logs", **spec)
+        return self._op("logs", **cast("Mapping[str, JSONValue]", spec))
 
     @property
     def logs(self) -> ShellLogs:
