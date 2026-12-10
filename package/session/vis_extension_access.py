@@ -7,6 +7,7 @@ import socket
 import sys
 from contextlib import contextmanager, nullcontext
 from threading import get_ident
+from weakref import WeakSet
 
 from vis_extension_dependencies import Fault
 
@@ -66,11 +67,21 @@ def requested_name(kind, name):
 
 
 class AccessRequests:
-    """The operating-system jail remains the authority for all operations."""
+    """The operating-system jail remains the authority for all operations.
+
+    Every extension of a worker has its own requests, and one process-wide audit
+    hook routes each operation to the extension whose call runs on this thread.
+    """
+
+    _all = WeakSet()
+    _hooked = False
 
     def __init__(self):
         self._active = None
-        sys.addaudithook(self._audit)
+        AccessRequests._all.add(self)
+        if not AccessRequests._hooked:
+            sys.addaudithook(AccessRequests._audit)
+            AccessRequests._hooked = True
 
     @contextmanager
     def activate(self, extension, call, exchange):
@@ -92,7 +103,8 @@ class AccessRequests:
             _handler.reset(token)
             self._active = parent
 
-    def _audit(self, event, args):
+    @staticmethod
+    def _audit(event, args):
         if event in _EXEC_EVENTS:
             kind = "exec"
             name = executable_name(args[0]) if args else None
@@ -104,7 +116,13 @@ class AccessRequests:
             name = connection_name(address)
         else:
             return
-        self._request(kind, name)
+        thread = get_ident()
+        for requests in list(AccessRequests._all):
+            active = requests._active
+            if active is not None and active[0] == thread:
+                requests._request(kind, name)
+                return
+        raise Fault("access-denied", "This operation needs an active call and a valid access identity.")
 
     def _request(self, kind, name):
         active = self._active

@@ -363,6 +363,60 @@
                              (verdict "network" "example.test:22" true))
                       "value"))))))))
 
+(defn- shared-access-test!
+  [argv root]
+  ;; Two loose extensions with access requests share one worker. An operation of
+  ;; one goes to the host as its request; the other extension does not refuse it.
+  (let [dirs (into {}
+                   (for [package ["a" "b"]]
+                     (let [dir (io/file root (str "access-" package))]
+                       (.mkdir dir)
+                       (spit (io/file dir "entry.py")
+                             (str "import sys\n" "from blockether.vis import Extension\n"
+                                  "ext = Extension('access-" package "', description='Request access.')\n"
+                                  "@ext.tool\n" "def run():\n" "    \"Start one program.\"\n"
+                                  "    sys.audit('subprocess.Popen', '/usr/bin/vis-probe', [], None, None)\n"
+                                  "    return 'ran'\n"))
+                       [package dir])))
+        declarations (into {}
+                           (for [[package dir] dirs]
+                             [package
+                              (let [found (atom nil)]
+                                (with-worker! argv
+                                              (fn [send!]
+                                                (reset! found
+                                                        (get-in (send! 2 {"op" "discover"
+                                                                          "package_dir" (str dir)
+                                                                          "entry" "entry.py"})
+                                                                ["value" "declaration"]))))
+                                @found)]))
+        asked (atom [])]
+    (with-worker!
+      argv
+      (fn [send!]
+        (doseq [[id package] [[2 "a"] [3 "b"]]]
+          (is (= {"bound" ["run"]}
+                 (get (send! id {"op" "bind"
+                                 "package" package
+                                 "package_dir" (str (dirs package))
+                                 "implementation" "entry.py"
+                                 "declaration" (declarations package)
+                                 "prepared" {}
+                                 "origin" "discovered"
+                                 "access_requests" true})
+                      "value"))))
+        (doseq [[id package] [[4 "a"] [5 "b"]]]
+          (is (= "ran"
+                 (get (send! id
+                             {"op" "call" "call" (str "call-" package) "package" package
+                              "kind" "tool" "target" "run" "arguments" {}}
+                             (fn [frame]
+                               (swap! asked conj (get-in frame ["payload" "extension"]))
+                               {"is_approved" true}))
+                      "value"))
+              package))
+        (is (= ["access-a" "access-b"] @asked))))))
+
 (defn- denied-final-path-test!
   [executable peer root]
   ;; A Windows LPAC jail refuses the final path of a handle in a granted root.
@@ -474,6 +528,7 @@
                                                                      "handler" "hello"}]}))
              (loose-extension-test! argv root entry)
              (shared-loose-test! argv root)
-             (access-request-test! argv root entry)))
+             (access-request-test! argv root entry)
+             (shared-access-test! argv root)))
          (finally (doseq [path (reverse (file-seq root))]
                     (io/delete-file path true))))))
