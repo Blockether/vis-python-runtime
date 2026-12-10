@@ -15,7 +15,7 @@ class Greeting:
 
 
 class Greeter:
-    def hello(
+    async def hello(
         self,
         name: Annotated[str, "Nonblank name of the recipient."],
         *,

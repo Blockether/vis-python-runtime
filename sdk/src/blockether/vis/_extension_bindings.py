@@ -12,6 +12,7 @@ from inspect import (
     Signature,
     _ParameterKind,
     getattr_static,
+    iscoroutinefunction,
     isfunction,
     unwrap,
 )
@@ -313,6 +314,13 @@ def _alias_keywords(
 
 def _wrap_aliases(fn: Callable[..., Any], keywords: _Keywords) -> Callable[..., Any]:
     """Use the alias checks also when Python calls the binding without a host."""
+
+    if iscoroutinefunction(fn):
+        @wraps(fn)
+        async def acall(*args: Any, **kwargs: Any) -> Any:
+            return await fn(*args, **keywords(args, kwargs))
+
+        return acall
 
     @wraps(fn)
     def call(*args: Any, **kwargs: Any) -> Any:

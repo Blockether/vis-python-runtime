@@ -14,7 +14,7 @@ else:
 
 
 @ext.tool
-def save(message: str) -> dict:
+async def save(message: str) -> dict:
     vis.state.update({"message": message, "count": 0})
     attachment = vis.Attachment.publish(message.encode(), filename="message.txt")
     source = vis.Attachment.publish("notes.txt")

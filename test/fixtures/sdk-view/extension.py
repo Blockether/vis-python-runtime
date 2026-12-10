@@ -33,5 +33,5 @@ def open_review(app):
 
 
 @ext.tool()
-def status():
+async def status():
     return {"last": vis.state.get("last"), "view_id": panel.id}

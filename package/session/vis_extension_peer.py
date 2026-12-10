@@ -133,7 +133,12 @@ async def await_result(value):
     return await value
 
 
-def settle(value):
+def require_async_tool(name, handler):
+    if not inspect.iscoroutinefunction(handler):
+        raise Fault("invalid-tool", f"Define tool {name!r} with async def.")
+
+
+def settle_callback(value):
     if inspect.isawaitable(value):
         return asyncio.run(await_result(value))
     return value
@@ -248,6 +253,8 @@ class Extension:
                 or loose.declaration != declaration
             ):
                 raise Fault("discovery-changed", "Rediscover the extension before binding it.")
+            for name, handler in loose.tools.items():
+                require_async_tool(name, handler)
             return loose.bind(self)
         if self.discovered is not None:
             raise Fault("invalid-entry", "Bind a discovered extension with its discovery origin.")
@@ -293,6 +300,9 @@ class Extension:
             _, handlers = sdk_extension._declaration()
             reply = sdk_extension._bind_reply()
             tools = dict.fromkeys(package.tool_targets())
+            for cid, target in package.targets.items():
+                if target in tools:
+                    require_async_tool(target, handlers[cid])
             callbacks = {
                 target: handlers[cid]
                 for cid, target in package.targets.items()
@@ -312,6 +322,7 @@ class Extension:
                 raise Fault(
                     "missing-tool", f"Bind the declared tool {name} to a callable."
                 )
+            require_async_tool(name, handler)
             tools[name] = (handler, tool.get("parameters", []))
         self.tools = tools
         return {"bound": list(tools)}
@@ -320,12 +331,12 @@ class Extension:
         name = request["target"]
         if request["kind"] == "callback":
             if name == "view_event":
-                settle(self.backend.view_action(name, request["arguments"]))
+                settle_callback(self.backend.view_action(name, request["arguments"]))
                 return None
             if name not in self.callbacks:
                 raise Fault("unknown-target", "Select a bound callback.")
             if name.startswith("app_actions/"):
-                settle(self.backend.view_action(name, request["arguments"]))
+                settle_callback(self.backend.view_action(name, request["arguments"]))
                 return None
             return invoke_callback(self.callbacks[name], request, host_call)
         if request["kind"] != "tool" or name not in self.tools:
@@ -335,13 +346,13 @@ class Extension:
 
         arguments = request["arguments"]
         if self.discovered is not None:
-            return encode(settle(self.discovered.call(name, arguments)))
+            return encode(asyncio.run(self.discovered.call(name, arguments)))
         if self.package is not None:
             # Keep records, so the session gets objects, as from a loose extension.
-            return encode(settle(self.package.invoke_tool(name, arguments)))
+            return encode(asyncio.run(self.package.invoke_tool(name, arguments)))
         handler, parameters = self.tools[name]
         args, kwargs = tool_arguments(name, parameters, arguments)
-        return settle(handler(*args, **kwargs))
+        return asyncio.run(handler(*args, **kwargs))
 
     def dispatch(self, request, host_call):
         operation = request["op"]
@@ -420,7 +431,7 @@ def invoke_callback(handler, request, host_call):
         args = [payload]
     try:
         positional, named = _call_arguments(handler, args, {})
-        return encode_plain(settle(handler(*positional, **named)))
+        return encode_plain(settle_callback(handler(*positional, **named)))
     finally:
         active = False
 

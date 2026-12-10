@@ -33,6 +33,9 @@ The first run with a new engine copy can take more than one minute. See
   agent, continue a conversation or connect to a shared gateway.
 - [Python API reference](https://vis.blockether.com/python-sdk-api/) — browse
   classes, methods, signatures and types generated from the SDK source.
+Extension workers require `async def` for tool handlers. This includes methods
+on objects registered with `Extension.expose`. The worker rejects sync tools at bind.
+
 - [Extension guide](https://vis.blockether.com/extending.html) — add tools to Vis.
 - [Decision models](https://vis.blockether.com/decision-models.html) — download
   Laya or GLiNER2.5, train both heads offline, publish FP32 and select a version.
