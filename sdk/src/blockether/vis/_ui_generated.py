@@ -68,29 +68,23 @@ def _ui_app(
     request.update(
         {"placement": "attachment", "title": str(title), "nodes": list(nodes)}
     )
-    _ops.prepend_nodes(request, header, "nodes", "header", "live_view")
+    _ops.prepend_header(request, header)
     if description is not None:
         request["description"] = str(description)
     if key is not None:
         request["key"] = str(key)
     if shortcuts is not None:
         request["shortcuts"] = _vis.ui._shortcut_list(shortcuts)
-    _ops.put_enum(request, "icon", icon, "app_icon", "live_view")
+    if icon is not None:
+        request["icon"] = icon
     if surfaces is not None:
-        request["surfaces"] = _ops.checked_mapping("surfaces", surfaces, "app_surfaces")
+        request["surfaces"] = _vis.ui._app_surfaces(surfaces)
     if settings_name is not None:
         request["settings_name"] = str(settings_name)
-    _ops.put_dependent_fields(
-        request,
-        "scope",
-        scope,
-        "app_scope",
-        "is_persistent",
-        is_persistent,
-        key,
-        "live_view",
-        "global",
-    )
+    if scope is not None:
+        request["scope"] = scope
+    if is_persistent is not None:
+        request["is_persistent"] = is_persistent
     if state is not None:
         request["state"] = dict(state)
     return request
@@ -110,7 +104,16 @@ def _ui_shortcut(
     of a `shortcut` event) and `node_id` (a button or selectable card). `label` is
     the short legend text.
     """
-    return _vis.ui._checked_shortcut(key, action, node_id=node_id, label=label)
+    return {
+        k: value
+        for k, value in (
+            ("key", key),
+            ("action", action),
+            ("node_id", node_id),
+            ("label", label),
+        )
+        if k == "key" or value is not None
+    }
 
 
 def _ui_avatar(
@@ -190,8 +193,6 @@ def _ui_button(
     Read `clicks` in `view.state()`. Use `reveals="key"` to show another app.
     Set `is_local=True` to run `on` in the client without sending an event.
     """
-    _vis.ui._command_icon(spec.get("icon"))
-    _vis.ui._check_button_variant(node_id, variant)
     return _vis.ui._live_node(
         "button",
         node_id,
@@ -275,7 +276,7 @@ def _ui_canvas_edge(source_id: object, **spec: JSONInput) -> CanvasValue:
 
     Use `is_active=True` to animate the arrow.
     """
-    return _vis.ui._checked_edge(source_id, spec)
+    return _vis.ui._canvas_edge(source_id, spec)
 
 
 def _ui_canvas_frame(
@@ -313,9 +314,8 @@ def _ui_canvas_picture(
     Use `fit="contain"` to keep the whole picture visible.
     """
     fields = _ops.source_fields("picture", data_or_path, None, media_type)
-    return _ops.checked_value(
+    return _ops.canvas_value(
         "picture",
-        "canvas_picture_declaration",
         {**fields, "alt": alt, "fit": fit},
         ["fit"],
     )
@@ -478,7 +478,7 @@ def _ui_collapsible(
         label=str(label),
         default_expanded=default_expanded,
         description=description,
-        icon=_vis.ui._command_icon(icon),
+        icon=icon,
         is_growing=is_growing,
         when=when,
         bind=bind,
@@ -690,7 +690,6 @@ def _ui_flex(
 
     Use `is_growing=True` on a child to let it take free space.
     """
-    _vis.ui._check_flex_direction(direction, is_wrapping, justify)
     return _vis.ui._container(
         "flex",
         children,
@@ -759,7 +758,7 @@ def _ui_heading(
         return _vis.ui._live_node(
             "heading",
             text,
-            dict(spec, **growth, text=str(live_text), level=spec.get("level", 2)),
+            dict(spec, **growth, text=str(live_text)),
         )
     if spec:
         raise TypeError("live heading options require both id and text")
@@ -788,7 +787,6 @@ def _ui_image(
     Give the result of `vis.ui.picture(...)` as `before`. An oversized picture
     raises `ValueError`.
     """
-    _ops.check_text("image", "alt", alt)
     fields = _ops.source_fields("picture", data_or_path, None, media_type)
     _ops.add_comparison(fields, "picture", "before", before)
     return _vis.ui._live_node(
@@ -856,7 +854,7 @@ def _ui_listing(
         dict(
             spec,
             items=items,
-            is_ordered=bool(is_ordered),
+            is_ordered=is_ordered,
             when=when,
             bind=bind,
             hint=hint,
@@ -888,7 +886,6 @@ def _ui_media(
 
     Oversized media raises `ValueError`.
     """
-    _ops.check_text("media", "alt", alt)
     fields = _ops.source_fields("media", source, kind, media_type)
     _ops.add_comparison(fields, "media", "before", before, "kind")
     return _vis.ui._live_node(
@@ -926,7 +923,7 @@ def _ui_menu(
         items,
         id=node_id,
         label=str(label),
-        icon=_vis.ui._command_icon(icon),
+        icon=icon,
         is_growing=is_growing,
         when=when,
         bind=bind,
@@ -1092,7 +1089,6 @@ def _ui_plaintext(
 
     The answer is a `str` or `None`.
     """
-    _vis.ui._command_icon(spec.get("icon"))
     spec.update(_vis.ui._node_options(when, bind, hint))
     return _vis.ui._node("plaintext", name, spec)
 
@@ -1210,7 +1206,7 @@ def _ui_section(
         id=id,
         label=str(label),
         description=description,
-        icon=_vis.ui._command_icon(icon),
+        icon=icon,
         is_growing=is_growing,
         when=when,
         bind=bind,
@@ -1567,7 +1563,7 @@ def _ui_toggle(
     **spec: object,
 ) -> dict[str, Any]:
     """Choose one option, or a list of options when `is_multiple` is true."""
-    spec["options"] = _vis.ui._checked_toggle_options(options)
+    spec["options"] = _vis.ui._toggle_options(options)
     spec["is_multiple"] = is_multiple
     spec.update(_vis.ui._node_options(when, bind, hint))
     return _vis.ui._node("toggle", name, spec)
@@ -1585,5 +1581,5 @@ def _toggle_option(
         "label": value if label is None else label,
     }
     if icon is not None:
-        option["icon"] = _vis.ui._command_icon(icon)
+        option["icon"] = icon
     return option

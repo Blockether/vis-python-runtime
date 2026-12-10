@@ -173,29 +173,6 @@ def _base64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
-@cache
-def _text_rule(component: str, field: str) -> dict[str, Any]:
-    found = _contracts.component_variant(component)
-    if found is None:
-        raise LookupError(component)
-    return found[1]["properties"][field]
-
-
-def check_text(component: str, field: str, value: object) -> None:
-    """Check a required nonblank text field of a node."""
-    rule = _text_rule(component, field)
-    if (
-        not isinstance(value, str)
-        or not value.strip()
-        or not rule["minLength"] <= len(value) <= rule["maxLength"]
-    ):
-        raise ValueError(
-            rule["x-vis-source-text"].format(
-                min=rule["minLength"], max=rule["maxLength"]
-            )
-        )
-
-
 def add_comparison(
     fields: dict[str, Any],
     rule: str,
@@ -215,16 +192,14 @@ def add_comparison(
             fields[field] = comparison
 
 
-def checked_value(
-    kind: str, shape: str, fields: dict[str, Any], optional: list[str]
-) -> CanvasValue:
-    """Check the wire fields before marking the value as checked."""
+def canvas_value(kind: str, fields: dict[str, Any], optional: list[str]) -> CanvasValue:
+    """Mark the builder result so callers can distinguish it from a raw mapping."""
     wire = {
         key: value
         for key, value in fields.items()
         if value is not None or key not in optional
     }
-    return CanvasValue(kind, _contracts.validate("view", shape, wire))
+    return CanvasValue(kind, wire)
 
 
 def _field_fault(shape: str, code: str, **fields: object) -> str:
@@ -310,80 +285,15 @@ def canvas_item(item_id: object, fields: dict[str, Any], title: object) -> Canva
     )
 
 
-def prepend_nodes(
-    request: dict[str, Any], values: Any, nodes: str, ids: str, shape: str
-) -> None:
-    """Prepend nodes with IDs to the body and store their IDs in order."""
+def prepend_header(request: dict[str, Any], values: Any) -> None:
+    """Put header controls in the node list and record their IDs in order."""
     if values is None:
         return
-    values = list(values)
-    for index, node in enumerate(values):
-        if isinstance(node, dict) and "id" not in node:
-            filled = _contracts.fill_live_node(node)
-            if "id" in filled:
-                values[index] = dict(node, id=filled["id"])
-    if not all(isinstance(node, dict) and node.get("id") for node in values):
-        raise ValueError(_field_fault(shape, "header"))
-    request[nodes] = values + request[nodes]
-    request[ids] = [str(node["id"]) for node in values]
-
-
-def put_enum(
-    request: dict[str, Any], field: str, value: Any, enum: str, shape: str
-) -> None:
-    """Check an optional enumeration field before adding it."""
-    if value is not None:
-        values = _contracts.definition("view", enum)["enum"]
-        if value not in values:
-            raise ValueError(
-                _field_fault(shape, "enum", field=field, values=", ".join(values))
-            )
-        request[field] = value
-
-
-def checked_mapping(field: str, value: Any, shape: str) -> dict[str, Any]:
-    """Copy a closed map with optional Boolean or enumeration properties."""
-    rules = _contracts.definition("view", shape)["properties"]
-    if not isinstance(value, dict) or set(value) - set(rules):
-        raise TypeError(
-            _field_fault(shape, "shape", field=field, keys=" and ".join(sorted(rules)))
-        )
-    for key, rule in rules.items():
-        if key not in value:
-            continue
-        if rule.get("type") == "boolean" and not isinstance(value[key], bool):
-            raise TypeError(_field_fault(shape, "boolean", field=field, key=key))
-        if "enum" in rule and value[key] not in rule["enum"]:
-            raise TypeError(
-                _field_fault(
-                    shape, "enum", field=field, key=key, values=", ".join(rule["enum"])
-                )
-            )
-    return dict(value)
-
-
-def put_dependent_fields(
-    request: dict[str, Any],
-    field: str,
-    value: Any,
-    enum: str,
-    flag: str,
-    enabled: Any,
-    key: object,
-    shape: str,
-    required_for: str,
-) -> None:
-    """Check an optional flag and a required key controlled by an enum value."""
-    put_enum(request, field, value, enum, shape)
-    fields = {"field": field, "value": required_for, "flag": flag}
-    if enabled is not None:
-        if not isinstance(enabled, bool):
-            raise TypeError(_field_fault(shape, "flag_type", field=flag))
-        if value != required_for:
-            raise ValueError(_field_fault(shape, "flag_value", **fields))
-        request[flag] = enabled
-    if value == required_for and (key is None or not str(key).strip()):
-        raise ValueError(_field_fault(shape, "required_key", **fields))
+    nodes = list(values)
+    if not all(isinstance(node, Mapping) for node in nodes):
+        raise TypeError("header nodes must be mappings")
+    request["nodes"] = nodes + request["nodes"]
+    request["header"] = [node.get("id", node.get("name")) for node in nodes]
 
 
 def field_bound(node_type: str, field: str) -> int:

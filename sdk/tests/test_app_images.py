@@ -103,8 +103,7 @@ def test_image_refuses_a_large_picture_and_bytes_of_another_type(tmp_path):
         ui.image("text", b"hello", alt="Text")
     with pytest.raises(ValueError, match="not image/png"):
         ui.image("gif", GIF, alt="Gif", media_type="image/png")
-    with pytest.raises(ValueError, match="alt"):
-        ui.image("gif", GIF, alt=" ")
+    assert ui.image("gif", GIF, alt=" ")["alt"] == " "
 
 
 FIXTURES = CONTRACT / "fixtures"

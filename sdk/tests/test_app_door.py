@@ -203,16 +203,38 @@ def test_shortcut_builder_follows_the_contract():
     pressed = ui.app.shortcut("Space", node_id="go", label="Press Go")
     assert pressed == {"key": "Space", "node_id": "go", "label": "Press Go"}
     validate("view", "shortcut", pressed)
-    with pytest.raises(ValueError, match="ArrowUp"):
-        ui.app.shortcut("Escape", "close")
-    with pytest.raises(ValueError, match="exactly one"):
-        ui.app.shortcut("r")
-    with pytest.raises(ValueError, match="exactly one"):
-        ui.app.shortcut("r", "next", node_id="go")
-    with pytest.raises(ValueError, match="at most 40"):
-        ui.app.shortcut("r", "next", label="x" * 41)
     with pytest.raises(TypeError, match="list"):
         ui.app("Review", ui.button("go", label="Go"), shortcuts="r")
+
+
+@pytest.mark.parametrize("is_patch", [False, True])
+def test_invalid_builder_declaration_surfaces_gateway_message(open_gateway, is_patch):
+    kind = "patch" if is_patch else "live-view"
+    code = f"vis/view-invalid-{kind}"
+    message = "node bad /variant - unknown button variant"
+
+    class ViewGateway(Gateway):
+        def respond(self, method, path, raw):
+            if raw and b'"not-a-variant"' in raw:
+                self.rejected = json.loads(raw)
+                return 400, {
+                    "error": {"type": code, "message": message, "is_public": True}
+                }
+            return super().respond(method, path, raw)
+
+    gateway = open_gateway(ViewGateway)
+    invalid = ui.button("bad", "Bad", variant="not-a-variant")
+    if is_patch:
+        view = gateway.attach(app())
+        with pytest.raises(errors.GatewayError, match=message):
+            view.add(invalid)
+        assert gateway.rejected["ops"][0]["node_spec"] == invalid
+        view.close()
+    else:
+        with gateway.client.bind(session="s-1"):
+            with pytest.raises(errors.GatewayError, match=message):
+                View.open("Invalid", invalid)
+        assert gateway.rejected["nodes"] == [invalid]
 
 
 def test_session_attach_opens_the_app_over_the_sdk_route(open_gateway):
@@ -874,30 +896,22 @@ def test_the_door_opens_an_app_again_with_its_current_validators(
     handle.close()
 
 
-def test_shortcut_builders_validate_locally_and_open_defers_to_the_host(
-    monkeypatch, open_gateway
-):
-    # Live apps D7: standalone builders still validate without a host.
+def test_invalid_shortcuts_reach_the_host(open_gateway):
     r = ui.app.shortcut("r", "refresh")
-    with pytest.raises(ValueError, match="given twice"):
-        ui.app("A", ui.button("go", label="Go"), shortcuts=[r, r])
-    many = [ui.app.shortcut(chr(ord("a") + i % 26) * 1, "x") for i in range(26)]
-    many += [ui.app.shortcut(k, "x") for k in "0123456"]
-    with pytest.raises(ValueError, match="at most 32"):
-        ui.app("A", ui.button("go", label="Go"), shortcuts=many)
-    for bad, message in (
-        ({"key": "r"}, "exactly one"),
-        ({"key": "r", "action": "a", "node_id": "go"}, "exactly one"),
-        ({"key": "Escape", "action": "a"}, "ArrowUp"),
-        ({"key": "r", "action": "a", "when": "x"}, "no field"),
+    many = [ui.app.shortcut(k, "x") for k in "abcdefghijklmnopqrstuvwxyz0123456"]
+    for shortcuts in (
+        [r, r],
+        many,
+        [ui.app.shortcut("r")],
+        [ui.app.shortcut("r", "a", node_id="go")],
+        [ui.app.shortcut("Escape", "a")],
+        [{"key": "r", "action": "a", "when": "x"}],
     ):
-        with pytest.raises(ValueError, match=message):
-            ui.app("A", ui.button("go", label="Go"), shortcuts=[bad])
         gateway = open_gateway()
-        with gateway.client.bind(session="s-1"):
-            with pytest.raises(errors.GatewayError, match="invalid-request"):
-                View.open("A", ui.button("go", label="Go"), shortcuts=[bad])
-        assert gateway.envelopes("open")[-1]["view"]["shortcuts"] == [bad]
+        declaration = ui.app("A", ui.button("go", label="Go"), shortcuts=shortcuts)
+        with pytest.raises(errors.GatewayError, match="invalid-request"):
+            gateway.attach(declaration)
+        assert gateway.envelopes("open")[-1]["view"]["shortcuts"] == shortcuts
     gateway = open_gateway()
     handle = gateway.attach(app(), owner="bot")
     sent = len(gateway.calls)

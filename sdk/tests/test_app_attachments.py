@@ -187,31 +187,25 @@ def test_app_declaration_is_an_attachment_placement():
     }
 
 
-def test_app_surfaces_declaration_is_a_valid_view_and_a_typo_fails_at_once():
-    # Live app surfaces: a misspelled surface used to reach the engine and fail
-    # there, far from the declaration that held it.
-    app = ui.app("Board", ui.thread("t"), surfaces={"inline": False, "session": "chat"})
-    validate("view", "app_surfaces", app["surfaces"])
-    for wrong in ({"session": "side"}, {"inline": "no"}, {"place": "chat"}):
-        with pytest.raises(TypeError):
-            ui.app("Board", ui.thread("t"), surfaces=wrong)
-
-
-def test_app_scope_declaration_is_checked_as_the_engine_checks_it():
-    # Global apps: the engine refuses these declarations; refuse them at the call.
-    app = ui.app("Board", ui.thread("t"), key="b", scope="global", is_persistent=False)
+def test_app_declaration_passes_surfaces_and_scope_through():
+    surfaces = {"inline": False, "session": "chat"}
+    app = ui.app(
+        "Board",
+        ui.thread("t"),
+        key="b",
+        scope="global",
+        is_persistent=False,
+        surfaces=surfaces,
+    )
+    assert app["surfaces"] == surfaces
+    assert app["surfaces"] is not surfaces
     assert (app["scope"], app["is_persistent"]) == ("global", False)
     assert "scope" not in ui.app("Board", ui.thread("t"))
-    with pytest.raises(ValueError, match="scope must be one of"):
-        ui.app("Board", ui.thread("t"), key="b", scope="machine")
-    with pytest.raises(ValueError, match="is_persistent"):
-        ui.app("Board", ui.thread("t"), key="b", is_persistent=False)
-    with pytest.raises(ValueError, match="is_persistent"):
-        ui.app("Board", ui.thread("t"), key="b", scope="session", is_persistent=True)
-    with pytest.raises(TypeError, match="True or False"):
-        ui.app("Board", ui.thread("t"), key="b", scope="global", is_persistent="no")
-    with pytest.raises(ValueError, match="needs a key"):
-        ui.app("Board", ui.thread("t"), scope="global")
+    # The gateway checks the map's fields and scope; the SDK only copies them.
+    raw = {"place": "chat"}
+    app = ui.app("Board", ui.thread("t"), scope="machine", surfaces=raw)
+    assert app["surfaces"] == raw
+    assert app["scope"] == "machine"
 
 
 def test_app_header_nodes_lead_the_nodes_and_name_the_header():
@@ -219,8 +213,14 @@ def test_app_header_nodes_lead_the_nodes_and_name_the_header():
     app = ui.app("Board", ui.thread("t"), header=[new])
     assert app["header"] == ["new"]
     assert app["nodes"][0] == new
-    with pytest.raises(ValueError, match="needs an id"):
-        ui.app("Board", ui.thread("t"), header=[{"type": "button"}])
+    field = ui.plaintext("search", placeholder="Search")
+    app = ui.app("Board", ui.thread("t"), header=[field])
+    assert app["header"] == ["search"]
+    assert app["nodes"][0] == {
+        "type": "plaintext",
+        "name": "search",
+        "placeholder": "Search",
+    }
 
 
 def test_attach_opens_one_app_and_answers_its_handle(host):
@@ -481,7 +481,7 @@ def test_a_failed_callback_logs_an_error_and_goes_on(caplog):
         app.close()
 
 
-def test_app_icon_survives_open_and_rejects_an_unknown_name(host):
+def test_app_icon_survives_open(host):
     from blockether.vis import _contracts
 
     for icon in _contracts.definition("view", "app_icon")["enum"]:
@@ -489,5 +489,5 @@ def test_app_icon_survives_open_and_rejects_an_unknown_name(host):
         validate("view", "app_icon", declaration["icon"])
         app = View.attach(declaration)
         assert app.state()["icon"] == icon
-    with pytest.raises(ValueError, match="icon must be one of"):
-        ui.app("Tool", ui.thread("notes"), icon="not-an-icon")
+    raw = ui.app("Tool", ui.thread("notes"), icon="not-an-icon")
+    assert raw["icon"] == "not-an-icon"

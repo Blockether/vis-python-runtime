@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from os import PathLike
@@ -85,7 +84,6 @@ from blockether.vis._ui_generated import (
     _ui_timeline,
     _ui_toggle,
 )
-from blockether.vis._ui_runtime import checked_mapping
 from blockether.vis._ui_runtime import field_bound as _ui_bound
 from blockether.vis._ui_runtime import fit_items as _ui_fit
 from blockether.vis._ui_types import (
@@ -217,16 +215,6 @@ def _node(type_name: str, name: str, spec: Mapping[str, object]) -> dict[str, An
     return node
 
 
-def _command_icon(icon: object) -> object:
-    if icon is not None:
-        from blockether.vis import _contracts
-
-        icons = _contracts.definition("view", "command_icon")["enum"]
-        if icon not in icons:
-            raise ValueError("icon must be one of " + ", ".join(icons))
-    return icon
-
-
 def _container(
     kind: str,
     children: Sequence[str | Mapping[str, object]],
@@ -288,29 +276,10 @@ def _canvas_list(
 
 
 def _app_surfaces(surfaces: Mapping[str, str | bool]) -> dict[str, str | bool]:
-    """Check the surfaces used by SDK builders and attachments."""
-    return checked_mapping("surfaces", surfaces, "app_surfaces")
-
-
-class _ShortcutField(TypedDict, total=False):
-    maxLength: int
-
-
-class _ShortcutRules(TypedDict):
-    pattern: str
-    names: tuple[str, ...]
-    properties: dict[str, _ShortcutField]
-
-
-def _shortcut_rules() -> _ShortcutRules:
-    from blockether.vis import _contracts
-
-    key = _contracts.definition("view", "shortcut_key")["oneOf"]
-    return {
-        "pattern": next(b["pattern"] for b in key if "pattern" in b),
-        "names": tuple(next(b["enum"] for b in key if "enum" in b)),
-        "properties": _contracts.definition("view", "shortcut")["properties"],
-    }
+    """Copy the surfaces used by SDK builders and attachments."""
+    if not isinstance(surfaces, Mapping):
+        raise TypeError("surfaces must be a mapping")
+    return dict(surfaces)
 
 
 def _log_op(message: str, level: str, detail: str | None) -> dict[str, str]:
@@ -346,103 +315,25 @@ def _log_op(message: str, level: str, detail: str | None) -> dict[str, str]:
 
 def _shortcut_list(
     shortcuts: Sequence[Mapping[str, object]],
-) -> list[dict[str, JSONValue]]:
-    """Check a list of `vis.ui.app.shortcut(...)` values before the host sees it."""
-    from blockether.vis import _contracts
-
-    if isinstance(shortcuts, (str, Mapping)) or not isinstance(
-        shortcuts, (list, tuple)
-    ):
+) -> list[Mapping[str, object]]:
+    """Copy the shortcut list; Vis checks each shortcut on publication."""
+    if not isinstance(shortcuts, (list, tuple)):
         raise TypeError("shortcuts must be a list of vis.ui.app.shortcut(...) values")
-    limit = _contracts.definition("view", "live_view")["properties"]["shortcuts"].get(
-        "maxItems"
-    )
-    if limit is not None and len(shortcuts) > limit:
-        raise ValueError(f"an app has at most {limit} shortcuts, got {len(shortcuts)}")
-    checked, keys = [], set()
-    for shortcut in shortcuts:
-        if not isinstance(shortcut, Mapping):
-            raise TypeError("each shortcut must be a vis.ui.app.shortcut(...) value")
-        unknown = set(shortcut) - {"key", "action", "node_id", "label"}
-        if unknown:
-            raise ValueError(f"a shortcut has no field {sorted(unknown)[0]!r}")
-        one = _ui_shortcut(
-            shortcut.get("key"),
-            shortcut.get("action"),
-            node_id=shortcut.get("node_id"),
-            label=shortcut.get("label"),
-        )
-        if one["key"] in keys:
-            raise ValueError(f"the shortcut key {one['key']!r} is given twice")
-        keys.add(one["key"])
-        checked.append(one)
-    return checked
+    return list(shortcuts)
 
 
-def _checked_shortcut(
-    key: object, action: object = None, *, node_id: object = None, label: object = None
-) -> dict[str, Any]:
-    rules = _shortcut_rules()
-    if not isinstance(key, str) or not (
-        re.fullmatch(rules["pattern"], key) or key in rules["names"]
-    ):
-        raise ValueError(
-            "vis.ui.app.shortcut key must be one printable ASCII character from ! to ~ "
-            f"or one of {', '.join(rules['names'])}, got {key!r}"
-        )
-    if (action is None) == (node_id is None):
-        raise ValueError(
-            "vis.ui.app.shortcut requires exactly one of action and node_id"
-        )
-    shortcut = {"key": key}
-    for name, value in (("action", action), ("node_id", node_id), ("label", label)):
-        if value is None:
-            continue
-        limit = rules["properties"][name].get("maxLength")
-        if (
-            not isinstance(value, str)
-            or not value.strip()
-            or (limit is not None and len(value) > limit)
-        ):
-            bound = f" of at most {limit} characters" if limit else ""
-            raise ValueError(f"vis.ui.app.shortcut {name} must be nonblank text{bound}")
-        shortcut[name] = value
-    return shortcut
-
-
-def _checked_edge(source_id: object, spec: Mapping[str, JSONInput]) -> CanvasValue:
-    from blockether.vis import _contracts
-
+def _canvas_edge(source_id: object, spec: Mapping[str, JSONInput]) -> CanvasValue:
     if "from" in spec:
         raise ValueError("use source_id, not 'from', to set the arrow source")
     edge: dict[str, JSONInput] = {"from": str(source_id)}
     edge.update({k: v for k, v in spec.items() if v is not None})
-    return CanvasValue("edge", _contracts.validate("view", "canvas_edge", edge))
+    return CanvasValue("edge", edge)
 
 
-def _check_flex_direction(
-    direction: str, is_wrapping: bool | None, justify: str | None
-) -> None:
-    if direction == "column" and (is_wrapping is not None or justify is not None):
-        raise ValueError("Only a row takes is_wrapping or justify.")
-
-
-def _check_button_variant(node_id: object, variant: str | None) -> None:
-    from blockether.vis import _contracts
-
-    complaint = _contracts.button_variant_error(variant)
-    if complaint:
-        raise ValueError(f"button {node_id}: {complaint}")
-
-
-def _checked_toggle_options(
+def _toggle_options(
     options: Iterable[str | Mapping[str, JSONValue]],
 ) -> list[Mapping[str, JSONValue]]:
-    choices = [_toggle_option(one) if isinstance(one, str) else one for one in options]
-    for one in choices:
-        if isinstance(one, dict):
-            _command_icon(one.get("icon"))
-    return choices
+    return [_toggle_option(one) if isinstance(one, str) else one for one in options]
 
 
 def _check_table_columns(
@@ -1004,11 +895,6 @@ class Log(Node):
         Each argument is one stored line, not a raw byte fragment. A tone applies only
         to this call, and omitted tones are plain. Controls are displayed literally.
         """
-        from blockether.vis import _contracts
-
-        tones = _contracts.definition("view", "tone")["enum"]
-        if tone is not None and tone not in tones:
-            raise ValueError(f"log tone must be {', '.join(tones)}")
         given = lines[0] if len(lines) == 1 and not isinstance(lines[0], str) else lines
         return self._op("append", lines=[_log_text(line) for line in given], tone=tone)
 

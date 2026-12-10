@@ -6,18 +6,21 @@ import json
 import pytest
 from blockether.vis import _contracts
 from blockether.vis._ui_runtime import (
-    checked_value,
+    canvas_value,
     expand_edges,
     probe_media,
     source_fields,
 )
 from sdk_paths import CONTRACT
 
-FIXTURE = (
-    CONTRACT / "fixtures/ui-media.json"
-)
+FIXTURE = CONTRACT / "fixtures/ui-media.json"
 _FIXTURE = json.loads(FIXTURE.read_text(encoding="utf-8"))
-CASES = _FIXTURE["cases"] + _FIXTURE["arrow_cases"]
+# The gateway owns validation of canvas fields after the source has been encoded.
+CASES = [
+    case
+    for case in _FIXTURE["cases"]
+    if "canvas" not in case["request"] or "error" not in case["expect"]
+] + _FIXTURE["arrow_cases"]
 
 
 def _result(rule, request):
@@ -38,9 +41,8 @@ def _result(rule, request):
     source = request.get("url", request.get("data"))
     fields = source_fields(rule, source, request.get("kind"), request.get("media_type"))
     if "canvas" in request:
-        return checked_value(
+        return canvas_value(
             "picture",
-            "canvas_picture_declaration",
             dict(fields, **request["canvas"]),
             ["fit"],
         )

@@ -177,6 +177,9 @@ def test_python_builder_matches_view_schema(row):
         expected.update(logic)
     actual = build(*args, **kwargs)
     assert isinstance(actual, dict)
+    if path == "vis.ui.heading":
+        assert "level" not in actual
+        assert _contracts.fill_live_node(actual)["level"] == expected.pop("level")
     assert {key: actual[key] for key in expected} == expected
     if "type" in row:
         shape = _contracts.component_variant(row["type"])

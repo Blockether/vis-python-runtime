@@ -397,11 +397,9 @@ def _open_options(args: dict[str, Any]) -> None:
 
 
 def _operator_action(args: dict[str, Any]) -> None:
-    from blockether.vis._contracts import validate
-
     action = args["action"]
-    body = {"action": action} if isinstance(action, str) else action
-    args["action"] = validate("view", "operator_action", body)
+    if isinstance(action, str):
+        args["action"] = {"action": action}
 
 
 class View(Entity):

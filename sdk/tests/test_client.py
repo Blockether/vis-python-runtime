@@ -2372,7 +2372,16 @@ def test_global_apps_read_and_act_on_the_global_routes():
         if path.startswith(("/v1/capabilities", "/v1/clients")):
             return compatible(method, path, body)
         if path.startswith("/v1/apps/app-g/actions"):
-            return 200, {"is_accepted": True, **json.loads(body)}
+            action = json.loads(body)
+            if action["action"] == "no-such-action":
+                return 400, {
+                    "error": {
+                        "type": "vis/view-invalid-action",
+                        "message": "unknown operator action",
+                        "is_public": True,
+                    }
+                }
+            return 200, {"is_accepted": True, **action}
         if path.startswith("/v1/apps/app-g"):
             return 200, {"view": app}
         return 200, {"views": [app]}
@@ -2382,7 +2391,7 @@ def test_global_apps_read_and_act_on_the_global_routes():
         view = View.get("app-g")
         answer = view.action({"action": "activate", "node_id": "general"})
         assert view.action("interrupt")["action"] == "interrupt"
-        with pytest.raises(ValueError):
+        with pytest.raises(GatewayError, match="unknown operator action"):
             view.action("no-such-action")
     assert [item.id for item in listed] == ["app-g"]
     assert (view.scope, view.is_persistent, view.settings_key) == (
@@ -2399,6 +2408,7 @@ def test_global_apps_read_and_act_on_the_global_routes():
     assert sent == [
         ("GET", "/v1/apps?archived=true"),
         ("GET", "/v1/apps/app-g"),
+        ("POST", "/v1/apps/app-g/actions"),
         ("POST", "/v1/apps/app-g/actions"),
         ("POST", "/v1/apps/app-g/actions"),
     ]

@@ -461,9 +461,8 @@ def test_view_open_reports_declaration_faults_not_the_builder(
         assert path in card["text"]
 
 
-def test_canvas_edge_checks_its_own_shape():
-    with pytest.raises(ValueError, match="route"):
-        vis.ui.canvas.edge("item", route="zigzag")
+def test_canvas_edge_preserves_the_route_for_host_validation():
+    assert vis.ui.canvas.edge("item", route="zigzag")["route"] == "zigzag"
 
 
 @pytest.mark.parametrize(
@@ -555,14 +554,14 @@ def test_canvas_threads_follow_item_updates(monkeypatch, host_kind):
         assert board.cards == {} and board.threads == []
 
 
-def test_canvas_picture_requires_a_description():
+def test_canvas_picture_preserves_the_description_for_host_validation():
     import base64
 
     picture = next(
         card["picture"] for card in _canvas_fixture()["cards"] if "picture" in card
     )
-    with pytest.raises(ValueError):
-        vis.ui.canvas.picture(base64.b64decode(picture["data"]), alt="   ")
+    node = vis.ui.canvas.picture(base64.b64decode(picture["data"]), alt="   ")
+    assert node["alt"] == "   "
 
 
 def test_canvas_pictures_count_toward_the_view_limit():
@@ -681,12 +680,9 @@ def test_table_builder_refuses_text_columns():
         vis.ui.table("chats", columns=[vis.ui.table.column("chat", "Chat"), "Category"])
 
 
-def test_button_variant_is_kept_and_a_typo_names_the_variants():
-    # #430: a button had no hierarchy, and a misspelled variant reached the host.
+def test_button_variant_is_kept_when_supplied():
     assert vis.ui.button("save", "Save", variant="primary")["variant"] == "primary"
     assert "variant" not in vis.ui.button("save", "Save")
-    with pytest.raises(ValueError, match=r"primary, secondary, destructive.*'danger'"):
-        vis.ui.button("drop", "Drop", variant="danger")
 
 
 def test_outside_shows_an_unknown_button_variant_as_an_error_card():
@@ -812,13 +808,13 @@ def test_styled_output_appends_preserve_plain_text_and_chunk_tones(
         assert result["view"]["nodes"][0] == node
 
 
-def test_log_controls_are_visible_and_styles_are_closed(monkeypatch, capsys):
+def test_log_controls_are_visible_and_styles_are_closed(capsys):
     with vis.View.open("Safe output", *[vis.ui.output("log")], flush_ms=0) as view:
         view.write("error\x1b[2J\x1b]8;;javascript:alert(1)\x07", tone="error")
         line = view.state()["nodes"][0]["lines"][0]
         assert line == r"error\u001b[2J\u001b]8;;javascript:alert(1)\u0007"
         assert "\x1b" not in capsys.readouterr().err
-        with pytest.raises((ValueError, _outside.Refused)):
+        with pytest.raises(RuntimeError, match=r"/ops/0/tone.*enum"):
             view.write("invalid", tone="red;url(javascript:alert(1))")
         view["log"].clear()
         view.write("plain")
@@ -954,9 +950,9 @@ def test_a_patch_reaches_a_node_in_wrapped_flex_and_grid(monkeypatch, host_kind)
 @pytest.mark.parametrize(
     "options", [{"is_wrapping": True}, {"is_wrapping": False}, {"justify": "between"}]
 )
-def test_column_flex_rejects_row_options(options):
-    with pytest.raises(ValueError, match="Only a row"):
-        vis.ui.flex("layout", vis.ui.button("save", "Save"), **options)
+def test_column_flex_preserves_options_for_host_validation(options):
+    layout = vis.ui.flex("layout", vis.ui.button("save", "Save"), **options)
+    assert {key: layout[key] for key in options} == options
 
 
 def test_an_empty_layout_is_refused_where_it_was_written():
@@ -1113,10 +1109,8 @@ def test_toggle_option_uses_the_contract_icon_vocabulary():
     option = vis.ui.toggle.option("side", "Side by side", icon="columns")
     node = vis.ui.toggle("mode", [option, "unified"], label="Mode")
     assert _contracts.live_node_lines(node) == []
-    with pytest.raises(ValueError, match="icon must be one of"):
-        vis.ui.toggle.option("side", "Side by side", icon="not-an-icon")
-    with pytest.raises(ValueError, match="icon must be one of"):
-        vis.ui.toggle("mode", [{**option, "icon": "not-an-icon"}, "unified"])
+    wrong = vis.ui.toggle.option("side", "Side by side", icon="not-an-icon")
+    assert vis.ui.toggle("mode", [wrong, "unified"])["options"][0] == wrong
 
 
 def test_ask_sends_one_component_tree():
