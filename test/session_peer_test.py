@@ -185,15 +185,24 @@ def accept_peer(listener):
 
 
 class Host:
-    def __init__(self, path, python=sys.executable, entry=None, check=None):
+    def __init__(
+        self, path, python=sys.executable, entry=None, check=None, prelude=None
+    ):
         self.check = check
         self.requests = {}
         self.listener = bind_listener(path / "s")
         package = os.environ.get("VIS_PYTHON_SESSION_PACKAGE")
         root = Path(package).resolve() if package else ROOT / "resources"
         entry = entry or root / "vis-python/session_peer.py"
+        command = [python, "-I", "-S", "-B"]
+        if prelude:
+            command += [
+                "-c",
+                prelude
+                + "\nimport runpy, sys\nsys.argv.pop(0)\nrunpy.run_path(sys.argv[0], run_name='__main__')",
+            ]
         self.process = subprocess.Popen(
-            [python, "-I", "-S", "-B", entry, str(path / "s"), str(path)], cwd=path
+            [*command, entry, str(path / "s"), str(path)], cwd=path
         )
         try:
             self.control = self.accept()
@@ -260,10 +269,10 @@ class SessionPeer(unittest.TestCase):
             with self.subTest(name=name):
                 self.check(case["frame"], case.get("definition"))
 
-    def host(self, *, hello=True):
+    def host(self, *, hello=True, prelude=None):
         temp = tempfile.TemporaryDirectory(prefix="vis-peer-", dir=SOCKET_TMP)
         self.addCleanup(temp.cleanup)
-        host = Host(Path(temp.name), check=self.check)
+        host = Host(Path(temp.name), check=self.check, prelude=prelude)
         self.addCleanup(host.close)
         if hello:
             host.send(self.valid["hello"])
@@ -295,6 +304,38 @@ class SessionPeer(unittest.TestCase):
         self.assertEqual(frame["id"], ident)
         self.assertEqual(frame["value"]["last_seq"], len(outputs))
         return frame["value"], "".join(outputs)
+
+    @unittest.skipUnless(os.name == "nt", "Windows LPAC startup")
+    def test_windows_await_without_network_sockets(self):
+        prelude = """
+import sys
+
+def deny_network(event, args):
+    if event == 'import' and args[0] == '_overlapped':
+        raise PermissionError('LPAC does not allow the Winsock probe')
+    if event == 'socket.__new__' and args[1] != 1:
+        raise PermissionError('LPAC does not allow network sockets')
+
+sys.addaudithook(deny_network)
+"""
+        host = self.host(prelude=prelude)
+        self.evaluate(
+            host,
+            3,
+            """
+import asyncio
+from threading import Thread
+await asyncio.sleep(0.01)
+result = []
+thread = Thread(target=lambda: result.append(asyncio.run(asyncio.sleep(0, result=42))))
+thread.start()
+thread.join()
+print(*result)
+""",
+        )
+        term, output = self.terminal(host, 3)
+        self.assertEqual(term["status"], "ok", term)
+        self.assertEqual(output, "42\n")
 
     def test_namespace_stdout_and_utf8_fault(self):
         host = self.host()
@@ -537,7 +578,12 @@ except RuntimeError:
         self.evaluate(host, 4, 'import os; os.system("true")')
         result, _ = self.terminal(host, 4)
         self.assertIn("shell commands are off", result["fault"]["message"])
-        self.evaluate(host, 5, "import _posixsubprocess, os; os.fork()")
+        native = (
+            'import os; os.startfile("missing.txt")'
+            if os.name == "nt"
+            else "import os; os.fork()"
+        )
+        self.evaluate(host, 5, native)
         result, _ = self.terminal(host, 5)
         self.assertIn("starting a process is refused", result["fault"]["message"])
 
@@ -579,9 +625,9 @@ except RuntimeError:
         )
         start = host.read()
         self.assertEqual(start["tool"], "session.shell")
+        command = "& 'echo' 'it s'" if os.name == "nt" else "echo 'it s'"
         self.assertEqual(
-            start["args"],
-            {"options": {"command": "echo 'it s'", "cwd": "w", "stdin": "in"}},
+            start["args"], {"options": {"command": command, "cwd": "w", "stdin": "in"}}
         )
         host.send(
             {"id": start["id"], "value": dict(handle, snapshot={"status": "running"})}

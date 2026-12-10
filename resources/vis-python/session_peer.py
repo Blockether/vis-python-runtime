@@ -27,12 +27,12 @@ def load_language():
     global asyncio, bindings, evaluation, processes, state
     sys.path.insert(0, SOURCE_DIR)
     try:
-        import asyncio
-
-        import session_bindings as bindings
         import session_eval as evaluation
+        import session_bindings as bindings
         import session_processes as processes
         import session_state as state
+
+        asyncio = evaluation.asyncio
     finally:
         del sys.path[0]
 

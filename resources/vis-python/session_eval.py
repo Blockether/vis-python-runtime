@@ -1,68 +1,82 @@
 """Native top-level await and print-first output for one eval."""
 
 import ast
-import asyncio
 import contextlib
+import importlib
+import inspect
 import io
 import os
-import inspect
 import re
 import sys
 import threading
 import traceback
-
+import types
 
 from session_platform import WakeupPipe
 
 
-class PosixLoop(asyncio.SelectorEventLoop):
-    # Use CPython's selector loop, with a pipe in place of its socketpair. The
-    # jail can deny creation of all sockets except the private peer transport.
-    def _make_self_pipe(self):
-        rd, wr = os.pipe()
-        os.set_blocking(rd, False)
-        os.set_blocking(wr, False)
-        self._ssock = WakeupPipe(rd, "rb")
-        self._csock = WakeupPipe(wr, "wb")
-        self._internal_fds += 1
-        self._add_reader(rd, self._read_from_self)
+def _load_asyncio():
+    if os.name == "nt":
+        # CPython opens a TCP socket as soon as _overlapped is imported.
+        # LPAC denies that probe. Asyncio's scheduler does not use this module.
+        def unavailable(name):
+            if name.startswith("__"):
+                raise AttributeError(name)
+            raise NotImplementedError("Overlapped I/O is unavailable in Vis sessions.")
+
+        stub = types.ModuleType("_overlapped")
+        stub.__getattr__ = unavailable
+        sys.modules.setdefault(stub.__name__, stub)
+    return importlib.import_module("asyncio")
+
+
+asyncio = _load_asyncio()
 
 
 if os.name == "nt":
-    import _winapi
-    import msvcrt
-    from asyncio.windows_events import IocpProactor
-    from asyncio.windows_utils import PipeHandle, pipe
+    from asyncio import windows_events
 
-    class Loop(asyncio.ProactorEventLoop):
+    class WakeupEvent(threading.Event):
+        def select(self, timeout=None):
+            self.wait(timeout)
+            # Callbacks already enqueued will run in this iteration. A later
+            # callback sets the event again before the next select.
+            self.clear()
+            return ()
+
+    class Loop(asyncio.BaseEventLoop):
         def __init__(self):
-            # The stock constructor installs a socket as a signal wakeup fd.
-            # Control interrupts arrive from the reader, not from OS signals.
-            asyncio.BaseEventLoop.__init__(self)
-            self._proactor = self._selector = IocpProactor()
-            self._self_reading_future = None
-            self._accept_futures = {}
-            self._proactor.set_loop(self)
-            try:
-                self._make_self_pipe()
-            except BaseException:
-                self._proactor.close()
-                asyncio.BaseEventLoop.close(self)
-                raise
+            super().__init__()
+            self._selector = WakeupEvent()
 
-        def _make_self_pipe(self):
-            reader, writer = pipe(duplex=False, overlapped=(True, False))
-            try:
-                fd = msvcrt.open_osfhandle(writer, os.O_WRONLY | os.O_BINARY)
-            except BaseException:
-                _winapi.CloseHandle(reader)
-                _winapi.CloseHandle(writer)
-                raise
-            self._ssock = PipeHandle(reader)
-            self._csock = WakeupPipe(fd, "wb")
-            self._internal_fds += 1
+        def _write_to_self(self):
+            self._selector.set()
+
+        def _process_events(self, _events):
+            pass
+
+    # Guest asyncio.run() (outside an active loop) uses the same scheduler.
+    if hasattr(windows_events, "_WindowsSelectorEventLoopPolicy"):
+        policy = windows_events._WindowsSelectorEventLoopPolicy
+        windows_events._DefaultEventLoopPolicy = policy
+        asyncio.EventLoop = Loop
+    else:
+        policy = windows_events.WindowsSelectorEventLoopPolicy
+        asyncio.DefaultEventLoopPolicy = policy
+    policy._loop_factory = Loop
 else:
-    Loop = PosixLoop
+
+    class Loop(asyncio.SelectorEventLoop):
+        # Use a pipe in place of the selector loop's socketpair. The jail can
+        # deny creation of all sockets except the private peer transport.
+        def _make_self_pipe(self):
+            rd, wr = os.pipe()
+            os.set_blocking(rd, False)
+            os.set_blocking(wr, False)
+            self._ssock = WakeupPipe(rd, "rb")
+            self._csock = WakeupPipe(wr, "wb")
+            self._internal_fds += 1
+            self._add_reader(rd, self._read_from_self)
 
 
 class SyncInterrupt:
