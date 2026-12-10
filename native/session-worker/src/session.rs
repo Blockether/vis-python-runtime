@@ -142,6 +142,15 @@ impl Session {
         }
     }
 
+    pub fn complete(&self, message: &Value, raw: String) {
+        if let Some(id) = self.peer.complete(message, raw)
+            && let Some(bridge) = self.bridge.get()
+        {
+            // A late reply must not race a stopping child and fail the stop.
+            let _ = bridge.rpc_ready(id);
+        }
+    }
+
     pub fn started(&self) -> bool {
         self.bridge.get().is_some()
     }
@@ -311,13 +320,6 @@ impl Session {
         let Some(block) = state.active.as_mut() else {
             return Ok("null".into());
         };
-        if payload.is_empty() {
-            return Ok(if call == block.id {
-                json!(call).to_string()
-            } else {
-                "null".into()
-            });
-        }
         if !call.is_empty() && call != block.id {
             return Ok("null".into());
         }

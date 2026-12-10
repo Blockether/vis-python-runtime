@@ -105,7 +105,7 @@ fn serve() -> Result<()> {
             let message: Value = serde_json::from_str(&line)?;
             ensure!(message.is_object(), "Expected one control frame object.");
             match message["op"].as_str() {
-                None | Some("") => peer.complete(&message, line),
+                None | Some("") => session.complete(&message, line),
                 Some("cancel") => cancel.send(message).context("The cancel lane stopped.")?,
                 Some("dump_stacks") => peer.answer(&message, session.dump_stacks())?,
                 // The lane runs the parked block, so the reader answers the park.

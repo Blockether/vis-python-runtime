@@ -5,7 +5,8 @@ Usage: build-package.py [--archive] PLATFORM OUTPUT
 
 This file has the build logic for each host. `build-package` runs it on macOS and
 Linux. On Windows, run it with a native Python: no POSIX shell is necessary, so an
-arm64 host does not run an emulated x64 shell.
+arm64 host does not run an emulated x64 shell. The build Python supplies its own
+bytecode; VIS_CODE_PYTHONS adds interpreters separated by os.pathsep.
 """
 
 import os
@@ -57,6 +58,17 @@ def special_entry(package):
     return None
 
 
+def ship_guest_code(package):
+    """Build cache entries for the packaging Python and any other supplied Pythons."""
+    interpreters = [sys.executable]
+    interpreters.extend(filter(None, os.environ.get("VIS_CODE_PYTHONS", "").split(os.pathsep)))
+    for python in dict.fromkeys(interpreters):
+        subprocess.run(
+            [python, "-I", "-B", ROOT / "scripts/ship-session-code.py", package],
+            check=True,
+        )
+
+
 def build(platform, output, archive):
     if platform not in PLATFORMS:
         raise Failure(f"Unknown platform: {platform}")
@@ -105,6 +117,7 @@ def build(platform, output, archive):
             cwd=ROOT,
             check=True,
         )
+        ship_guest_code(package)
         if not os.access(package / worker, os.X_OK):
             raise Failure("The package has no session worker")
         bad = special_entry(package)

@@ -165,11 +165,15 @@ impl Peer {
         }
     }
 
-    pub fn complete(&self, message: &Value, raw: String) {
+    /// Return the ID when an async RPC waiter may now take its reply.
+    pub fn complete(&self, message: &Value, raw: String) -> Option<u64> {
         if let Some(id) = message["id"].as_u64() {
             let mut calls = self.calls.lock().unwrap();
             match calls.pending.get_mut(&id) {
-                Some(Pending::Poll(reply @ None)) => *reply = Some(raw),
+                Some(Pending::Poll(reply @ None)) => {
+                    *reply = Some(raw);
+                    return Some(id);
+                }
                 Some(Pending::Wait(_)) => {
                     if let Some(Pending::Wait(send)) = calls.pending.remove(&id) {
                         let _ = send.send(raw);
@@ -178,6 +182,7 @@ impl Peer {
                 _ => {}
             }
         }
+        None
     }
 
     pub fn close(&self) {
@@ -245,8 +250,15 @@ mod tests {
             .unwrap();
         assert_eq!(peer.take(id, false).unwrap(), "");
         let reply = r#"{"value": {"z": 1e1, "y": null}, "id": 1}"#;
-        peer.complete(&serde_json::from_str(reply).unwrap(), reply.into());
+        assert_eq!(
+            peer.complete(&serde_json::from_str(reply).unwrap(), reply.into()),
+            Some(id)
+        );
         assert_eq!(peer.take(id, false).unwrap(), reply);
+        assert_eq!(
+            peer.complete(&serde_json::from_str(reply).unwrap(), reply.into()),
+            None
+        );
         assert!(peer.take(id, false).is_err());
     }
 }

@@ -284,6 +284,23 @@ subprocess.run(['echo', 'forbidden'])",
         "{error}"
     );
 
+    wire.eval(17, "await sample.echo(x=17)");
+    let late = wire.take();
+    assert_eq!(late["call"], "b17");
+    wire.send(json!({"id": 18, "op": "cancel", "call": "b17"}));
+    let (a, b) = (wire.take(), wire.take());
+    let (eval, cancel) = if a["id"] == 17 { (a, b) } else { (b, a) };
+    assert_eq!(cancel["id"], 18);
+    assert_eq!(eval["id"], 17);
+    assert_eq!(eval["value"]["error"]["code"], "cancelled");
+    wire.send(json!({"id": late["id"], "value": "too late"}));
+    wire.eval(19, "await sample.echo(x=answer)");
+    let call = wire.take();
+    assert_eq!(call["call"], "b19");
+    assert_eq!(call["payload"], json!({"x": 42}));
+    wire.send(json!({"id": call["id"], "value": "still live"}));
+    assert_eq!(wire.reply(19)["value"]["value"], "still live");
+
     wire.send(json!({"id": 13, "op": "stop"}));
     assert_eq!(wire.reply(13)["value"], json!({}));
     assert!(worker.child.wait().unwrap().success());

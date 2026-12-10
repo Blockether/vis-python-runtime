@@ -4,7 +4,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 GUEST = Path(__file__).resolve().parents[1] / "resources" / "vis-python"
 
 
@@ -96,6 +95,69 @@ assert not replies and calls[-1] == "__vis_rpc_cancel__"
 """
     result = subprocess.run(
         [sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]);\n" + program, str(GUEST)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_shipped_code_relocates_and_falls_back(tmp_path):
+    program = r"""
+import importlib.util
+import os
+import pathlib
+import subprocess
+import sys
+import types
+
+os.environ.pop("VIS_CODE_PYTHONS", None)
+os.environ.pop("VIS_PYTHON_SANDBOX_MODULE", None)
+root = pathlib.Path(sys.argv[1])
+package = pathlib.Path(sys.argv[2]) / "package"
+sources = package / "vis-python"
+subprocess.run([sys.executable, "-I", "-B", root / "scripts/stage-session-data.py",
+                "--guest-sources", package], check=True)
+sys.path.insert(0, str(sources))
+spec = importlib.util.spec_from_file_location("build_package", root / "build-package.py")
+build = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(build)
+build.ship_guest_code(package)
+
+import vis_runtime
+
+origin = sources / "async_runtime.py"
+cache, = (sources / vis_runtime.SHIPPED_CODE).glob("*.bin")
+pyc = pathlib.Path(importlib.util.cache_from_source(str(sources / "vis_runtime.py")))
+assert int.from_bytes(pyc.read_bytes()[4:8], "little") == 3  # Checked hash.
+compile_module = vis_runtime._compile_module
+compiles = []
+def track(*args):
+    compiles.append(args[0])
+    return compile_module(*args)
+vis_runtime._compile_module = track
+
+def check_filenames(code):
+    assert code.co_filename == str(origin), code.co_filename
+    for const in code.co_consts:
+        if isinstance(const, types.CodeType):
+            check_filenames(const)
+
+check_filenames(vis_runtime.sandbox_code())
+assert not compiles
+vis_runtime._MODULE_CODE.clear()
+cache.write_bytes(b"not bytecode")
+check_filenames(vis_runtime.sandbox_code())
+assert compiles == ["async_runtime"]
+vis_runtime._MODULE_CODE.clear()
+build.ship_guest_code(package)
+with origin.open("ab") as file:
+    file.write(b"\n# source changed\n")
+check_filenames(vis_runtime.sandbox_code())
+assert compiles == ["async_runtime", "async_runtime"]
+"""
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", program, str(GUEST.parents[1]), str(tmp_path)],
         capture_output=True,
         text=True,
         timeout=30,

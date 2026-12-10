@@ -156,6 +156,11 @@ impl Bridge {
         self.finish(request?, None)
     }
 
+    pub fn rpc_ready(&self, id: u64) -> Result<()> {
+        self.channel
+            .send(&json!({"op": "rpc_ready", "id": id.to_string()}))
+    }
+
     pub fn interrupt(&self, id: &str) -> Result<()> {
         self.channel.send(&json!({"op": "cancel", "block": id}))
     }

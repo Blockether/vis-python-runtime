@@ -39,6 +39,7 @@ class Session:
         self.incoming = queue.SimpleQueue()
         self.outgoing = queue.SimpleQueue()
         self.pending = {}
+        self.rpc_waiters = {}
         self.lock = threading.Lock()
         self.seq = 0
         self.local = threading.local()
@@ -63,6 +64,8 @@ class Session:
                         waiter = self.pending.get(message["id"])
                     if waiter is not None:
                         waiter.put(message)
+                elif op == "rpc_ready":
+                    self.wake_rpc(message["id"])
                 elif op == "cancel":
                     self.cancel(message["block"])
                 elif op == "stacks":
@@ -121,6 +124,32 @@ class Session:
             with self.lock:
                 if self.active is not None:
                     self.active.loop = loop
+
+    async def wait_rpc(self, ident, done):
+        loop = asyncio.get_running_loop()
+        ready = loop.create_future()
+        try:
+            with self.lock:
+                self.rpc_waiters.setdefault(ident, {})[ready] = loop
+            # Register first: a reply can arrive before or during this check.
+            if not done():
+                await ready
+        finally:
+            with self.lock:
+                waiters = self.rpc_waiters.get(ident)
+                if waiters is not None:
+                    waiters.pop(ready, None)
+                    if not waiters:
+                        self.rpc_waiters.pop(ident)
+
+    def wake_rpc(self, ident):
+        with self.lock:
+            waiters = self.rpc_waiters.pop(ident, {})
+        for ready, loop in waiters.items():
+            try:
+                loop.call_soon_threadsafe(_wake, ready)
+            except (RuntimeError, OSError):
+                pass  # The cancelled eval closed its loop.
 
     def host_call(self, tool, payload):
         waiter = queue.SimpleQueue()
@@ -208,6 +237,9 @@ class Session:
         host.call = self.host_call
         host.par = self.par
         host.set_loop = self.set_loop
+        host.wait_rpc = self.wait_rpc
+        host.wake_rpc = self.wake_rpc
+        host.current_block = lambda: getattr(self.local, "block", None) or None
         host.threads = lambda: {
             "cap": THREAD_CAP,
             "live": threading.active_count() + policy.raw_threads,
@@ -278,6 +310,11 @@ class Session:
                 self.answer(message, value=result)
             except BaseException as exc:
                 self.answer(message, error=f"{type(exc).__name__}: {exc}")
+
+
+def _wake(ready):
+    if not ready.done():
+        ready.set_result(None)
 
 
 def stack_sample():

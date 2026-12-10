@@ -492,19 +492,16 @@ def _compile_module(module, origin, source):
 
 
 def ship_code(directory):
-    """Compile each module in `directory` into its shipped code folder. For the package build."""
-    folder = os.path.join(directory, SHIPPED_CODE)
-    os.makedirs(folder, exist_ok=True)
-    for entry in sorted(os.listdir(directory)):
-        if not entry.endswith(".py"):
-            continue
-        module, origin = entry[:-3], os.path.join(directory, entry)
-        with open(origin, "rb") as handle:
-            source = handle.read()
-        name = _code_name(module, source)
-        if name is not None:
-            with open(os.path.join(folder, name), "wb") as handle:
-                handle.write(__import__("marshal").dumps(_compile_module(module, origin, source)))
+    """Build the sandbox code for the running interpreter, not for the build path."""
+    entry = SANDBOX_MODULE + ".py"
+    with open(os.path.join(directory, entry), "rb") as handle:
+        source = handle.read()
+    name = _code_name(SANDBOX_MODULE, source)
+    if name is None:
+        raise OSError("Could not read the sandbox compiler source.")
+    code = _compile_module(SANDBOX_MODULE, entry, source)
+    if not vis_code._store(os.path.join(directory, SHIPPED_CODE, name), code):
+        raise OSError("Could not store the compiled sandbox code.")
 
 
 def _code_cache_path(module, origin, source):
@@ -1088,7 +1085,9 @@ class _PackageOutput:
     _DELAY = 0.05
 
     def __init__(self):
-        self.block = json.loads(host_call("__vis_package_output__", ""))
+        from _vis_host import current_block
+
+        self.block = current_block()
         self.enabled = self.block is not None
         self._lock = threading.RLock()
         self._stream = "stdout"

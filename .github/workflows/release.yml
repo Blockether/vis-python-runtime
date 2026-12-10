@@ -97,17 +97,30 @@ jobs:
         if: runner.os == 'Windows'
         run: ./scripts/setup-rust.ps1
       - uses: actions/setup-python@v6
+        id: python314
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-python@v6
+        id: python313
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Build and verify the session package
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
+          PYTHON_313: ${{ steps.python313.outputs.python-path }}
+          PYTHON_314: ${{ steps.python314.outputs.python-path }}
         run: |
           version="$(tr -d '\r\n' < VIS_PYTHON_VERSION)"
           test "v$version" = "$RELEASE_TAG"
           mkdir -p target/release-assets
           output="target/release-assets/vis-python-session-$PLATFORM-$version.tar.gz"
+          sep=:
+          if [[ "$RUNNER_OS" == Windows ]]; then sep=';'; fi
+          export VIS_CODE_PYTHONS="$PYTHON_313$sep$PYTHON_314"
           python build-package.py --archive "$PLATFORM" "$output"
           python -m tarfile -e "$output" target/release-package
           if [[ "$RUNNER_OS" == Linux ]]; then

@@ -2401,9 +2401,17 @@ class _RpcTask(HostTask):
     async def _wait(self, *, read, observe=False):
         import asyncio as std_asyncio
 
+        import sys
+
+        wait = getattr(sys.modules.get("_vis_host"), "wait_rpc", None)
         self._observed()
-        while not self.done():
-            await std_asyncio.sleep(0.01)
+        if wait is None:
+            # Older hosts have only the polling transport.
+            while not self.done():
+                await std_asyncio.sleep(0.01)
+        else:
+            await wait(self._id, self.done)
+            self.done()
         return self._value() if read else self._outcome["state"]
 
     def cancel(self, msg=None):
@@ -2418,6 +2426,11 @@ class _RpcTask(HostTask):
         self._outcome = {"state": "cancelled", "message": msg, "cancelling": 1}
         self._release()
         self._notify()
+        import sys
+
+        wake = getattr(sys.modules.get("_vis_host"), "wake_rpc", None)
+        if wake is not None:
+            wake(self._id)
         return True
 
     def cancelling(self):
