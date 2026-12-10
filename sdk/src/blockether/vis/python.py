@@ -18,38 +18,14 @@ class PythonRuntime:
 
     `launcher` is the command that runs this Vis again, from any directory. It
     is empty when the process has no Vis. `python_executable` and
-    `uv_executable` are the bundled programs, or None when the host does not
-    know them. `shared_packages` is the directory of the Vis shared packages.
-    In a package worker it points to the bundled SDK. The worker reports its own
-    interpreter and does not report a host launcher or dependency installer.
-
-    Build each command with `python()` or `uv()`. These go through the
-    launcher, so the package index, the bytecode cache and the shared package
-    workflow of Vis apply. A direct call of `uv_executable` does not apply them.
+    `uv_executable` are host-reported paths, or None when not available. A
+    package worker reports its own interpreter and no host launcher or installer.
+    These paths describe the host, not the current project's environment.
     """
 
     launcher: tuple[str, ...]
     python_executable: Path | None
     uv_executable: Path | None
-    shared_packages: Path
-
-    def python(self, *args: str, shared: bool = False) -> list[str]:
-        """Return the command that runs Vis Python with `args`, like `vis-agent python`.
-
-        With `shared=True`, Python sees the Vis shared packages and not the
-        project's `.venv`, like `vis-agent python --shared`.
-        """
-        if not self.launcher:
-            raise RuntimeError(
-                "vis.python.runtime found no Vis in this process; install vis-agent "
-                "or put it on PATH."
-            )
-        mode = ("--shared",) if shared else ()
-        return [*self.launcher, "python", *mode, *args]
-
-    def uv(self, *args: str, shared: bool = False) -> list[str]:
-        """Return the command that runs the bundled uv with `args`, like `vis-agent python uv`."""
-        return self.python("uv", *args, shared=shared)
 
 
 def _runtime(raw: Mapping[str, Any] | PythonRuntime, _: Maker) -> PythonRuntime:
@@ -61,7 +37,6 @@ def _runtime(raw: Mapping[str, Any] | PythonRuntime, _: Maker) -> PythonRuntime:
         if (found := raw.get("python_executable"))
         else None,
         uv_executable=Path(found) if (found := raw.get("uv_executable")) else None,
-        shared_packages=Path(raw["shared_packages"]),
     )
 
 

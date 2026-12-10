@@ -126,6 +126,5 @@ def test_package_config_has_no_host_runtime_lookups():
         assert vis.python.dependency_sync() == "never"
         runtime = asyncio.run(aio.python.runtime())
         assert runtime.python_executable.is_file()
-        assert runtime.shared_packages.is_dir()
         assert runtime.uv_executable is None
         assert not runtime.launcher

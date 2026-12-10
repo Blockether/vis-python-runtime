@@ -85,8 +85,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--engine",
-        default="vis-agent python",
-        help="command that runs `-c CODE` (default: vis-agent python)",
+        default="python3",
+        help="command that runs `-c CODE` (default: python3)",
     )
     parser.add_argument("-n", "--runs", type=int, default=5)
     parser.add_argument("--json", action="store_true")

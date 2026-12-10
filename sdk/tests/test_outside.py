@@ -125,27 +125,19 @@ def test_python_runtime_finds_vis_outside_the_engine(tmp_path, monkeypatch):
     agent.write_text("#!/bin/sh\n")
     agent.chmod(0o755)
     monkeypatch.setenv("PATH", str(agent.parent))
-    monkeypatch.delenv("VIS_PYTHON_PACKAGES", raising=False)
-    monkeypatch.setenv("VIS_HOME", str(tmp_path / "home"))
     runtime = vis.python.runtime()
-    assert runtime.shared_packages == tmp_path / "home" / "python" / "packages"
-    assert runtime.uv("sync", shared=True) == [
-        str(agent),
-        "python",
-        "--shared",
-        "uv",
-        "sync",
-    ]
-    assert runtime.python("-m", "pytest") == [str(agent), "python", "-m", "pytest"]
-    monkeypatch.setenv("VIS_PYTHON_PACKAGES", str(tmp_path / "packages"))
-    assert vis.python.runtime().shared_packages == tmp_path / "packages"
+    assert runtime.launcher == (str(agent),)
+    assert runtime.python_executable is None
+    assert runtime.uv_executable is None
+    assert not hasattr(runtime, "python")
+    assert not hasattr(runtime, "uv")
+    assert not hasattr(runtime, "shared_packages")
 
 
-def test_python_runtime_names_a_missing_vis(tmp_path, monkeypatch):
-    # #479: without a Vis, a command must fail with its cause, not run a program named None.
-    monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(RuntimeError, match="found no Vis"):
-        vis.python.runtime().uv("sync")
+def test_python_runtime_can_read_a_host_without_shared_packages():
+    from blockether.vis.python import _runtime
+
+    assert _runtime({"launcher": ["vis-agent"]}, None).launcher == ("vis-agent",)
 
 
 def test_session_bound_operations_refuse_without_the_host():
