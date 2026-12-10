@@ -85,7 +85,7 @@
     },
     "prompts": {
       "core": "Run Python in the session sandbox. Await Vis tool calls.",
-      "capabilities": "{{#shell_on}}Run commands with the Vis shell tool, `session.shell`. `subprocess`, `os.system` and `os.popen` raise.{{/shell_on}}{{^shell_on}}Shell commands are off in this session; `subprocess`, `os.system` and `os.popen` raise.{{/shell_on}}"
+      "capabilities": "{{#shell_on}}Run commands with the Vis shell tool, `session.shell`. `subprocess`, `os.system` and `os.popen` also run as Vis shell tasks; stderr comes in stdout.{{/shell_on}}{{^shell_on}}Shell commands are off in this session; `subprocess`, `os.system` and `os.popen` raise.{{/shell_on}}"
     }
   },
   "protocols": {

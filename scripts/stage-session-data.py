@@ -66,6 +66,7 @@ def stage(target):
         "session_state",
         "session_platform",
         "session_policy",
+        "session_processes",
         "session_contract",
         "vis_bytecode",
     ):

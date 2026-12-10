@@ -24,13 +24,14 @@ finally:
 
 def load_language():
     """Load eval and checkpoint code after hello, before dispatching guest work."""
-    global asyncio, bindings, evaluation, state
+    global asyncio, bindings, evaluation, processes, state
     sys.path.insert(0, SOURCE_DIR)
     try:
         import asyncio
 
         import session_bindings as bindings
         import session_eval as evaluation
+        import session_processes as processes
         import session_state as state
     finally:
         del sys.path[0]
@@ -494,6 +495,26 @@ class Peer:
         )
         return call.result
 
+    def call_sync(self, tool, args, interruptible=True):
+        """Call a bound tool from synchronous guest code and wait for its answer.
+
+        The event loop is blocked here, so this thread reads the wire itself.
+        A call that is not interruptible still finishes after an interrupt.
+        """
+        future = self.invoke(self.revision, tool, args)
+        wire = self.wire
+        while not future.done():
+            with wire.changed:
+                wire.changed.wait_for(
+                    lambda: wire.incoming or wire.interrupted, timeout=0.2
+                )
+                interrupted = wire.interrupted and interruptible
+            self.drain_wire()
+            if interrupted and not future.done():
+                future.cancel()
+                raise asyncio.CancelledError
+        return future.result()
+
     def cancel_call(self, active, ident, call):
         if self.active is active and ident in active.calls and not call.cancel_sent:
             call.cancel_sent = call.cancel_pending = True
@@ -684,6 +705,8 @@ class Peer:
         self.namespace.update(self.injected)
         self.platform.policy.read = read
         self.platform.policy.write = write
+        shell = any(tool["id"] == processes.SHELL for tool in frame["tools"])
+        processes.install(self.call_sync if shell else None)
         self.revision = revision
         self.reply(frame, {})
 

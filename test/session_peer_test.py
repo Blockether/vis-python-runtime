@@ -425,6 +425,7 @@ class SessionPeer(unittest.TestCase):
                     "session_eval.py",
                     "session_platform.py",
                     "session_policy.py",
+                    "session_processes.py",
                     "session_state.py",
                     "vis_bytecode.py",
                 },
@@ -535,21 +536,101 @@ except RuntimeError:
         self.assertIn("no network access", result["fault"]["message"])
         self.evaluate(host, 4, 'import os; os.system("true")')
         result, _ = self.terminal(host, 4)
-        self.assertIn("starting a process is refused", result["fault"]["message"])
-
-    def test_a_bound_host_shell_still_refuses_processes(self):
-        # Commands go through the host shell tool; the gateway tracks and stops them.
-        host = self.host()
-        configure = self.valid["configure"]
-        shells = [
-            {"path": ["session", "shell"], "id": "session.shell", "params": []},
-            {"path": ["bash"], "id": "bash", "params": []},
-        ]
-        host.send(dict(configure, id=4, revision=2, tools=configure["tools"] + shells))
-        self.assertEqual(host.read(), {"id": 4, "value": {}})
-        self.evaluate(host, 5, 'import os; os.system("true")', revision=2)
+        self.assertIn("shell commands are off", result["fault"]["message"])
+        self.evaluate(host, 5, "import _posixsubprocess, os; os.fork()")
         result, _ = self.terminal(host, 5)
         self.assertIn("starting a process is refused", result["fault"]["message"])
+
+    def test_subprocess_runs_as_a_session_shell_task(self):
+        host = self.host()
+
+        def param(name):
+            return {"name": name, "kind": "positional_or_keyword", "required": True}
+
+        shell = [
+            {
+                "id": "session.shell",
+                "path": ["session", "shell"],
+                "params": [param("options")],
+            },
+            {
+                "id": "session.shell_wait",
+                "path": ["session", "shell_wait"],
+                "params": [param("handles"), param("timeout")],
+            },
+            {
+                "id": "session.shell_operation",
+                "path": ["session", "shell_operation"],
+                "params": [param("handle"), param("operation"), param("options")],
+            },
+        ]
+        configure = self.valid["configure"]
+        host.send(dict(configure, id=4, revision=2, tools=configure["tools"] + shell))
+        self.assertEqual(host.read(), {"id": 4, "value": {}})
+        handle = {"id": "t1", "token": "k"}
+        done = {"status": "exited", "exit": 3, "out": "hello\n", "is_eof": True}
+        self.evaluate(
+            host,
+            5,
+            "import subprocess\n"
+            "r = subprocess.run(['echo', 'it s'], input='in', capture_output=True, text=True, cwd='w')\n"
+            "print(r.returncode, repr(r.stdout), repr(r.stderr))",
+            revision=2,
+        )
+        start = host.read()
+        self.assertEqual(start["tool"], "session.shell")
+        self.assertEqual(
+            start["args"],
+            {"options": {"command": "echo 'it s'", "cwd": "w", "stdin": "in"}},
+        )
+        host.send(
+            {"id": start["id"], "value": dict(handle, snapshot={"status": "running"})}
+        )
+        wait = host.read()
+        self.assertEqual(wait["tool"], "session.shell_wait")
+        self.assertEqual(wait["args"]["handles"], [handle])
+        host.send(
+            {"id": wait["id"], "value": {"done": [0], "finished": [{"snapshot": done}]}}
+        )
+        result, output = self.terminal(host, 5)
+        self.assertEqual(output, "3 'hello\\n' ''\n", result)
+        self.evaluate(host, 6, "import os; print(os.system('true'))", revision=2)
+        start = host.read()
+        self.assertEqual(start["args"], {"options": {"command": "true"}})
+        host.send(
+            {
+                "id": start["id"],
+                "value": dict(handle, snapshot=dict(done, exit=0, out="hi\n")),
+            }
+        )
+        result, output = self.terminal(host, 6)
+        self.assertEqual(output, "hi\n0\n", result)
+        self.evaluate(
+            host,
+            7,
+            "import subprocess; subprocess.call('sleep 9', shell=True)",
+            revision=2,
+        )
+        start = host.read()
+        host.send(
+            {"id": start["id"], "value": dict(handle, snapshot={"status": "running"})}
+        )
+        wait = host.read()
+        self.assertEqual(wait["tool"], "session.shell_wait")
+        host.send(dict(self.valid["interrupt"], id=8, eval=7))
+        self.assertEqual(host.read(), {"id": 8, "value": "accepted"})
+        stop = host.read()
+        self.assertEqual(stop["tool"], "session.shell_operation")
+        self.assertEqual(stop["args"]["operation"], "cancel")
+        host.send({"id": stop["id"], "value": {}})
+        cancel = host.read()
+        self.assertEqual((cancel["op"], cancel["call"]), ("invoke_cancel", wait["id"]))
+        host.send({"id": cancel["id"], "value": "accepted"})
+        host.send(
+            {"id": wait["id"], "error": {"code": "cancelled", "message": "Cancelled."}}
+        )
+        result, _ = self.terminal(host, 7)
+        self.assertEqual(result["status"], "interrupted")
 
     def test_revision_collision_is_atomic_and_aliases_expire(self):
         host = self.host()
