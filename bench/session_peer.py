@@ -1,4 +1,4 @@
-"""Measure the staged v2 peer directly (no gateway, jail, or host tool work)."""
+"""Measure the staged session peer directly (no gateway, jail, or host tool work)."""
 
 import argparse
 import math
@@ -8,7 +8,7 @@ from pathlib import Path
 from time import perf_counter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
-from session_v2_test import Host, fixtures  # noqa: E402
+from session_peer_test import Host, fixtures  # noqa: E402
 
 
 def report(label, values):
@@ -47,19 +47,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("entry", type=Path, help="staged session_peer.py")
     parser.add_argument("--python", default=sys.executable)
+    parser.add_argument("--hello-only", action="store_true")
     args = parser.parse_args()
     valid = fixtures("valid")
     starts = []
     entry = args.entry.resolve()
     for _ in range(25):
-        with tempfile.TemporaryDirectory(prefix="vp2-", dir="/tmp") as temp:
+        with tempfile.TemporaryDirectory(prefix="vis-peer-", dir="/tmp") as temp:
             host, elapsed = hello(Path(temp), args.python, entry, valid)
             starts.append(elapsed)
             host.send({"id": 2, "op": "shutdown"})
             assert host.read()["value"] == {}
             host.close()
     report("Launch to hello", starts)
-    with tempfile.TemporaryDirectory(prefix="vp2-", dir="/tmp") as temp:
+    if args.hello_only:
+        return
+    with tempfile.TemporaryDirectory(prefix="vis-peer-", dir="/tmp") as temp:
         host, _ = hello(Path(temp), args.python, entry, valid)
         try:
             host.send(valid["configure"])

@@ -11,10 +11,8 @@ the jail, host tools and UI.
   variables. Supervision, tasks, shells, checkpoint policy, validation and views
   belong in the Vis gateway, once for all runtimes. Do not add them here.
 - System Python 3.12 or newer. Never bundle Python, a JVM or a second language.
-- `native/session-worker/` (Rust) is temporary. Add no features to it; it goes
-  when Vis supervises Python itself.
-- No version names (v1, v2) in files, flags, docs or commits. One interface; a
-  cutover replaces the old one in the same work.
+- No protocol version names in files, flags, docs or commits. One interface;
+  a cutover replaces the old one in the same work.
 - `resources/vis-python/` owns all guest sources. Import them; do not interpolate.
 - `resources/vis-host-python/` owns the host shims. Change the host-call
   contract -> verify in Vis.
@@ -41,7 +39,7 @@ the jail, host tools and UI.
 ## Commands
 
 - Build a package: `python build-package.py <platform> target/session-package`.
-- Worker tests: `cargo test --locked -j2 --manifest-path native/session-worker/Cargo.toml`.
+- Session peer wire tests use the fixtures pinned in `RUNTIME_UPSTREAM`.
 - SDK and package tests: the steps of `.github/workflows/ci.yml`, in a venv
   with `./sdk` and pytest installed.
 - Format and lint: `ruff`.

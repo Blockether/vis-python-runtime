@@ -11,18 +11,18 @@ that Python if you use extensions with locked dependencies.
 
 [Releases](https://github.com/Blockether/vis-python-runtime/releases) ship
 session packages for Linux x64 and arm64, macOS arm64, and Windows x64 and arm64.
-They do not include Python. Linux packages target glibc 2.35 or newer.
+They do not include Python. Windows packages provide extensions and the CLI,
+not sessions.
 
-Build a local package with Rust and Python on `PATH`:
+Build a local package with Python on `PATH`:
 
 ```sh
 mkdir -p target
 python build-package.py macos-arm64 target/session-package
-cargo test --locked -j2 --manifest-path native/session-worker/Cargo.toml
 ```
 
-Use the platform of your build host in place of `macos-arm64`. Rust builds the
-session worker in `native/`. It goes away when Vis supervises Python itself.
+Use your build platform in place of `macos-arm64`. On Unix the session peer
+runs directly in the interpreter that Vis selects.
 
 See the [Python SDK](sdk/README.md) to write extensions or use the Vis API.
 Run `scripts/check-tla` to check the [TLA+ models](resources/tla/).

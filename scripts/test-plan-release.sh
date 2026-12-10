@@ -78,7 +78,6 @@ publish v0.1.0
 
 push test/t t2; plan 0 "" "a test change must not release"
 push README.md r2; plan 0 "" "a root README change must not release"
-push native/README.md n2; plan 0 "" "a native README change must not release"
 mkdir -p scripts; push scripts/release-complete.sh x; plan 0 "" "a change to the completion check must not release"
 mkdir -p resources/tla/runtime .github/workflows
 push resources/tla/runtime/Example.tla x; plan 0 "" "a model change must not release"

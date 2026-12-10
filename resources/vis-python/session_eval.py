@@ -4,10 +4,27 @@ import ast
 import asyncio
 import contextlib
 import io
+import os
 import inspect
 import re
 import threading
 import traceback
+
+
+from session_platform import WakeupPipe
+
+
+class Loop(asyncio.SelectorEventLoop):
+    # Use CPython's selector loop, with a pipe in place of its socketpair. The
+    # jail can deny creation of all sockets except the private peer transport.
+    def _make_self_pipe(self):
+        rd, wr = os.pipe()
+        os.set_blocking(rd, False)
+        os.set_blocking(wr, False)
+        self._ssock = WakeupPipe(rd, "rb")
+        self._csock = WakeupPipe(wr, "wb")
+        self._internal_fds += 1
+        self._add_reader(rd, self._read_from_self)
 
 
 def text_prefix(text, limit):

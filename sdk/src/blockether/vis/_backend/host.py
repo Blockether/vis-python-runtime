@@ -18,6 +18,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing
 from os import PathLike
 from pathlib import PurePosixPath
@@ -401,9 +402,8 @@ class HostBackend(LiveViewRoutes):
             from contextvars import copy_context
 
             ctx = copy_context()
-            import vis_runtime  # pyright: ignore[reportMissingImports]
-
-            return vis_runtime.par([lambda: ctx.run(args["fn"], *args["args"])])[0]
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                return executor.submit(ctx.run, args["fn"], *args["args"]).result()
         if op == "tools.get":
             return args["name"]
         if op == "secrets.write_file":

@@ -1,23 +1,25 @@
 """Prove async tool binding against the staged extension worker."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(scope="module")
 def worker(tmp_path_factory):
+    if package := os.environ.get("VIS_PYTHON_SESSION_PACKAGE"):
+        return Path(package).resolve() / "extension"
     package = tmp_path_factory.mktemp("extension-worker")
     subprocess.run(
         [sys.executable, str(ROOT / "scripts/stage-session-data.py"), str(package)],
         check=True,
     )
-    return package
+    return package / "extension"
 
 
 @pytest.mark.parametrize("origin", ["plain", "package", "discovered"])

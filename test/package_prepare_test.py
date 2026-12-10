@@ -37,7 +37,7 @@ def setUpModule():
         unittest.addModuleCleanup(work.cleanup)
         target = Path(work.name) / "package"
         subprocess.run([*ARGS, ROOT / "scripts/stage-session-data.py", target], check=True)
-    ARGV = [*ARGS, target / "vis_extension_peer.py"]
+    ARGV = [*ARGS, target / "extension/vis_extension_peer.py"]
 ENTRY = {"implementation": "entry.py", "declaration": {"tools": [{"id": "version"}]}}
 
 
@@ -131,15 +131,20 @@ class PrepareTest(unittest.TestCase):
                 self.assertEqual(peer.recv(5), b"hello")
 
     def test_staged_cli_runs_the_selected_interpreter(self):
-        manifest = json.loads(Path(ARGV[-1]).with_name("vis-runtime.json").read_text())
+        manifest = json.loads(Path(ARGV[-1]).parents[1].joinpath("vis-runtime.json").read_text())
+        self.assertEqual(manifest["descriptor_version"], 3)
         self.assertEqual(manifest["interpreter"], {"token": "python", "min_version": "3.12"})
         self.assertEqual(manifest["commands"]["package"], [
-            "${python}", "-I", "-B", "${runtime_dir}/vis_extension_peer.py",
+            "${python}", "-I", "-B", "${runtime_dir}/extension/vis_extension_peer.py",
         ])
-        for command in [manifest["commands"], *(p["commands"] for p in manifest["platforms"].values())]:
-            self.assertEqual(command["session"][1:], [
-                "${control_socket}", "${scratch_dir}", "${runtime_dir}", "${python}",
-            ])
+        self.assertEqual(manifest["commands"]["session"], [
+            "${python}", "-I", "-S", "-B", "${runtime_dir}/vis-python/session_peer.py",
+            "${control_socket}", "${scratch_dir}",
+        ])
+        self.assertEqual(manifest["platforms"], {
+            platform: {"unavailable": ["session"]}
+            for platform in ("windows-arm64", "windows-x64")
+        })
         result = subprocess.run(
             [*ARGV, "cli", "-c", "import sys; print(sys.executable)"],
             capture_output=True, check=True, text=True, timeout=30,
@@ -285,11 +290,11 @@ class PrepareTest(unittest.TestCase):
                 shutil.rmtree(root / "wheelhouse")
                 relocated = root.rename(base / version)
                 prepared.append((relocated, result["prepared"]))
-            with worker(*prepared[0], base / "a.sock") as v1:
-                with worker(*prepared[1], base / "b.sock") as v2:
-                    self.assertEqual((v1()["value"], v2()["value"], v1()["value"]), ("1.0.0", "2.0.0", "1.0.0"))
-            with worker(*prepared[0], base / "restart.sock") as v1:
-                self.assertEqual(v1()["value"], "1.0.0")
+            with worker(*prepared[0], base / "a.sock") as first:
+                with worker(*prepared[1], base / "b.sock") as second:
+                    self.assertEqual((first()["value"], second()["value"], first()["value"]), ("1.0.0", "2.0.0", "1.0.0"))
+            with worker(*prepared[0], base / "restart.sock") as first:
+                self.assertEqual(first()["value"], "1.0.0")
 
 
 if __name__ == "__main__":

@@ -23,11 +23,11 @@ class _PackageSourceLoader(SourceFileLoader):
             return self.source_to_code(self.get_data(self.path), self.path)
 
 
-def install(guest, sdk):
+def install(guest, sdk=None):
     """Use the fallback only for the bundled guest sources and SDK."""
     guest_path = os.fspath(guest)
     guest = os.path.normcase(os.path.abspath(guest_path))
-    sdk = os.path.normcase(os.path.abspath(sdk))
+    sdk = os.path.normcase(os.path.abspath(sdk)) if sdk else None
     finder = FileFinder.path_hook(
         (ExtensionFileLoader, EXTENSION_SUFFIXES),
         (_PackageSourceLoader, SOURCE_SUFFIXES),
@@ -36,7 +36,7 @@ def install(guest, sdk):
 
     def hook(path):
         root = os.path.normcase(os.path.abspath(path))
-        if root == guest or root == sdk or root.startswith(sdk + os.sep):
+        if root == guest or sdk and (root == sdk or root.startswith(sdk + os.sep)):
             return finder(path)
         raise ImportError
 

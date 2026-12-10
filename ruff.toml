@@ -1,14 +1,5 @@
 # ruff configuration for the Python this library carries.
 #
-# Two populations with different contracts:
-#
-# `python/vis_runtime/` is THIS package's own code — the loader the host calls
-# into — and is held to the full rule set.
-#
-# `resources/vis-python/` is the sandbox runtime. It is EXECUTED INTO a session
-# rather than imported, and it reaches for `__vis_*__` names the host injects,
-# which ruff cannot see (F821). Real breakage (E9/F6/F7/F82) still fails here.
-
 target-version = "py311"
 line-length = 88
 indent-width = 4

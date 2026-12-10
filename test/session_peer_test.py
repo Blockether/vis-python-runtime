@@ -11,8 +11,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CONTRACT = Path(os.environ.get("VIS_CONTRACT_DIR", Path.home() / "vis/contract"))
-FIXTURES = CONTRACT / "fixtures/runtime-session-v2"
+CONTRACT = Path(
+    os.environ.get("VIS_CONTRACT_DIR", ROOT / "target/runtime-upstream/contract")
+)
+FIXTURES = CONTRACT / "fixtures/runtime-session"
 CODEC = {"id": "vis-python-data", "version": 1}
 
 
@@ -25,13 +27,52 @@ def fixtures(kind):
     }
 
 
+REPLY_DEFS = {
+    "hello": "hello_reply",
+    "configure": "ack",
+    "eval": "eval_reply",
+    "interrupt": "cancel_reply",
+    "capture": "capture_reply",
+    "restore": "ack",
+    "shutdown": "ack",
+}
+
+
+def schema_validator():
+    from jsonschema import Draft202012Validator, ValidationError, validators
+    from referencing import Registry, Resource
+
+    def max_bytes(_validator, size, value, _schema):
+        if isinstance(value, str) and len(value.encode("utf-8")) > size:
+            yield ValidationError(f"Use at most {size} UTF-8 bytes.")
+
+    schemas = [
+        json.loads((CONTRACT / "schema" / name).read_text(encoding="utf-8"))
+        for name in ("runtime-session.json", "runtime-package.json", "common.json")
+    ]
+    registry = Registry().with_resources(
+        (schema["$id"], Resource.from_contents(schema)) for schema in schemas
+    )
+    validator = validators.extend(Draft202012Validator, {"x-vis-max-bytes": max_bytes})
+
+    def check(frame, definition=None):
+        uri = schemas[0]["$id"] + (f"#/$defs/{definition}" if definition else "")
+        validator({"$ref": uri}, registry=registry).validate(frame)
+
+    return check
+
+
 class Host:
-    def __init__(self, path, python=sys.executable, entry=None):
+    def __init__(self, path, python=sys.executable, entry=None, check=None):
+        self.check = check
+        self.requests = {}
         self.listener = socket.socket(socket.AF_UNIX)
         self.listener.settimeout(4)
         self.listener.bind(str(path / "s"))
         self.listener.listen()
-        entry = entry or ROOT / "resources/vis-python/session_peer.py"
+        package = os.environ.get("VIS_PYTHON_SESSION_PACKAGE")
+        root = Path(package).resolve() if package else ROOT / "resources"
+        entry = entry or root / "vis-python/session_peer.py"
         self.process = subprocess.Popen(
             [python, "-I", "-S", "-B", entry, str(path / "s"), str(path)], cwd=path
         )
@@ -50,6 +91,8 @@ class Host:
         return sock
 
     def send(self, frame):
+        if "op" in frame:
+            self.requests[frame["id"]] = frame["op"]
         self.control.sendall(json.dumps(frame).encode() + b"\n")
 
     def read(self):
@@ -60,7 +103,14 @@ class Host:
             self.buffer.extend(chunk)
         line = self.buffer[:end]
         del self.buffer[: end + 1]
-        return json.loads(line)
+        frame = json.loads(line)
+        if self.check:
+            definition = None
+            if "value" in frame or "error" in frame:
+                request = self.requests.pop(frame["id"])
+                definition = "error_reply" if "error" in frame else REPLY_DEFS[request]
+            self.check(frame, definition)
+        return frame
 
     def close(self):
         self.control.close()
@@ -72,17 +122,24 @@ class Host:
             self.process.wait()
 
 
-@unittest.skipIf(os.name == "nt", "direct v2 launch is not qualified on Windows")
-class SessionV2(unittest.TestCase):
+@unittest.skipIf(os.name == "nt", "session launch is not qualified on Windows")
+class SessionPeer(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.valid = fixtures("valid")
         cls.invalid = fixtures("invalid")
+        cls.check = staticmethod(schema_validator())
+
+    def test_shared_valid_frames_match_the_schema(self):
+        cases = json.loads((FIXTURES / "valid.json").read_text(encoding="utf-8"))
+        for name, case in cases.items():
+            with self.subTest(name=name):
+                self.check(case["frame"], case.get("definition"))
 
     def host(self, *, hello=True):
-        temp = tempfile.TemporaryDirectory(prefix="vp2-", dir="/tmp")
+        temp = tempfile.TemporaryDirectory(prefix="vis-peer-", dir="/tmp")
         self.addCleanup(temp.cleanup)
-        host = Host(Path(temp.name))
+        host = Host(Path(temp.name), check=self.check)
         self.addCleanup(host.close)
         if hello:
             host.send(self.valid["hello"])
@@ -206,73 +263,70 @@ class SessionV2(unittest.TestCase):
         host.control.sendall(b'{"id":3,"id":4,"op":"shutdown"}\n')
         self.assertIsNone(host.read())
 
-    def test_v2_package_selection(self):
-        for option in ("--session-v2", "--session-v2-only"):
-            with self.subTest(option=option), tempfile.TemporaryDirectory() as temp:
-                package = Path(temp) / "package"
-                subprocess.run(
-                    [
-                        sys.executable,
-                        ROOT / "build-package.py",
-                        option,
-                        "macos-arm64",
-                        package,
-                    ],
-                    check=True,
+    def test_package_has_only_peer_sources_and_relocatable_cache(self):
+        with tempfile.TemporaryDirectory() as temp:
+            package = Path(temp) / "package"
+            subprocess.run(
+                [sys.executable, ROOT / "build-package.py", "macos-arm64", package],
+                check=True,
+            )
+            descriptor = json.loads((package / "vis-runtime.json").read_text())
+            self.assertEqual(
+                descriptor["version"], (ROOT / "VIS_PYTHON_VERSION").read_text().strip()
+            )
+            self.assertEqual(descriptor["protocols"], {"session": 2, "extension": 1})
+            self.assertEqual(
+                descriptor["session"]["state"],
+                {
+                    "format_id": CODEC["id"],
+                    "format_version": CODEC["version"],
+                },
+            )
+            self.assertEqual(
+                {entry.name for entry in package.iterdir()},
+                {
+                    "LICENSE",
+                    "extension",
+                    "vis-runtime.json",
+                    "vis-python",
+                },
+            )
+            self.assertEqual(
+                {entry.name for entry in (package / "vis-python").iterdir()},
+                {
+                    "__pycache__",
+                    "session_peer.py",
+                    "session_bindings.py",
+                    "session_contract.py",
+                    "session_eval.py",
+                    "session_platform.py",
+                    "session_policy.py",
+                    "session_state.py",
+                    "vis_bytecode.py",
+                },
+            )
+            self.assertTrue((package / "extension/sdk-files.txt").is_file())
+            package = package.rename(Path(temp) / "relocated")
+            sources = package / "vis-python"
+            (cache,) = (sources / "__pycache__").glob("session_eval.*.pyc")
+            # Keep the checked header intact but make the body unreadable.
+            cache.write_bytes(cache.read_bytes()[:16] + b"invalid")
+            with tempfile.TemporaryDirectory(dir="/tmp", prefix="vis-peer-") as scratch:
+                host = Host(
+                    Path(scratch), entry=sources / "session_peer.py", check=self.check
                 )
-                descriptor = json.loads((package / "vis-runtime.json").read_text())
-                self.assertEqual(descriptor["descriptor_version"], 3)
-                self.assertEqual(descriptor["protocols"]["session"], 2)
-                self.assertEqual(
-                    descriptor["session"]["state"],
-                    {
-                        "format_id": CODEC["id"],
-                        "format_version": CODEC["version"],
-                    },
-                )
-                self.assertFalse((package / "vis-python-session").exists())
-                self.assertFalse((package / "sdk").exists())
-                self.assertFalse((package / "vis-python/async_runtime.py").exists())
-                entry = package / "vis-python/session_peer.py"
-                self.assertTrue(entry.is_file())
-                self.assertEqual(
-                    descriptor["commands"]["session"][:4],
-                    ["${python}", "-I", "-S", "-B"],
-                )
-                if option == "--session-v2":
-                    self.assertEqual(descriptor["protocols"]["extension"], 1)
-                    self.assertTrue((package / "extension/sdk-files.txt").is_file())
-                    command = descriptor["commands"]["package"]
-                    self.assertEqual(command[:3], ["${python}", "-I", "-B"])
-                    program = command[3].replace("${runtime_dir}", str(package))
-                    result = subprocess.run(
-                        [
-                            sys.executable,
-                            *command[1:3],
-                            program,
-                            "cli",
-                            "-c",
-                            "import sys; print(sys.executable)",
-                        ],
-                        capture_output=True,
-                        check=True,
-                        text=True,
-                        timeout=30,
-                    )
-                    self.assertEqual(Path(result.stdout.strip()), Path(sys.executable))
-                else:
-                    self.assertFalse((package / "extension").exists())
-                    self.assertNotIn("extension", descriptor["protocols"])
-                with tempfile.TemporaryDirectory(dir="/tmp", prefix="vp2-") as scratch:
-                    host = Host(Path(scratch), entry=entry)
-                    try:
-                        host.send(self.valid["hello"])
-                        self.assertEqual(host.read()["value"]["codec"], CODEC)
-                        host.send({"id": 2, "op": "shutdown"})
-                        self.assertEqual(host.read(), {"id": 2, "value": {}})
-                        self.assertIsNone(host.read())
-                    finally:
-                        host.close()
+                try:
+                    host.send(self.valid["hello"])
+                    self.assertEqual(host.read()["value"]["codec"], CODEC)
+                    host.send(self.valid["configure"])
+                    self.assertEqual(host.read(), self.valid["configure ack"])
+                    self.evaluate(host, 3, "print('relocated')")
+                    self.assertEqual(self.terminal(host, 3)[1], "relocated\n")
+                    host.send({"id": 4, "op": "shutdown"})
+                    self.assertEqual(host.read(), {"id": 4, "value": {}})
+                    self.assertIsNone(host.read())
+                finally:
+                    host.close()
 
     def test_cpu_stall_acks_interrupt_but_cannot_claim_reuse(self):
         host = self.host()

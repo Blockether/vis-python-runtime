@@ -1,6 +1,5 @@
-"""Direct session v2 peer. Control never uses guest stdin or stdout."""
+"""Direct session peer. Control never uses guest stdin or stdout."""
 
-import asyncio
 import json
 import math
 import os
@@ -11,16 +10,32 @@ import sys
 import threading
 import time
 from collections import deque
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+SOURCE_DIR = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, SOURCE_DIR)
 try:
-    import session_bindings as bindings
-    import session_eval as evaluation
-    import session_state as state
-    from session_platform import Loop, Platform, connect
+    from vis_bytecode import install
+
+    install(SOURCE_DIR)
+    from session_contract import CODEC, PARAM_KINDS
+    from session_platform import Platform, connect
 finally:
     del sys.path[0]
+
+
+def load_language():
+    """Load eval and checkpoint code after hello, before dispatching guest work."""
+    global asyncio, bindings, evaluation, state
+    sys.path.insert(0, SOURCE_DIR)
+    try:
+        import asyncio
+
+        import session_bindings as bindings
+        import session_eval as evaluation
+        import session_state as state
+    finally:
+        del sys.path[0]
+
 
 LIMITS = {
     "frame_bytes": 20 << 20,
@@ -178,7 +193,7 @@ def validate(frame, limits):
                 shape(param, {"name", "kind", "required"})
                 string(param["name"], 128)
                 require(
-                    param["kind"] in bindings.KINDS and type(param["required"]) is bool
+                    param["kind"] in PARAM_KINDS and type(param["required"]) is bool
                 )
     elif op == "eval":
         number(frame["revision"], 1, MAX_ID)
@@ -571,7 +586,7 @@ class Peer:
                 return
         else:
             text = source["text"]
-        loop = Loop()
+        loop = evaluation.Loop()
         active = self.active = Active(frame["id"], loop, self.wire)
         active.progress = asyncio.Event()
         threads_before = set(threading.enumerate())
@@ -668,7 +683,7 @@ class Peer:
         try:
             if restore:
                 self.fresh = False
-                if frame["codec"] != state.CODEC:
+                if frame["codec"] != CODEC:
                     raise ValueError("The state codec does not match this peer.")
                 data = self.platform.receive(frame["source"])
                 self.namespace.update(state.restore(data, self.injected))
@@ -692,6 +707,7 @@ class Peer:
 
     def run(self):
         self.wire.start()
+        ready = False
         while True:
             frame = self.wire.get()
             op = frame.get("op")
@@ -708,20 +724,24 @@ class Peer:
                         "protocol_version": 2,
                         "role": "session",
                         "features": [],
-                        "codec": state.CODEC,
+                        "codec": CODEC,
                         "limits": self.wire.limits,
                     },
                 )
                 self.hello = True
-            elif op == "configure":
+                continue
+            if op == "shutdown":
+                self.reply(frame, {})
+                self.wire.finish()
+            if not ready:
+                load_language()
+                ready = True
+            if op == "configure":
                 self.configure(frame)
             elif op == "eval":
                 self.evaluate(frame)
             elif op in ("capture", "restore"):
                 self.transfer(frame)
-            elif op == "shutdown":
-                self.reply(frame, {})
-                self.wire.finish()
             else:
                 EXIT(1)
 
@@ -733,13 +753,13 @@ def main():
         or sys.version_info < (3, 12)
         or "t" in sys.abiflags
     ):
-        raise RuntimeError("The v2 session needs a GIL-enabled Python 3.12+ on Unix.")
+        raise RuntimeError("The session peer needs a GIL-enabled Python 3.12+ on Unix.")
     path, scratch = sys.argv[1:]
     sock = connect(path)
     sock.settimeout(None)
     if hasattr(socket, "SO_NOSIGPIPE"):
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_NOSIGPIPE, 1)
-    platform = Platform(path, scratch, str(Path(__file__).resolve().parent))
+    platform = Platform(path, scratch, SOURCE_DIR)
     Peer(Wire(sock), platform).run()
 
 

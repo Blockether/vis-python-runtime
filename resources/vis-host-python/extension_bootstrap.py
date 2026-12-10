@@ -7,8 +7,11 @@
 # This also covers callables nested in dicts and lists.
 
 import asyncio as _vis_asyncio
+import builtins as _vis_builtins
 import inspect as _vis_inspect
 import json as _vis_json
+import sys as _vis_sys
+import threading as _vis_threading
 import types as _vis_types
 from dataclasses import replace as _vis_replace
 
@@ -52,10 +55,65 @@ def __vis_prepare_extension__(descriptor_json):
     _vis_package = _vis_bindings.PackageBindings(_vis_json.loads(descriptor_json))
 
 
+_vis_module_lock = _vis_threading.RLock()
+_vis_module_loads = {}
+_vis_owned_modules = {}
+
+
+def _vis_exec_module(namespace, slot, source, filename, *, flags=0, attributes=None):
+    """Run source in a separate module owned by the calling session.
+
+    Keep the previous module if execution fails.
+    """
+    owner = namespace["__name__"]
+    session = _vis_sys.modules.get(owner)
+    if session is None or session.__dict__ is not namespace:
+        raise ValueError("exec_module requires a live session namespace")
+    if not isinstance(slot, str) or not slot.isidentifier():
+        raise ValueError("exec_module slot must be an identifier")
+    name = owner + "__" + slot
+    module = _vis_types.ModuleType(name)
+    module.__dict__.update(attributes or {})
+    module.__name__ = name
+    module.__file__ = filename
+    module.__cached__ = None
+    module.__dict__["__builtins__"] = _vis_builtins.__dict__
+    code = compile(source, filename, "exec", flags=flags, dont_inherit=True)
+    with _vis_module_lock:
+        if _vis_sys.modules.get(owner) is not session:
+            raise ValueError("exec_module requires a live session namespace")
+        if name in _vis_module_loads:
+            raise RuntimeError(f"module {name!r} is already executing")
+        owned = _vis_owned_modules.setdefault(owner, {})
+        previous = owned.get(name)
+        if name in _vis_sys.modules and _vis_sys.modules[name] is not previous:
+            raise ValueError(f"module {name!r} belongs to another owner")
+        _vis_module_loads[name] = module
+        owned[name] = module
+        _vis_sys.modules[name] = module
+    try:
+        exec(code, module.__dict__)
+    except BaseException:
+        with _vis_module_lock:
+            if _vis_sys.modules.get(owner) is session and _vis_module_loads.get(name) is module:
+                if previous is None:
+                    owned.pop(name, None)
+                    _vis_sys.modules.pop(name, None)
+                else:
+                    owned[name] = previous
+                    _vis_sys.modules[name] = previous
+        raise
+    finally:
+        with _vis_module_lock:
+            if _vis_module_loads.get(name) is module:
+                del _vis_module_loads[name]
+    return module
+
+
 def _vis_exec_entry(source, filename, attributes):
     token = _vis_bindings.current.set(_vis_package)
     try:
-        return __import__("vis_runtime").exec_module(
+        return _vis_exec_module(
             globals(),
             "extension",
             source,

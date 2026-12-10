@@ -36,15 +36,6 @@ _PROCESS = {
     "subprocess.Popen",
     "os._exit",
 }
-# Process starts that leave this interpreter running. Allowed when the person
-# allows shell commands, so `subprocess` works like the shell verb.
-_SPAWN = {
-    "os.posix_spawn",
-    "os.startfile",
-    "os.startfile/2",
-    "os.system",
-    "subprocess.Popen",
-}
 _READ = {
     "os.chdir": (0, 1),
     "os.getxattr": (0,),
@@ -102,7 +93,6 @@ class Policy:
         self.raw_threads = 0
         self.scan_lock = threading.Lock()
         self.remaining = None
-        self.processes = False
 
     def check(self, event, path, writing=False):
         if path is None:
@@ -132,21 +122,10 @@ class Policy:
     def audit(self, event, args):
         if event.startswith("socket."):
             raise PermissionError("This runtime package has no network access.")
-        if event in _PROCESS and not (self.processes and event in _SPAWN):
+        if event in _PROCESS:
             raise RuntimeError(PROCESS_ERROR)
         if event.startswith(("ctypes.", "cffi.")):
-            if event != "ctypes.call_function" or not getattr(
-                self.local, "interrupt", False
-            ):
-                raise RuntimeError(NATIVE_ERROR)
-        if event.startswith(("_winapi.", "winreg.")):
-            if not (
-                getattr(self.local, "pipe", False)
-                or getattr(self.local, "canonicalizing", False)
-            ):
-                raise PermissionError(
-                    "vis sandbox: direct Windows handles and registry access are refused"
-                )
+            raise RuntimeError(NATIVE_ERROR)
         if getattr(self.local, "canonicalizing", False):
             return
         if event == "open":

@@ -1,13 +1,10 @@
 """Private Unix channel, bulk stream, and network-off asyncio wakeup."""
 
-import asyncio
-import hashlib
 import io
-import os
 import socket
 import sys
 
-from vis_child_policy import Policy
+from session_policy import Policy
 
 
 class WakeupPipe(io.FileIO):
@@ -16,19 +13,6 @@ class WakeupPipe(io.FileIO):
 
     def fileno(self):
         return -1 if self.closed else super().fileno()
-
-
-class Loop(asyncio.SelectorEventLoop):
-    # Use CPython's selector loop, with a pipe in place of its socketpair. The
-    # jail can deny creation of all sockets except the private peer transport.
-    def _make_self_pipe(self):
-        rd, wr = os.pipe()
-        os.set_blocking(rd, False)
-        os.set_blocking(wr, False)
-        self._ssock = WakeupPipe(rd, "rb")
-        self._csock = WakeupPipe(wr, "wb")
-        self._internal_fds += 1
-        self._add_reader(rd, self._read_from_self)
 
 
 def connect(path):
@@ -88,6 +72,8 @@ class Platform:
         return sock
 
     def receive(self, source):
+        import hashlib
+
         expected = source["bytes"]
         data = bytearray()
         digest = hashlib.sha256()

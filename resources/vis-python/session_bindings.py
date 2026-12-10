@@ -7,18 +7,11 @@ import keyword
 import unicodedata
 from types import SimpleNamespace
 
+from session_contract import PARAM_KINDS
+
 _MISSING = object()
 RESERVED = {"gather", "vis_context", "__builtins__", "__name__"}
-KINDS = {
-    key: getattr(inspect.Parameter, key.upper())
-    for key in (
-        "positional_only",
-        "positional_or_keyword",
-        "var_positional",
-        "keyword_only",
-        "var_keyword",
-    )
-}
+KINDS = {key: getattr(inspect.Parameter, key.upper()) for key in PARAM_KINDS}
 
 
 class InvokeFuture(asyncio.Future):

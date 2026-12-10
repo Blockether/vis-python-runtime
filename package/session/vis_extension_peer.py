@@ -206,7 +206,7 @@ def error_reply(error, *, calling=False):
 
 def _loose_build_globals():
     host = json.loads(os.environ.get("VIS_HOST_BUILD", "{}"))
-    descriptor = Path(__file__).with_name("vis-runtime.json")
+    descriptor = _runtime.parent / "vis-runtime.json"
     runtime = json.loads(descriptor.read_bytes())
     return {
         "VIS_VERSION": host.get("version"),

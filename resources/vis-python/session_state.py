@@ -4,7 +4,6 @@ import base64
 import json
 import math
 
-CODEC = {"id": "vis-python-data", "version": 1}
 DEPTH = 24
 NODES = 1_000_000
 

@@ -160,6 +160,24 @@ def test_run_in_thread_carries_the_active_binding() -> None:
         assert worker != threading.get_ident() and value == 7
 
 
+def test_extension_run_in_thread_does_not_need_the_session_worker() -> None:
+    from contextvars import ContextVar
+
+    from blockether.vis import _binding
+    from blockether.vis._backend.host import HostBackend
+
+    value = ContextVar("value", default=0)
+    token = value.set(7)
+    try:
+        with _binding.bind(_binding.Binding(HostBackend(object()), "host")):
+            worker, result = context.run_in_thread(
+                lambda: (threading.get_ident(), value.get())
+            )
+        assert worker != threading.get_ident() and result == 7
+    finally:
+        value.reset(token)
+
+
 def test_sync_and_async_signatures_match() -> None:
     pairs = [
         (module, getattr(aio, module.__name__.rsplit(".", 1)[-1]))

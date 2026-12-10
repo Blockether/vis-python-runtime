@@ -23,7 +23,7 @@ attempts_ref=refs/notes/release-attempts
 max_attempts=3
 # Paths that do not change a release artifact. The build and release recipes
 # are inputs of the release.
-product=(. ':!AGENTS.md' ':!/README.md' ':!native/README.md' ':!bench' ':!test'
+product=(. ':!AGENTS.md' ':!/README.md' ':!bench' ':!test'
   ':!resources/tla' ':!scripts/check-tla' ':!.github/workflows/tla.yml'
   ':!.github/workflows/ci.yml' ':!.github/workflows/auto-release.yml'
   ':!scripts/plan-release.sh' ':!scripts/test-plan-release.sh' ':!scripts/release-complete.sh'

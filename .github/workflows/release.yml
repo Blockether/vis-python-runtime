@@ -25,7 +25,6 @@ concurrency:
 
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-  CARGO_BUILD_JOBS: 2
 
 jobs:
   check:
@@ -83,19 +82,10 @@ jobs:
           base="$RUNNER_TEMP/job-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-${{ matrix.platform }}"
           mkdir -p "$base/home" "$base/tmp"
           {
-            echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
-            echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
             echo "HOME=$base/home"
             echo "TMPDIR=$base/tmp"
             echo "JOB_BASE=$base"
           } >> "$GITHUB_ENV"
-          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
-      - name: Configure MSVC
-        if: runner.os == 'Windows'
-        run: ./scripts/setup-msvc.ps1
-      - name: Install native Rust on Windows
-        if: runner.os == 'Windows'
-        run: ./scripts/setup-rust.ps1
       - uses: actions/setup-python@v6
         id: python314
         with:
@@ -122,10 +112,6 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then sep=';'; fi
           export VIS_CODE_PYTHONS="$PYTHON_313$sep$PYTHON_314"
           python build-package.py --archive "$PLATFORM" "$output"
-          python -m tarfile -e "$output" target/release-package
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            scripts/check-linux-abi.sh target/release-package
-          fi
       - uses: actions/upload-artifact@v6
         with:
           name: session-${{ matrix.platform }}
