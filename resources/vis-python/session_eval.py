@@ -68,7 +68,7 @@ else:
 
     class Loop(asyncio.SelectorEventLoop):
         # Use a pipe in place of the selector loop's socketpair. The jail can
-        # deny creation of all sockets except the private peer transport.
+        # deny creation of all sockets.
         def _make_self_pipe(self):
             rd, wr = os.pipe()
             os.set_blocking(rd, False)

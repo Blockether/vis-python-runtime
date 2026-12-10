@@ -89,7 +89,7 @@ jobs:
           if [[ "$RUNNER_OS" != Windows ]]; then
             "$venv" -m pytest -q test/session_peer_test.py
           fi
-      - name: Test the session peer over Winsock
+      - name: Test the session peer over pipes
         if: runner.os == 'Windows'
         shell: bash
         env:

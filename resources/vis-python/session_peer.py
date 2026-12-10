@@ -1,10 +1,11 @@
-"""Direct session peer. Control never uses guest stdin or stdout."""
+"""Direct session peer over inherited control pipes."""
 
+import hashlib
 import json
 import math
 import os
 import re
-import select
+import struct
 import sys
 import threading
 import time
@@ -17,7 +18,7 @@ try:
 
     install(SOURCE_DIR)
     from session_contract import CODEC, PARAM_KINDS
-    from session_platform import SEND_FLAGS, Platform, connect_control, control_reader
+    from session_platform import Platform, control_pipes
 finally:
     del sys.path[0]
 
@@ -58,6 +59,8 @@ LIMITS = {
 PEER_LIMITS = LIMITS | {"frame_bytes": 2 << 20, "inbound_work_bytes": 8 << 20}
 MAX_ID = (1 << 53) - 1
 MAX_CONTROL = 20 << 20
+BULK_BYTES = 64 << 10
+BULK_HEADER = struct.Struct(">QI")
 FIELDS = {
     "hello": {"protocol_version", "role", "limits", "features"},
     "configure": {"revision", "context", "tools"},
@@ -141,9 +144,20 @@ def check_args(args, limits):
 
 
 def blob(obj, maximum):
-    shape(obj, {"token", "bytes", "sha256"})
-    require(_HEX(obj["token"]) and _HEX(obj["sha256"]))
+    shape(obj, {"bytes", "sha256"})
+    require(_HEX(obj["sha256"]))
     number(obj["bytes"], 0, maximum)
+
+
+def parse(raw, max_depth):
+    value = json.loads(
+        raw.decode("utf-8"),
+        object_pairs_hook=unique,
+        parse_constant=finite,
+        parse_float=finite,
+    )
+    depth(value, max_depth)
+    return value
 
 
 def validate(frame, limits):
@@ -157,6 +171,11 @@ def validate(frame, limits):
             shape(err, {"code", "message"}, {"data"})
             string(err["code"], 128)
             string(err["message"], limits["metadata_bytes"])
+        elif "value_blob" in frame:
+            shape(frame, {"id", "value_blob"})
+            seal = frame["value_blob"]
+            blob(seal, limits["tool_result_bytes"])
+            require(seal["bytes"] > 0)
         else:
             shape(frame, {"id", "value"})
         return
@@ -214,8 +233,7 @@ def validate(frame, limits):
         require(frame["reason"] in ("deadline", "stop", "user"))
     elif op == "capture":
         sink = frame["sink"]
-        shape(sink, {"token", "max_bytes"})
-        require(_HEX(sink["token"]))
+        shape(sink, {"max_bytes"})
         number(sink["max_bytes"], 1, limits["state_bytes"])
     elif op == "restore":
         blob(frame["source"], limits["state_bytes"])
@@ -225,12 +243,13 @@ def validate(frame, limits):
 
 
 class Wire:
-    def __init__(self, sock):
-        self.sock = sock
+    def __init__(self, reader, writer):
+        self.reader, self.writer = reader, writer
+        self.input = self.bulk = self.writing_since = None
         self.limits = PEER_LIMITS
         self.changed = threading.Condition()
         self.incoming, self.control, self.ordered = deque(), deque(), deque()
-        self.inbytes = self.ctrlbytes = self.outbytes = 0
+        self.inbytes = self.ctrlbytes = self.outbytes = self.inbulk = 0
         self.attached = self.sync_interrupt = None
         self.request_id = 0
         self.ticket = None
@@ -238,62 +257,101 @@ class Wire:
         self.shutdown = False
 
     def start(self):
-        for run in (self.read, self.write):
+        for run in (self.read, self.write, self.watch):
             threading.Thread(
                 target=run, daemon=True, name=f"vis-{run.__name__}"
             ).start()
 
+    def receive_chunk(self):
+        ident, size = BULK_HEADER.unpack(self.reader.read(BULK_HEADER.size))
+        with self.changed:
+            stream = self.input
+            require(stream is not None and stream.ident == ident and not stream.ended)
+            require(size <= min(BULK_BYTES, stream.size - len(stream.data)))
+        chunk = self.reader.read(size)
+        require(len(chunk) == size)
+        with self.changed:
+            stream.data.extend(chunk)
+            stream.ended = size == 0
+            if stream.ended:
+                self.input = None
+                if self.incoming[0][2] is stream:
+                    self.wake_reader()
+
+    def wake_reader(self):
+        if self.attached:
+            loop, drain, _ = self.attached
+            loop.call_soon_threadsafe(drain)
+        self.changed.notify_all()
+
     def read(self):
         try:
-            with control_reader(self.sock) as reader:
-                while line := reader.readline(self.limits["frame_bytes"] + 1):
-                    limits = self.limits
-                    require(line.endswith(b"\n") and len(line) <= limits["frame_bytes"])
-                    frame = json.loads(
-                        line.decode("utf-8"),
-                        object_pairs_hook=unique,
-                        parse_constant=finite,
-                        parse_float=finite,
-                    )
-                    depth(frame, limits["depth"])
-                    validate(frame, limits)
-                    op = frame.get("op")
-                    if op is not None:
-                        require(frame["id"] > self.request_id)
-                        require((op == "hello") == (self.request_id == 0))
-                        self.request_id = frame["id"]
-                    with self.changed:
-                        if op == "interrupt":
-                            self.interrupt(frame)
-                            continue
-                        if op == "eval" and self.ticket is None:
-                            self.ticket = frame["id"]
-                        self.inbytes += len(line)
+            while first := self.reader.read(1):
+                if first == b"\0":
+                    self.receive_chunk()
+                    continue
+                limits = self.limits
+                line = first + self.reader.readline(limits["frame_bytes"])
+                require(line.endswith(b"\n") and len(line) <= limits["frame_bytes"])
+                frame = parse(line, limits["depth"])
+                validate(frame, limits)
+                op = frame.get("op")
+                if op is not None:
+                    require(frame["id"] > self.request_id)
+                    require((op == "hello") == (self.request_id == 0))
+                    self.request_id = frame["id"]
+                with self.changed:
+                    if op == "interrupt":
+                        self.interrupt(frame)
+                        continue
+                    if op == "eval" and self.ticket is None:
+                        self.ticket = frame["id"]
+                    source = frame.get("value_blob")
+                    if op == "restore":
+                        source = frame["source"]
+                    elif op == "eval":
+                        source = frame["source"].get("blob")
+                    stream = None
+                    if source is not None:
+                        require(self.input is None)
+                        self.inbulk += source["bytes"]
                         require(
-                            len(self.incoming) < 128
-                            and self.inbytes <= limits["inbound_work_bytes"]
+                            self.inbulk
+                            <= max(limits["state_bytes"], limits["inbound_work_bytes"])
                         )
-                        wake = not self.incoming and self.attached
-                        self.incoming.append((frame, len(line)))
-                        if wake:
-                            loop, drain, _ = wake
-                            loop.call_soon_threadsafe(drain)
-                        self.changed.notify_all()
+                        stream = self.input = InputStream(frame["id"], source)
+                    self.inbytes += len(line)
+                    require(
+                        len(self.incoming) < 128
+                        and self.inbytes <= limits["inbound_work_bytes"]
+                    )
+                    wake = not self.incoming and stream is None
+                    self.incoming.append((frame, len(line), stream))
+                    if wake:
+                        self.wake_reader()
         except Exception as error:
             print(
                 f"Session control reader: {type(error).__name__}", file=sys.__stderr__
             )
             EXIT(1)
-        EXIT(0)
+        EXIT(1 if self.input is not None and not self.input.ended else 0)
+
+    def ready(self):
+        return self.incoming and (
+            (stream := self.incoming[0][2]) is None or stream.ended
+        )
 
     def get(self, *, wait=True):
         with self.changed:
             if wait:
-                self.changed.wait_for(lambda: self.incoming)
-            if not self.incoming:
+                self.changed.wait_for(self.ready)
+            if not self.ready():
                 return None
-            frame, size = self.incoming.popleft()
+            frame, size, stream = self.incoming.popleft()
             self.inbytes -= size
+            if stream is not None:
+                self.inbulk -= stream.size
+                frame["_input"] = stream
             return frame
 
     def interrupt(self, frame):
@@ -363,42 +421,79 @@ class Wire:
             while True:
                 with self.changed:
                     self.changed.wait_for(
-                        lambda: self.control or self.ordered or self.shutdown
+                        lambda: (
+                            self.control or self.ordered or self.bulk or self.shutdown
+                        )
                     )
-                    if not (channel := self.control or self.ordered):
+                    channel = self.control or self.ordered
+                    if channel:
+                        data, output = channel.popleft()
+                    elif self.bulk is not None:
+                        data, output = self.bulk, None
+                    else:
                         EXIT(0)
-                    data, output = channel.popleft()
-                self.write_frame(data)
+                    self.writing_since = time.monotonic()
+                self.writer.write(data)
+                self.writer.flush()
                 with self.changed:
-                    if output:
+                    self.writing_since = None
+                    if output is None:
+                        self.bulk = None
+                        self.changed.notify_all()
+                    elif output:
                         self.outbytes -= len(data)
                     else:
                         self.ctrlbytes -= len(data)
         except Exception:
             EXIT(1)
 
-    def write_frame(self, data):
-        deadline = time.monotonic() + 4
-        remaining = memoryview(data)
-        while remaining:
-            try:
-                sent = self.sock.send(remaining, SEND_FLAGS)
-                if not sent:
-                    raise OSError("Closed control writer.")
-                remaining = remaining[sent:]
-            except BlockingIOError:
-                if not select.select(
-                    [], [self.sock], [], max(0, deadline - time.monotonic())
-                )[1]:
-                    raise TimeoutError("Control writer stalled.")
-            if remaining and time.monotonic() >= deadline:
-                raise TimeoutError("Control writer stalled.")
+    def watch(self):
+        while True:
+            time.sleep(0.1)
+            with self.changed:
+                if (
+                    self.writing_since is not None
+                    and time.monotonic() - self.writing_since >= 4
+                ):
+                    EXIT(1)
+
+    def send_bulk(self, ident, chunks, remaining):
+        for chunk in chunks:
+            remaining -= len(chunk)
+            if remaining < 0:
+                raise ValueError("State exceeds the capture limit.")
+            for i in range(0, len(chunk), BULK_BYTES):
+                self.send_chunk(ident, chunk[i : i + BULK_BYTES])
+        self.send_chunk(ident, b"")
+
+    def send_chunk(self, ident, payload):
+        with self.changed:
+            self.bulk = b"\0" + BULK_HEADER.pack(ident, len(payload)) + payload
+            self.changed.notify_all()
+            self.changed.wait_for(lambda: self.bulk is None)
 
     def finish(self):
         with self.changed:
             self.shutdown = True
             self.changed.notify_all()
             self.changed.wait_for(lambda: False)
+
+
+class InputStream:
+    def __init__(self, ident, seal):
+        self.ident = ident
+        self.size = seal["bytes"]
+        self.digest = seal["sha256"]
+        self.data = bytearray()
+        self.ended = False
+
+    def verified(self):
+        if (
+            len(self.data) != self.size
+            or hashlib.sha256(self.data).hexdigest() != self.digest
+        ):
+            raise ValueError("Bulk stream does not match its seal.")
+        return self.data
 
 
 class Fault(RuntimeError):
@@ -454,12 +549,14 @@ class Peer:
         )
         self.wire.send({"id": frame["id"], "error": {"code": code, "message": message}})
 
-    def request(self, op, pending, **fields):
+    def request(self, op, pending, bulk=None, **fields):
         if self.sent == MAX_ID:
             EXIT(1)
         self.sent += 1
         self.active.requests[self.sent] = (op, pending)
         self.wire.send({"id": self.sent, "op": op, "eval": self.active.ident, **fields})
+        if bulk is not None:
+            self.wire.send_bulk(self.sent, (bulk,), len(bulk))
         return self.sent
 
     def invoke(self, revision, tool, args):
@@ -485,7 +582,16 @@ class Peer:
                 "invalid-args", "Invoke arguments must be bounded JSON."
             ) from error
         call = Call(active.loop)
-        ident = self.request("invoke", call, revision=revision, tool=tool, args=args)
+        raw = encode(args)
+        if len(raw) > BULK_BYTES or len(raw) + 512 > limits["frame_bytes"]:
+            seal = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+            ident = self.request(
+                "invoke", call, raw, revision=revision, tool=tool, args_blob=seal
+            )
+        else:
+            ident = self.request(
+                "invoke", call, revision=revision, tool=tool, args=args
+            )
         active.invokes += 1
         active.calls[ident] = call
         call.result.add_done_callback(
@@ -506,7 +612,7 @@ class Peer:
         while not future.done():
             with wire.changed:
                 wire.changed.wait_for(
-                    lambda: wire.incoming or wire.interrupted, timeout=0.2
+                    lambda: wire.ready() or wire.interrupted, timeout=0.2
                 )
                 interrupted = wire.interrupted and interruptible
             self.drain_wire()
@@ -528,7 +634,7 @@ class Peer:
         active.progress.set()
         value = frame.get("value")
         if op == "invoke_cancel":
-            require(value in ("accepted", "already_done"))
+            require("value_blob" not in frame and value in ("accepted", "already_done"))
             call.cancel_pending = False
             call.settle()
             return
@@ -537,7 +643,10 @@ class Peer:
             if "error" in frame
             else ("value", "tool_result_bytes")
         )
-        require(len(encode(frame[key])) <= self.wire.limits[limit])
+        if "value_blob" in frame:
+            value = parse(frame["_input"].verified(), self.wire.limits["depth"])
+        else:
+            require(len(encode(frame[key])) <= self.wire.limits[limit])
         del active.calls[frame["id"]]
         if not call.result.done():
             if "error" in frame:
@@ -611,7 +720,7 @@ class Peer:
         source = frame["source"]
         if "blob" in source:
             try:
-                text = self.platform.receive(source["blob"]).decode("utf-8", "strict")
+                text = frame["_input"].verified().decode("utf-8", "strict")
             except (OSError, ValueError) as error:
                 self.wire.retire(frame["id"])
                 self.reject(frame, "blob", error)
@@ -729,7 +838,7 @@ class Peer:
                 self.fresh = False
                 if frame["codec"] != CODEC:
                     raise ValueError("The state codec does not match this peer.")
-                data = self.platform.receive(frame["source"])
+                data = frame["_input"].verified()
                 self.namespace.update(state.restore(data, self.injected))
                 self.reply(frame, {})
             else:
@@ -742,7 +851,7 @@ class Peer:
                     omissions,
                     self.wire.limits["metadata_bytes"],
                 )
-                self.platform.send(sink, chunks)
+                self.wire.send_bulk(frame["id"], chunks, sink["max_bytes"])
                 self.reply(frame, {"omissions": omissions})
         except (ValueError, TypeError, RecursionError, OSError) as error:
             self.reject(frame, "codec" if restore else "blob", error)
@@ -799,10 +908,10 @@ def main():
         or not getattr(sys, "_is_gil_enabled", lambda: True)()
     ):
         raise RuntimeError("The session peer needs GIL-enabled CPython 3.12+.")
-    path, scratch = sys.argv[1:]
-    sock = connect_control(path)
-    platform = Platform(path, scratch, SOURCE_DIR)
-    Peer(Wire(sock), platform).run()
+    (scratch,) = sys.argv[1:]
+    reader, writer = control_pipes()
+    platform = Platform(scratch, SOURCE_DIR)
+    Peer(Wire(reader, writer), platform).run()
 
 
 if __name__ == "__main__":

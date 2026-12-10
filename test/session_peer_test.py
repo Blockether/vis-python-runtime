@@ -3,15 +3,14 @@
 import hashlib
 import json
 import os
-import select
-import socket
+import queue
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = Path(
@@ -66,122 +65,8 @@ def schema_validator():
     return check
 
 
-class Transport(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        sys.path.insert(0, str(ROOT / "resources/vis-python"))
-        try:
-            import session_platform
-        finally:
-            sys.path.pop(0)
-        cls.platform = session_platform
-
-    def test_selects_python_unix_socket_when_available(self):
-        api = Mock(AF_UNIX=42, SOCK_STREAM=1)
-        with patch.object(self.platform, "socket", api):
-            sock = self.platform.connect("control")
-        api.socket.assert_called_once_with(42, 1)
-        sock.settimeout.assert_called_once_with(4)
-        sock.connect.assert_called_once_with("control")
-
-    def test_selects_winsock_when_python_lacks_unix_socket(self):
-        api = Mock(spec=["socket", "SOCK_STREAM"], SOCK_STREAM=1)
-        with (
-            patch.object(self.platform, "socket", api),
-            patch.object(self.platform, "WINDOWS", True),
-            patch.object(self.platform, "_connect_windows") as fallback,
-        ):
-            sock = self.platform.connect("control")
-        api.socket.assert_called_once_with(1, 1)
-        fallback.assert_called_once_with(sock, "control")
-        sock.connect.assert_not_called()
-
-    def test_control_reset_from_closing_host_is_eof(self):
-        sock = Mock()
-        sock.recv_into.side_effect = ConnectionResetError(10054, "Connection reset")
-        self.assertEqual(self.platform.ControlInput(sock).readinto(bytearray(8)), 0)
-
-    def test_only_fixed_winsock_calls_are_allowed_during_bulk_connect(self):
-        platform = object.__new__(self.platform.Platform)
-        platform.path = "control"
-        platform.policy = Mock()
-        platform.policy.local = Mock(bulk=False)
-        event = "ctypes.call_function"
-        socket_handle = Mock()
-
-        def connect(_path):
-            platform.audit(event, (123, ()))
-            platform.policy.audit.assert_not_called()
-            platform.audit(event, (456, ()))
-            platform.policy.audit.assert_called_once_with(event, (456, ()))
-            return socket_handle
-
-        with (
-            patch.object(self.platform, "_WINSOCK_CALLS", (123,)),
-            patch.object(self.platform, "connect", connect),
-        ):
-            self.assertIs(platform.open_bulk("token"), socket_handle)
-            platform.audit(event, (123, ()))
-        self.assertEqual(platform.policy.audit.call_count, 2)
-
-    def test_descriptor_enables_session_on_windows(self):
-        manifest = ROOT / "package/session/vis-runtime.json"
-        descriptor = json.loads(manifest.read_text(encoding="utf-8"))
-        for platform in ("windows-x64", "windows-arm64"):
-            with self.subTest(platform=platform):
-                override = descriptor.get("platforms", {}).get(platform, {})
-                self.assertNotIn("session", override.get("unavailable", []))
-
-
-def bind_listener(path):
-    family = getattr(socket, "AF_UNIX", None)
-    listener = socket.socket(1 if family is None else family, socket.SOCK_STREAM)
-    try:
-        listener.settimeout(4)
-        if family is None:
-            # Python 3.12 on Windows may not expose AF_UNIX address handling.
-            import ctypes
-
-            address = struct.pack("=H", 1) + os.fsencode(path) + b"\0"
-            winsock = ctypes.WinDLL("ws2_32.dll")
-            bind = winsock.bind
-            bind.argtypes = (ctypes.c_size_t, ctypes.c_char_p, ctypes.c_int)
-            bind.restype = ctypes.c_int
-            if bind(listener.fileno(), address, len(address)) != 0:
-                raise ctypes.WinError(winsock.WSAGetLastError())
-        else:
-            listener.bind(str(path))
-        listener.listen()
-    except BaseException:
-        listener.close()
-        raise
-    return listener
-
-
-def accept_peer(listener):
-    if hasattr(socket, "AF_UNIX"):
-        sock, _ = listener.accept()
-        return sock
-
-    # Older CPython does not recognize this listener's sockaddr family in accept.
-    import ctypes
-
-    if not select.select([listener], [], [], 4)[0]:
-        raise TimeoutError("Peer did not connect.")
-    winsock = ctypes.WinDLL("ws2_32.dll")
-    accept = winsock.accept
-    accept.argtypes = (ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p)
-    accept.restype = ctypes.c_size_t
-    handle = accept(listener.fileno(), None, None)
-    if handle == ctypes.c_size_t(-1).value:
-        raise ctypes.WinError(winsock.WSAGetLastError())
-    try:
-        sock = socket.socket(1, socket.SOCK_STREAM, 0, fileno=handle)
-    except BaseException:
-        socket.close(handle)
-        raise
-    sock.set_inheritable(False)
-    return sock
+BULK_BYTES = 64 << 10
+BULK_HEADER = struct.Struct(">QI")
 
 
 class Host:
@@ -190,7 +75,6 @@ class Host:
     ):
         self.check = check
         self.requests = {}
-        self.listener = bind_listener(path / "s")
         package = os.environ.get("VIS_PYTHON_SESSION_PACKAGE")
         root = Path(package).resolve() if package else ROOT / "resources"
         entry = entry or root / "vis-python/session_peer.py"
@@ -202,43 +86,56 @@ class Host:
                 + "\nimport runpy, sys\nsys.argv.pop(0)\nrunpy.run_path(sys.argv[0], run_name='__main__')",
             ]
         self.process = subprocess.Popen(
-            [*command, entry, str(path / "s"), str(path)], cwd=path
+            [*command, entry, str(path)],
+            cwd=path,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
         )
-        try:
-            self.control = self.accept()
-            self.buffer = bytearray()
-        except BaseException:
-            self.process.kill()
-            self.process.wait()
-            self.listener.close()
-            raise
+        self.frames = queue.Queue()
+        self.timeout = 4
+        self.reader = threading.Thread(target=self.read_frames, daemon=True)
+        self.reader.start()
 
-    def accept(self):
-        sock = accept_peer(self.listener)
-        sock.settimeout(4)
-        return sock
+    def read_frames(self):
+        stream = self.process.stdout
+        try:
+            while first := stream.read(1):
+                if first == b"\0":
+                    ident, size = BULK_HEADER.unpack(stream.read(BULK_HEADER.size))
+                    assert size <= BULK_BYTES
+                    data = stream.read(size)
+                    assert len(data) == size
+                    self.frames.put((ident, data))
+                else:
+                    line = first + stream.readline()
+                    assert line.endswith(b"\n")
+                    self.frames.put(json.loads(line))
+        except Exception as error:
+            self.frames.put(error)
+        finally:
+            self.frames.put(None)
+
+    def send_raw(self, payload):
+        self.process.stdin.write(payload)
+        self.process.stdin.flush()
 
     def send(self, frame):
         if "op" in frame:
             self.requests[frame["id"]] = frame["op"]
-        self.control.sendall(json.dumps(frame).encode() + b"\n")
+        self.send_raw(json.dumps(frame).encode() + b"\n")
+
+    def next_frame(self):
+        try:
+            frame = self.frames.get(timeout=self.timeout)
+        except queue.Empty as error:
+            raise TimeoutError("Peer did not send a frame.") from error
+        if isinstance(frame, Exception):
+            raise frame
+        return frame
 
     def read(self):
-        while (end := self.buffer.find(b"\n")) < 0:
-            try:
-                chunk = self.control.recv(65536)
-            except ConnectionResetError:
-                # Winsock AF_UNIX can reset when the peer process exits.
-                chunk = b""
-            if not chunk:
-                if self.buffer:
-                    raise EOFError("Peer closed with an incomplete frame.")
-                return None
-            self.buffer.extend(chunk)
-        line = self.buffer[:end]
-        del self.buffer[: end + 1]
-        frame = json.loads(line)
-        if self.check:
+        frame = self.next_frame()
+        if self.check and frame is not None:
             definition = None
             if "value" in frame or "error" in frame:
                 request = self.requests.pop(frame["id"])
@@ -246,14 +143,32 @@ class Host:
             self.check(frame, definition)
         return frame
 
+    def send_chunk(self, ident, data):
+        self.send_raw(b"\0" + BULK_HEADER.pack(ident, len(data)) + data)
+
+    def send_bulk(self, ident, data):
+        for start in range(0, len(data), BULK_BYTES):
+            self.send_chunk(ident, data[start : start + BULK_BYTES])
+        self.send_chunk(ident, b"")
+
+    def read_bulk(self, ident):
+        result = bytearray()
+        while True:
+            got, data = self.next_frame()
+            assert got == ident
+            if not data:
+                return result
+            result.extend(data)
+
     def close(self):
-        self.control.close()
-        self.listener.close()
+        self.process.stdin.close()
         try:
             self.process.wait(timeout=1)
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
+        self.reader.join(timeout=1)
+        self.process.stdout.close()
 
 
 class SessionPeer(unittest.TestCase):
@@ -313,7 +228,7 @@ import sys
 def deny_network(event, args):
     if event == 'import' and args[0] == '_overlapped':
         raise PermissionError('LPAC does not allow the Winsock probe')
-    if event == 'socket.__new__' and args[1] != 1:
+    if event == 'socket.__new__':
         raise PermissionError('LPAC does not allow network sockets')
 
 sys.addaudithook(deny_network)
@@ -385,30 +300,103 @@ print(*result)
         self.evaluate(host, 6, "print(saved)")
         self.assertEqual(self.terminal(host, 6)[1], "42\n")
 
+    def test_inherited_pipe_hello_with_all_sockets_denied(self):
+        host = self.host(
+            prelude="""
+import sys
+
+def deny_socket(event, args):
+    if event == 'socket.__new__':
+        raise PermissionError(event)
+
+sys.addaudithook(deny_socket)
+"""
+        )
+        self.evaluate(host, 3, "import os; os.write(1, b'not a frame'); print('frame')")
+        self.assertEqual(self.terminal(host, 3)[1], "frame\n")
+        host.send({"id": 4, "op": "shutdown"})
+        self.assertEqual(host.read(), {"id": 4, "value": {}})
+        self.assertIsNone(host.read())
+
+    def test_large_tool_arguments_and_result_share_the_pipe(self):
+        host = self.host()
+        self.evaluate(host, 3, "print(len(await demo.say('x' * 70000)))")
+        invoke = host.read()
+        self.assertNotIn("args", invoke)
+        raw = host.read_bulk(invoke["id"])
+        self.assertEqual(len(json.loads(raw)["value"]), 70000)
+        self.assertEqual(
+            invoke["args_blob"],
+            {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()},
+        )
+        result = json.dumps("y" * 70000).encode()
+        host.send(
+            {
+                "id": invoke["id"],
+                "value_blob": {
+                    "bytes": len(result),
+                    "sha256": hashlib.sha256(result).hexdigest(),
+                },
+            }
+        )
+        host.send_bulk(invoke["id"], result)
+        self.assertEqual(self.terminal(host, 3)[1], "70000\n")
+
+    def test_bulk_chunks_use_the_contract_and_allow_control_between_chunks(self):
+        pipe = json.loads((FIXTURES / "pipe.json").read_text(encoding="utf-8"))
+        chunk = bytes.fromhex(pipe["chunk"]["frame_hex"])
+        data = bytes.fromhex(pipe["chunk"]["data_hex"])
+        end = bytes.fromhex(pipe["end"]["frame_hex"])
+        host = self.host()
+        host.send(
+            {
+                "id": 4,
+                "op": "eval",
+                "revision": 1,
+                "source": {
+                    "blob": {
+                        "bytes": len(data),
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                    }
+                },
+            }
+        )
+        host.send_raw(chunk)
+        host.send({"id": 5, "op": "interrupt", "eval": 4, "reason": "user"})
+        self.assertEqual(host.read(), {"id": 5, "value": "accepted"})
+        host.send_raw(end)
+        self.assertEqual(self.terminal(host, 4)[0]["status"], "interrupted")
+
+    def test_oversize_chunk_is_fatal_before_reading_payload(self):
+        pipe = json.loads((FIXTURES / "pipe.json").read_text(encoding="utf-8"))
+        host = self.host()
+        host.send(
+            {
+                "id": 4,
+                "op": "eval",
+                "revision": 1,
+                "source": {"blob": {"bytes": 70000, "sha256": "0" * 64}},
+            }
+        )
+        host.send_raw(bytes.fromhex(pipe["oversize_header_hex"]))
+        self.assertIsNone(host.read())
+        self.assertNotEqual(host.process.wait(timeout=1), 0)
+
     def test_restore_sealed_data_and_omit_code(self):
         host = self.host()
         self.evaluate(host, 3, 'saved = (b"hi", {3: "é"}); fun = lambda: None')
         self.terminal(host, 3)
-        token = "a" * 64
-        host.send(
-            {"id": 4, "op": "capture", "sink": {"token": token, "max_bytes": 1024}}
-        )
-        with host.accept() as bulk, bulk.makefile("rb") as reader:
-            self.assertEqual(reader.readline(), token.encode() + b"\n")
-            data = reader.read()
+        host.send({"id": 4, "op": "capture", "sink": {"max_bytes": 1024}})
+        data = host.read_bulk(4)
         omissions = host.read()["value"]["omissions"]
         self.assertEqual([x["name"] for x in omissions], ["fun"])
         host = self.host()
         seal = {
-            "token": token,
             "bytes": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
         }
         host.send({"id": 3, "op": "restore", "source": seal, "codec": CODEC})
-        with host.accept() as bulk, bulk.makefile("rb") as reader:
-            self.assertEqual(reader.readline(), token.encode() + b"\n")
-            bulk.sendall(data)
-            bulk.shutdown(socket.SHUT_WR)
+        host.send_bulk(3, data)
         self.assertEqual(host.read(), {"id": 3, "value": {}})
         self.evaluate(host, 4, "print(saved)")
         self.assertEqual(self.terminal(host, 4)[1], "(b'hi', {3: 'é'})\n")
@@ -425,7 +413,7 @@ print(*result)
                 host.send(self.invalid[name])
                 self.assertIsNone(host.read())
         host = self.host()
-        host.control.sendall(b'{"id":3,"id":4,"op":"shutdown"}\n')
+        host.send_raw(b'{"id":3,"id":4,"op":"shutdown"}\n')
         self.assertIsNone(host.read())
 
     def test_package_has_only_peer_sources_and_relocatable_cache(self):
@@ -513,7 +501,7 @@ print(*result)
                     f"try:\n    {loop}\nexcept Exception:\n    saved = 0",
                 )
                 self.assertEqual(host.read()["text"], "entered")
-                host.control.settimeout(0.25)
+                host.timeout = 0.25
                 host.send(self.valid["interrupt"])
                 self.assertEqual(host.read(), self.valid["interrupt reply"])
                 result = host.read()["value"]
@@ -521,7 +509,7 @@ print(*result)
                     (result["status"], result["reusable"]), ("interrupted", True)
                 )
                 self.assertEqual(result["last_seq"], 1)
-                host.control.settimeout(4)
+                host.timeout = 4
                 self.evaluate(host, 6, "print(saved)")
                 self.assertEqual(self.terminal(host, 6)[1], "9\n")
 
@@ -533,7 +521,7 @@ print(*result)
         self.assertEqual(host.read()["text"], "entered")
         host.send(self.valid["interrupt"])
         self.assertEqual(host.read(), self.valid["interrupt reply"])
-        host.control.settimeout(0.1)
+        host.timeout = 0.1
         with self.assertRaises(TimeoutError):
             host.read()
         host.process.kill()
@@ -555,11 +543,11 @@ except RuntimeError:
         host.send({"id": first["id"], "error": {"code": "tool", "message": "Failed."}})
         cancel = host.read()
         self.assertEqual(cancel["call"], second["id"])
-        self.assertFalse(host.buffer)
-        host.control.settimeout(0.1)
+        self.assertTrue(host.frames.empty())
+        host.timeout = 0.1
         with self.assertRaises(TimeoutError):
-            host.control.recv(1)
-        host.control.settimeout(4)
+            host.next_frame()
+        host.timeout = 4
         host.send({"id": cancel["id"], "value": "accepted"})
         host.send(
             {
@@ -975,46 +963,36 @@ except RuntimeError:
 
     def test_bad_restore_seal_poisons_generation(self):
         host = self.host()
-        token = "0" * 64
         host.send(
             {
                 "id": 3,
                 "op": "restore",
                 "source": {
-                    "token": token,
                     "bytes": 1,
                     "sha256": "a" * 64,
                 },
                 "codec": CODEC,
             }
         )
-        with host.accept() as bulk, bulk.makefile("rb") as reader:
-            self.assertEqual(reader.readline(), token.encode() + b"\n")
-            bulk.sendall(b"x")
-            bulk.shutdown(socket.SHUT_WR)
+        host.send_bulk(3, b"x")
         self.assertEqual(host.read()["error"]["code"], "codec")
         self.assertIsNone(host.read())
 
     def test_blob_eval_validates_before_running(self):
         host = self.host()
-        token = "1" * 64
         source = b'print("bulk")'
         frame = dict(
             self.valid["blob eval"],
             id=3,
             source={
                 "blob": {
-                    "token": token,
                     "bytes": len(source),
                     "sha256": hashlib.sha256(source).hexdigest(),
                 }
             },
         )
         host.send(frame)
-        with host.accept() as bulk, bulk.makefile("rb") as reader:
-            self.assertEqual(reader.readline(), token.encode() + b"\n")
-            bulk.sendall(source)
-            bulk.shutdown(socket.SHUT_WR)
+        host.send_bulk(3, source)
         self.assertEqual(self.terminal(host, 3)[1], "bulk\n")
 
     def test_running_native_thread_does_not_get_reusable_proof(self):

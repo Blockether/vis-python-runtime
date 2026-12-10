@@ -46,7 +46,6 @@
       "-S",
       "-B",
       "${runtime_dir}/vis-python/session_peer.py",
-      "${control_socket}",
       "${scratch_dir}"
     ]
   },
