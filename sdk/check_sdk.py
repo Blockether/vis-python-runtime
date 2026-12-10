@@ -548,7 +548,7 @@ def python_files(root: Path, suffixes: tuple[str, ...] = (".py",)) -> Iterator[P
                 yield directory / name
 
 
-# Clojure tests and resources carry Python source in strings: scan their text.
+# Some sibling repos embed Python in source strings: scan their text.
 EMBEDDED = (".clj", ".cljc", ".edn")
 OLD_TEXT = re.compile(
     rf"{re.escape(SDK)}\.(?:{'|'.join(map(re.escape, sorted(REMOVED_MODULES)))})\b"

@@ -5,23 +5,20 @@
 # Needs gh with GH_TOKEN and GH_REPO. Usage: scripts/release-complete.sh vX.Y.Z
 # With --expected, print the asset names of the tag and stop.
 set -uo pipefail
-# The first release with each Windows archive. Older tags do not have one.
-windows_arm64=0.5.65
-windows_x64=0.5.67
-since() { [[ "$(printf '%s\n' "$1" "$2" | sort -V | tail -n1)" == "$2" ]]; }
+# Earlier tags shipped a different product; leave those releases alone.
+floor="${RELEASE_FLOOR:-0.5.92}"
 expected() {
-  local platforms=(linux-x64 linux-arm64 darwin-arm64)
-  if since "$windows_arm64" "$1"; then platforms+=(windows-arm64); fi
-  if since "$windows_x64" "$1"; then platforms+=(windows-x64); fi
-  printf 'vis-python-runtime-%s-'"$1"'.tar.gz\n' "${platforms[@]}"
-  printf '%s\n' vis-python-runtime.jar vis-python-runtime-api-docs-"$1".zip vis-python-runtime-"$1"-javadoc.jar
+  [[ "$(printf '%s\n' "$floor" "$1" | sort -V | tail -n1)" == "$1" ]] || return 0
+  printf 'vis-python-session-%s-%s.tar.gz\n' \
+    linux-x64 "$1" linux-arm64 "$1" macos-arm64 "$1" windows-x64 "$1" windows-arm64 "$1"
 }
 if [[ "${1:-}" == --expected ]]; then
   expected "${2#v}"
   exit 0
 fi
 tag="${1:?usage: release-complete.sh [--expected] vX.Y.Z}"
-v="${tag#v}"
+wanted="$(expected "${tag#v}")"
+[[ -n "$wanted" ]] || exit 0
 err="$(mktemp)"
 trap 'rm -f "$err"' EXIT
 # The tags endpoint does not return a draft release.
@@ -40,5 +37,5 @@ while read -r name; do
     echo "$name"
     rc=1
   fi
-done < <(expected "$v")
+done <<<"$wanted"
 exit "$rc"

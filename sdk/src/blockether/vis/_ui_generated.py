@@ -1,8 +1,4 @@
-"""Generated UI builders. Do not edit.
-
-These builders come from `vis-contract/schema/view.json`.
-Run `clojure -X:ui :source '"target/vis-sdk-inputs"'` to write this file again.
-"""
+"""SDK view builders for the Vis view contract."""
 
 from __future__ import annotations
 

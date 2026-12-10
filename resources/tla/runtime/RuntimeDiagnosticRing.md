@@ -1,14 +1,6 @@
 # Runtime diagnostic ring
 
-## Code map
-
-| Action | Code | Rule |
-|---|---|---|
-| `Init` | `native/vispython/vispython.c:194-212` | The ring starts empty and recording starts off. |
-| `SetLogging` | `native/vispython/vispython.c:2531-2549` | The host selects the level. |
-| `Record` | `native/vispython/vispython.c:234-267` | The level check can discard the event. A full ring replaces its oldest record and counts the loss. |
-| `Drain` | `native/vispython/vispython.c:2585-2615` | Drain reports the loss first if there is room. It copies whole records in order and leaves the rest in the ring. |
-| `Drain` | `src/java/com/blockether/vispython/Interpreter.java:508-526, 535-551` | A host can drain on a separate thread. Drain takes the ring mutex, not the GIL. |
+This model describes the retired embedded runtime. See the [original code map and tests](https://github.com/Blockether/vis-python-runtime/blob/8e1001fb9945933be288611cc248972a0ff44d86/resources/tla/runtime/RuntimeDiagnosticRing.md).
 
 ## Assumptions and bounds
 
@@ -34,6 +26,3 @@ It does not check whether a record contains guest data or how long a drain takes
 | `OnlyWholeRecordsThatFit` | The report and the records that a drain takes fit the buffer. | `ignoreRoom` removes the room check for records. |
 | `DropReportRequiresRoom` | A drain reports drops only when capacity exceeds the line limit. | `ignoreReportThreshold` removes the line limit check. |
 | `OldestFirst` | A drain returns records in the order that C recorded them, without duplicates. | No separate mutant. |
-
-The runtime tests for logging policy, guest text, overwrite, and drain during a
-block are in `test/com/blockether/vis_python_runtime/log_test.clj:32-86`.

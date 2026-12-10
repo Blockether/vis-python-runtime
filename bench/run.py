@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
 """What a Python engine costs Vis: boot time, session RSS, shim load, throughput.
 
-One command, one engine, medians over N runs — so the number in `pre-cpython.md`
-and the number a new engine prints came out of the same harness.
-
-    bench/run.py --engine "$HOME/vis/target/vis python" -n 5
-    bench/run.py --engine ./target/vispython --json > after.json
+    bench/run.py --engine python3.14 -n 5
 
 The engine is anything that runs `ENGINE -c CODE`. Wall time is measured around
 the process; peak RSS comes from `/usr/bin/time` (BSD `-l`, GNU `-v`), because a

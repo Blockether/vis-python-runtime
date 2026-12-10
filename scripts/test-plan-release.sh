@@ -33,8 +33,8 @@ export PATH="$scratch/bin:$PATH" FAKE_RELEASES="$scratch/releases" GH_REPO=test/
 
 publish() {
   local v="${1#v}"
-  printf '%s\n' vis-python-runtime-{linux-x64,linux-arm64,darwin-arm64}-"$v".tar.gz \
-    vis-python-runtime.jar vis-python-runtime-api-docs-"$v".zip vis-python-runtime-"$v"-javadoc.jar > "$scratch/releases/$1"
+  printf '%s\n' vis-python-session-{linux-x64,linux-arm64,macos-arm64,windows-x64,windows-arm64}-"$v".tar.gz \
+    > "$scratch/releases/$1"
 }
 setup() {
   rm -rf "$scratch/remote.git" "$scratch/work" "$scratch/releases"/*
@@ -66,14 +66,8 @@ setup
 plan 0 "" "no change"
 rm "$scratch/releases/v0.1.0"; plan 0 "tag=v0.1.0" "a missing release must be built again"
 publish v0.1.0; sed -i.bak '$d' "$scratch/releases/v0.1.0"; plan 0 "tag=v0.1.0" "a missing asset must build the release again"
-[[ "$("${script%/*}/release-complete.sh" v0.1.0)" == vis-python-runtime-0.1.0-javadoc.jar ]] || fail "the check must name the missing asset"
-expected_names() { "${script%/*}/release-complete.sh" --expected "$1" | tr '\n' ' '; }
-[[ "$(expected_names v0.5.64)" != *windows-arm64* ]] || fail "a release before 0.5.65 must not need a windows-arm64 archive"
-[[ "$(expected_names v0.5.65)" == *vis-python-runtime-windows-arm64-0.5.65.tar.gz* ]] || fail "0.5.65 must need a windows-arm64 archive"
-[[ "$(expected_names v0.5.100)" == *vis-python-runtime-windows-arm64-0.5.100.tar.gz* ]] || fail "versions compare by number"
-[[ "$(expected_names v0.5.66)" != *windows-x64* ]] || fail "a release before 0.5.67 must not need a windows-x64 archive"
-[[ "$(expected_names v0.5.67)" == *vis-python-runtime-windows-x64-0.5.67.tar.gz* ]] || fail "0.5.67 must need a windows-x64 archive"
-[[ "$(expected_names v0.5.68)" != *darwin-x* ]] || fail "no release needs an Intel macOS archive"
+[[ "$("${script%/*}/release-complete.sh" v0.1.0)" == vis-python-session-windows-arm64-0.1.0.tar.gz ]] || fail "the check must name the missing package"
+[[ "$(RELEASE_FLOOR=0.1.1 "${script%/*}/release-complete.sh" --expected v0.1.0)" == "" ]] || fail "old tags do not need session packages"
 failed_build v0.1.0; failed_build v0.1.0
 plan 0 "tag=v0.1.0" "two failed builds must allow another attempt"
 failed_build v0.1.0

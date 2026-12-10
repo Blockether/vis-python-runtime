@@ -2,81 +2,42 @@ name: CI
 
 on:
   push:
-    branches: ["main"]
+    branches: [main]
   pull_request:
-    branches: ["main"]
+    branches: [main]
 
 permissions:
   contents: read
 
+env:
+  CARGO_BUILD_JOBS: 2
+
 jobs:
-  linux:
-    name: build + test ${{ matrix.platform }}
+  test:
+    name: ${{ matrix.platform }} / Python ${{ matrix.python }}
     strategy:
       fail-fast: false
       matrix:
+        python: ['3.12', '3.14']
+        platform: [linux-x64, linux-arm64, macos-arm64, windows-x64, windows-arm64]
         include:
-          # Build and execute the cdylibs and native worker on the oldest supported glibc.
           - { platform: linux-x64, os: ubuntu-22.04 }
           - { platform: linux-arm64, os: ubuntu-22.04-arm }
-    runs-on: ${{ matrix.os }}
+          - { platform: macos-arm64, os: [self-hosted, macOS, ARM64, vis-macos-arm64] }
+          - { platform: windows-x64, os: windows-2025 }
+          - { platform: windows-arm64, os: windows-11-arm }
+    # Fork code must never run on the local Mac.
+    runs-on: >-
+      ${{ matrix.platform == 'macos-arm64' && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
-      - name: Install native build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential binutils linux-libc-dev meson ninja-build pkg-config zlib1g-dev
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-      # GraalVM CE is the JDK here: it runs the suite AND compiles the worker image.
-      - uses: ./.github/actions/setup-graalvm-25
-      - uses: DeLaGuardo/setup-clojure@13.6.1
-        with:
-          cli: latest
-      - name: Build, test and inspect the complete runtime
-        run: |
-          native/vispython/build.sh
-          clojure -T:build javac
-          clojure -T:build worker-image
-          export VIS_PYTHON_SESSION_PACKAGE="$PWD/target/session-package"
-          VIS_PYTHON_PACKAGE_NATIVE_TREE="$PWD/generated/prebuilds/${{ matrix.platform }}" \
-            JAVA_HOME=/nonexistent ./build-package '${{ matrix.platform }}' "$VIS_PYTHON_SESSION_PACKAGE"
-          cargo test --locked --manifest-path native/session-worker/Cargo.toml
-          clojure -M:test
-          clojure -T:build platform-archive :platform '${{ matrix.platform }}'
-          scripts/verify-platform-archive.sh '${{ matrix.platform }}'
-          VIS_PYTHON_NATIVE_PATH="$PWD/target/archive-check-${{ matrix.platform }}" \
-            clojure -M:test -n com.blockether.vis-python-runtime.worker-test
-
-      - name: Validate the staged runtime manifest
-        if: matrix.platform == 'linux-x64'
-        run: |
-          python3 -m venv "$RUNNER_TEMP/manifest-venv"
-          "$RUNNER_TEMP/manifest-venv/bin/python" -m pip install 'jsonschema==4.26.0'
-          "$RUNNER_TEMP/manifest-venv/bin/python" scripts/check-runtime-manifest.py target/session-package
-
-  darwin:
-    name: build + test ${{ matrix.platform }}
-    # The local Mac runs only code from this repository, never from a fork.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, macOS, ARM64, vis-macos-arm64]
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # macOS builds are arm64 only.
-          - { platform: darwin-arm64, worker: true, jdk-arch: aarch64, rust-target: aarch64-apple-darwin, prefix: "" }
-    steps:
-      - uses: actions/checkout@v6
-      - name: Give the job its own home and temp folder on the local Mac
+      - name: Give the job its own home on the local Mac
         if: runner.environment == 'self-hosted'
         run: |
-          # The runner is shared. Each job gets new folders, and only the Rust
-          # toolchain comes from the home of the runner user.
-          base="$RUNNER_TEMP/job-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-${{ matrix.platform }}"
-          rm -rf "$base" && mkdir -p "$base/home" "$base/tmp"
+          base="$RUNNER_TEMP/job-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-${{ matrix.platform }}-${{ matrix.python }}"
+          mkdir -p "$base/home" "$base/tmp"
           {
             echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
             echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
@@ -85,158 +46,37 @@ jobs:
             echo "JOB_BASE=$base"
           } >> "$GITHUB_ENV"
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
-      - uses: ./.github/actions/setup-graalvm-25
-        if: matrix.worker
-      - uses: actions/setup-java@v5
-        if: ${{ !matrix.worker }}
+      - name: Configure MSVC
+        if: runner.os == 'Windows'
+        run: ./scripts/setup-msvc.ps1
+      - name: Install native Rust on Windows
+        if: runner.os == 'Windows'
+        run: ./scripts/setup-rust.ps1
+      - uses: actions/setup-python@v6
         with:
-          distribution: temurin
-          java-version: "25"
-          architecture: ${{ matrix.jdk-arch }}
-      - uses: DeLaGuardo/setup-clojure@13.6.1
-        with:
-          cli: latest
-      - name: Build, test and inspect the complete runtime
+          python-version: ${{ matrix.python }}
+      - name: Test the session worker
+        run: cargo test --locked -j2 --manifest-path native/session-worker/Cargo.toml
+      - name: Test the SDK and staged package
+        shell: bash
         run: |
-          ${{ matrix.prefix }} native/vispython/build.sh
-          ${{ matrix.prefix }} clojure -T:build javac
-          if [ '${{ matrix.worker }}' = 'true' ]; then clojure -T:build worker-image; fi
-          export VIS_PYTHON_SESSION_PACKAGE="$PWD/target/session-package"
-          runtime_platform='${{ matrix.platform }}'
-          rustup target add '${{ matrix.rust-target }}'
-          VIS_PYTHON_PACKAGE_NATIVE_TREE="$PWD/generated/prebuilds/$runtime_platform" \
-            JAVA_HOME=/nonexistent ./build-package "macos-${runtime_platform#darwin-}" "$VIS_PYTHON_SESSION_PACKAGE"
-          ${{ matrix.prefix }} clojure -M:test
-          ${{ matrix.prefix }} clojure -T:build platform-archive :platform '${{ matrix.platform }}'
-          ${{ matrix.prefix }} scripts/verify-platform-archive.sh '${{ matrix.platform }}'
+          python sdk/vis_source.py target/vis-sdk-inputs
+          python -m venv target/ci-venv
+          venv=target/ci-venv/bin/python
+          if [[ "$RUNNER_OS" == Windows ]]; then venv=target/ci-venv/Scripts/python.exe; fi
+          "$venv" -m pip install ./sdk pytest
+          "$venv" -I scripts/stage-session-data.py target/session-package
+          "$venv" scripts/check-runtime-manifest.py target/session-package
+          export VIS_PYTHON_SESSION_PACKAGE=target/session-package
+          sdk_tests=(sdk/tests)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # The full SDK suite also tests POSIX launchers, signals and permissions.
+            sdk_tests=(sdk/tests/test_{client,async_client,contracts,extension_bindings,ui_builder_table}.py)
+          fi
+          "$venv" -m pytest -q "${sdk_tests[@]}" test/package_prepare_test.py
+      - name: Test release planning
+        if: matrix.platform == 'linux-x64' && matrix.python == '3.14'
+        run: scripts/test-plan-release.sh
       - name: Remove the job folders on the local Mac
         if: always() && runner.environment == 'self-hosted' && env.JOB_BASE != ''
         run: rm -rf "$JOB_BASE"
-
-  # Native Windows on Arm. GraalVM CE has no windows-arm64 build, so this archive
-  # has no native worker image and the tests run the JVM worker on a stock JDK.
-  windows-arm64:
-    name: build + test windows-arm64
-    runs-on: windows-11-arm
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@v6
-      - name: Configure MSVC for arm64
-        run: ./scripts/setup-msvc.ps1
-      - uses: actions/setup-java@v5
-        with:
-          distribution: microsoft
-          java-version: "25"
-          architecture: aarch64
-      - uses: DeLaGuardo/setup-clojure@13.6.1
-        with:
-          cli: latest
-      - name: Install the arm64 Rust toolchain
-        run: ./scripts/setup-rust.ps1
-      - name: Build the Windows runtime libraries
-        run: ./native/vispython/build.ps1
-      - name: Compile the Java API
-        run: clojure -T:build javac
-      - name: Test the Windows runtime
-        run: ./scripts/test-windows.ps1
-      - name: Package the Windows runtime
-        run: clojure -T:build platform-archive :platform windows-arm64
-      - name: Verify the extracted Windows archive
-        run: ./scripts/verify-platform-archive.ps1 -Platform windows-arm64
-      - name: Test the extracted Windows runtime
-        run: |
-          $env:VIS_PYTHON_NATIVE_PATH = (Resolve-Path 'target/archive-check-windows-arm64').Path
-          ./scripts/test-windows.ps1
-      - name: Build and test the session package
-        run: ./scripts/test-windows-package.ps1
-
-  # Native Windows x64. GraalVM CE builds the native worker image here.
-  windows-x64:
-    name: build + test windows-x64
-    runs-on: windows-2025
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@v6
-      - name: Configure MSVC for x64
-        run: ./scripts/setup-msvc.ps1
-      - uses: ./.github/actions/setup-graalvm-25
-      - uses: DeLaGuardo/setup-clojure@13.6.1
-        with:
-          cli: latest
-      - name: Install the x64 Rust toolchain
-        run: ./scripts/setup-rust.ps1
-      - name: Build the Windows runtime libraries
-        run: ./native/vispython/build.ps1
-      - name: Compile the Java API
-        run: clojure -T:build javac
-      - name: Build the Windows native worker
-        run: clojure -T:build worker-image
-      - name: Test the Windows runtime
-        run: ./scripts/test-windows.ps1
-      - name: Package the Windows runtime
-        run: clojure -T:build platform-archive :platform windows-x64
-      - name: Verify the extracted Windows archive
-        run: ./scripts/verify-platform-archive.ps1 -Platform windows-x64
-      - name: Test the extracted Windows runtime
-        run: |
-          $env:VIS_PYTHON_NATIVE_PATH = (Resolve-Path 'target/archive-check-windows-x64').Path
-          ./scripts/test-windows.ps1
-      - name: Build and test the session package
-        run: ./scripts/test-windows-package.ps1
-
-  release-plan:
-    name: test the release planner
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v6
-      - run: scripts/test-plan-release.sh
-
-  docs:
-    name: generate and check API documentation
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "25"
-      - uses: DeLaGuardo/setup-clojure@13.6.1
-        with:
-          cli: latest
-      # Maven Central rate-limits the shared runner addresses (429). Reuse the
-      # resolved dependencies so that a docs run does not fetch them again.
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-            ~/.deps.clj
-          key: docs-deps-${{ hashFiles('deps.edn') }}
-          restore-keys: docs-deps-
-      - name: Check Clojure format in changed files
-        shell: bash
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          # If the event base is unavailable, check the last commit only.
-          base=$(git merge-base "$BASE_SHA" HEAD 2>/dev/null || git rev-parse --verify HEAD~1 2>/dev/null || git mktree </dev/null)
-          git diff --name-only --diff-filter=ACMR -z "$base" -- '*.clj' '*.cljc' '*.cljs' |
-            xargs -0 -r clojure -M:zprint '{:search-config? true}' -fsc
-      - run: clojure -T:build javac
-      - run: clojure -X:docs
-      - run: clojure -M:docs:test -d doc -n runtime-docs-test
-      - uses: actions/upload-artifact@v6
-        with:
-          name: api-documentation
-          path: |
-            target/vis-python-runtime-api-docs-*.zip
-            target/vis-python-runtime-*-javadoc.jar
-          if-no-files-found: error

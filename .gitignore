@@ -1,10 +1,4 @@
 target/
-.cpcache/
-.clj-kondo/.cache/
-.lsp/
-generated/prebuilds/
-native/vispython/build/
-native/vispython/cpython/
 .DS_Store
 __pycache__/
 *.pyc

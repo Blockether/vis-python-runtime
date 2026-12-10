@@ -18,16 +18,16 @@ remote="${1:-origin}"
 out="${GITHUB_OUTPUT:-/dev/stdout}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Releases before this version have a different asset set.
-floor="${RELEASE_FLOOR:-0.5.32}"
+floor="${RELEASE_FLOOR:-0.5.92}"
 attempts_ref=refs/notes/release-attempts
 max_attempts=3
-# Paths that do not change a release artifact. The release recipe
-# (release.yml, .github/actions) and doc/ are inputs of the release.
-product=(. ':!AGENTS.md' ':!PLAN.md' ':!/README.md' ':!native/README.md' ':!bench' ':!test'
+# Paths that do not change a release artifact. The build and release recipes
+# are inputs of the release.
+product=(. ':!AGENTS.md' ':!/README.md' ':!native/README.md' ':!bench' ':!test'
   ':!resources/tla' ':!scripts/check-tla' ':!.github/workflows/tla.yml'
   ':!.github/workflows/ci.yml' ':!.github/workflows/auto-release.yml'
   ':!scripts/plan-release.sh' ':!scripts/test-plan-release.sh' ':!scripts/release-complete.sh'
-  ':!.bubblewrap-version' ':!.clj-kondo' ':!.zprint.edn' ':!ruff.toml' ':!.gitignore')
+  ':!.github/workflows/sdk.yml' ':!ruff.toml' ':!.gitignore')
 # At most nine digits per part, so that Bash arithmetic cannot overflow.
 semver='^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
 

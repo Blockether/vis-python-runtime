@@ -1,6 +1,6 @@
 name: Release on change
 
-# Each product change on main gets a complete GitHub Release after CI passes on it.
+# Publish session packages after CI passes on a product change.
 # scripts/plan-release.sh reads the state of main, the tags, the releases and CI
 # on each run. It builds a tag again when its release is not complete, and it
 # adds one to the patch version when a change did not set VIS_PYTHON_VERSION.

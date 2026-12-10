@@ -38,18 +38,3 @@ jobs:
         run: |
           python -m pytest sdk/tests -q --durations=15
           python sdk/check_sdk.py
-
-  generated-ui:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: ./.github/actions/setup-graalvm-25
-      - uses: DeLaGuardo/setup-clojure@13.6.1
-        with:
-          cli: latest
-      - run: python3 sdk/vis_source.py target/vis-sdk-inputs
-      - run: clojure -T:build javac
-      - run: >-
-          clojure -M:ui:test -d sdk/codegen -d test
-          -n vis-sdk.guest-ui-python-test
-          -n com.blockether.vis-python-runtime.sdk-resources-test

@@ -6,7 +6,7 @@ The package name is `vis-agent`. The import name is `blockether.vis`.
 2. Install the SDK and the test tools: `uv pip install ./sdk pytest ruff pyright`.
 3. Run `python -m pytest sdk/tests`.
 
-To regenerate the view builders, run `clojure -X:ui :source '"target/vis-sdk-inputs"'`.
+Maintain the view builders in `src/blockether/vis/_ui_generated.py`.
 To regenerate the wire types, run `python sdk/tests/test_contracts.py` with the SDK installed.
 
 `VIS_SDK_TEST_INPUTS` can select another Vis checkout for integration tests.

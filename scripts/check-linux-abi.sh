@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reject release ELF objects requiring a libc newer than Ubuntu 22.04 (glibc 2.35).
-# Inspect every file, including workers, libpython and Python extension modules.
+# Inspect every ELF file in the release package.
 set -euo pipefail
 export LC_ALL=C
 (( $# > 0 )) || { echo "usage: $0 <file-or-directory>..." >&2; exit 2; }
