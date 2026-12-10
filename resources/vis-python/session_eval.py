@@ -7,6 +7,7 @@ import io
 import os
 import inspect
 import re
+import sys
 import threading
 import traceback
 
@@ -25,6 +26,39 @@ class Loop(asyncio.SelectorEventLoop):
         self._csock = WakeupPipe(wr, "wb")
         self._internal_fds += 1
         self._add_reader(rd, self._read_from_self)
+
+
+class SyncInterrupt:
+    # Arm CPython from the reader. A guest back edge delivers cancellation even
+    # when the event loop cannot run. Native stalls still need host teardown.
+    TOOL = 4
+
+    def __init__(self, namespace):
+        self.namespace = namespace
+        self.owner = threading.get_ident()
+        self.armed = False
+        sys.monitoring.use_tool_id(self.TOOL, "vis interrupt")
+        sys.monitoring.register_callback(
+            self.TOOL, sys.monitoring.events.JUMP, self.jump
+        )
+
+    def arm(self):
+        self.armed = True
+        sys.monitoring.set_events(self.TOOL, sys.monitoring.events.JUMP)
+
+    def disarm(self):
+        self.armed = False
+        sys.monitoring.set_events(self.TOOL, 0)
+
+    def jump(self, _code, offset, target):
+        if (
+            self.armed
+            and target <= offset
+            and threading.get_ident() == self.owner
+            and sys._getframe(1).f_globals is self.namespace
+        ):
+            self.armed = False
+            raise asyncio.CancelledError
 
 
 def text_prefix(text, limit):

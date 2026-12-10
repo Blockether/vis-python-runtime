@@ -328,14 +328,46 @@ class SessionPeer(unittest.TestCase):
                 finally:
                     host.close()
 
-    def test_cpu_stall_acks_interrupt_but_cannot_claim_reuse(self):
+    def test_sync_loops_interrupt_and_keep_mutations(self):
+        for loop in (
+            "while True: pass",
+            "while True: time.sleep(0.01)",
+            "exec('while True: pass')",
+        ):
+            with self.subTest(loop=loop):
+                host = self.host()
+                self.evaluate(host, 3, "saved = 7")
+                self.assertEqual(self.terminal(host, 3)[0]["status"], "ok")
+                self.evaluate(
+                    host,
+                    4,
+                    "import sys, time\nsaved = 9\nsys.stdout.write('entered')\n"
+                    f"try:\n    {loop}\nexcept Exception:\n    saved = 0",
+                )
+                self.assertEqual(host.read()["text"], "entered")
+                host.control.settimeout(0.25)
+                host.send(self.valid["interrupt"])
+                self.assertEqual(host.read(), self.valid["interrupt reply"])
+                result = host.read()["value"]
+                self.assertEqual(
+                    (result["status"], result["reusable"]), ("interrupted", True)
+                )
+                self.assertEqual(result["last_seq"], 1)
+                host.control.settimeout(4)
+                self.evaluate(host, 6, "print(saved)")
+                self.assertEqual(self.terminal(host, 6)[1], "9\n")
+
+    def test_native_stall_acks_interrupt_without_claiming_reuse(self):
         host = self.host()
         self.evaluate(
-            host, 3, 'import sys; sys.stdout.write("entered"); exec("while True: pass")'
+            host, 4, "import sys, time; sys.stdout.write('entered'); time.sleep(10)"
         )
-        self.assertEqual(host.read()["event"], "output")
-        host.send({"id": 4, "op": "interrupt", "eval": 3, "reason": "deadline"})
-        self.assertEqual(host.read(), {"id": 4, "value": "accepted"})
+        self.assertEqual(host.read()["text"], "entered")
+        host.send(self.valid["interrupt"])
+        self.assertEqual(host.read(), self.valid["interrupt reply"])
+        host.control.settimeout(0.1)
+        with self.assertRaises(TimeoutError):
+            host.read()
         host.process.kill()
         self.assertIsNone(host.read())
 

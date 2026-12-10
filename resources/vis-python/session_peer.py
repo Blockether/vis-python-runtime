@@ -231,7 +231,7 @@ class Wire:
         self.changed = threading.Condition()
         self.incoming, self.control, self.ordered = deque(), deque(), deque()
         self.inbytes = self.ctrlbytes = self.outbytes = 0
-        self.attached = None
+        self.attached = self.sync_interrupt = None
         self.request_id = 0
         self.ticket = None
         self.interrupted = False
@@ -307,14 +307,26 @@ class Wire:
             if self.attached:
                 loop, _, cancel = self.attached
                 loop.call_soon_threadsafe(cancel)
+            if self.sync_interrupt is not None:
+                self.sync_interrupt.arm()
 
-    def attach(self, loop, drain, cancel):
+    def attach(self, loop, drain, cancel, sync_interrupt):
         with self.changed:
             self.attached = (loop, drain, cancel)
             if self.incoming:
                 loop.call_soon(drain)
             if self.interrupted:
                 cancel()
+            else:
+                self.sync_interrupt = sync_interrupt
+
+    def disarm(self):
+        # Stop delivery before cleanup and serialize with the reader arming it.
+        with self.changed:
+            if self.sync_interrupt is not None:
+                self.sync_interrupt.disarm()
+                self.sync_interrupt = None
+            return self.interrupted
 
     def retire(self, ident):
         with self.changed:
@@ -598,12 +610,17 @@ class Peer:
             with evaluation.redirect(active.output):
                 active.task = loop.create_task(self.user_code(text, name))
                 self.wire.attach(
-                    loop, self.drain_wire, lambda: self.cancel_eval(active)
+                    loop,
+                    self.drain_wire,
+                    lambda: self.cancel_eval(active),
+                    self.sync_interrupt,
                 )
                 try:
                     result = loop.run_until_complete(active.task)
                 except asyncio.CancelledError:
                     result = {"status": "interrupted"}
+                finally:
+                    active.interrupted = self.wire.disarm()
                 if active.interrupted:
                     result = {"status": "interrupted"}
                 loop.set_task_factory(None)
@@ -735,6 +752,7 @@ class Peer:
                 self.wire.finish()
             if not ready:
                 load_language()
+                self.sync_interrupt = evaluation.SyncInterrupt(self.namespace)
                 ready = True
             if op == "configure":
                 self.configure(frame)
