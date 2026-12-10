@@ -96,6 +96,34 @@ class Transport(unittest.TestCase):
         fallback.assert_called_once_with(sock, "control")
         sock.connect.assert_not_called()
 
+    def test_control_reset_from_closing_host_is_eof(self):
+        sock = Mock()
+        sock.recv_into.side_effect = ConnectionResetError(10054, "Connection reset")
+        self.assertEqual(self.platform.ControlInput(sock).readinto(bytearray(8)), 0)
+
+    def test_only_fixed_winsock_calls_are_allowed_during_bulk_connect(self):
+        platform = object.__new__(self.platform.Platform)
+        platform.path = "control"
+        platform.policy = Mock()
+        platform.policy.local = Mock(bulk=False)
+        event = "ctypes.call_function"
+        socket_handle = Mock()
+
+        def connect(_path):
+            platform.audit(event, (123, ()))
+            platform.policy.audit.assert_not_called()
+            platform.audit(event, (456, ()))
+            platform.policy.audit.assert_called_once_with(event, (456, ()))
+            return socket_handle
+
+        with (
+            patch.object(self.platform, "_WINSOCK_CALLS", (123,)),
+            patch.object(self.platform, "connect", connect),
+        ):
+            self.assertIs(platform.open_bulk("token"), socket_handle)
+            platform.audit(event, (123, ()))
+        self.assertEqual(platform.policy.audit.call_count, 2)
+
     def test_descriptor_enables_session_on_windows(self):
         manifest = ROOT / "package/session/vis-runtime.json"
         descriptor = json.loads(manifest.read_text(encoding="utf-8"))
@@ -188,8 +216,14 @@ class Host:
 
     def read(self):
         while (end := self.buffer.find(b"\n")) < 0:
-            chunk = self.control.recv(65536)
+            try:
+                chunk = self.control.recv(65536)
+            except ConnectionResetError:
+                # Winsock AF_UNIX can reset when the peer process exits.
+                chunk = b""
             if not chunk:
+                if self.buffer:
+                    raise EOFError("Peer closed with an incomplete frame.")
                 return None
             self.buffer.extend(chunk)
         line = self.buffer[:end]

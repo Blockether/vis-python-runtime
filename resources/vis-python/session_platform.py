@@ -13,6 +13,7 @@ WINDOWS = os.name == "nt"
 WINDOWS_AF_UNIX = 1
 CONNECT_TIMEOUT = 4
 SEND_FLAGS = 0 if WINDOWS else socket.MSG_DONTWAIT
+_WINSOCK_CALLS = ()
 
 if WINDOWS and not hasattr(socket, "AF_UNIX"):
     import ctypes
@@ -22,6 +23,13 @@ if WINDOWS and not hasattr(socket, "AF_UNIX"):
     _ws_connect = _winsock.connect
     _ws_connect.argtypes = (ctypes.c_size_t, ctypes.c_char_p, ctypes.c_int)
     _ws_connect.restype = ctypes.c_int
+    _ws_last_error = _winsock.WSAGetLastError
+    _ws_last_error.argtypes = ()
+    _ws_last_error.restype = ctypes.c_int
+    _WINSOCK_CALLS = tuple(
+        ctypes.cast(function, ctypes.c_void_p).value
+        for function in (_ws_connect, _ws_last_error)
+    )
 
 
 def _connect_windows(sock, path):
@@ -32,7 +40,7 @@ def _connect_windows(sock, path):
     address = struct.pack("=H", WINDOWS_AF_UNIX) + encoded + b"\0"
     if _ws_connect(sock.fileno(), address, len(address)) == 0:
         return
-    error = _winsock.WSAGetLastError()
+    error = _ws_last_error()
     if error != 10035:  # WSAEWOULDBLOCK: settimeout made the socket nonblocking.
         raise ctypes.WinError(error)
     _, writable, failed = select.select([], [sock], [sock], CONNECT_TIMEOUT)
@@ -85,6 +93,8 @@ class ControlInput(io.RawIOBase):
                 return self.sock.recv_into(buffer)
             except BlockingIOError:
                 select.select([self.sock], [], [])
+            except ConnectionResetError:
+                return 0
 
 
 def control_reader(sock):
@@ -135,8 +145,11 @@ class Platform:
         return checked.read, checked.write
 
     def audit(self, event, args):
-        if event.startswith("socket.") and getattr(self.policy.local, "bulk", False):
-            return
+        if getattr(self.policy.local, "bulk", False):
+            if event.startswith("socket."):
+                return
+            if event == "ctypes.call_function" and args[0] in _WINSOCK_CALLS:
+                return
         self.policy.audit(event, args)
 
     def open_bulk(self, token):

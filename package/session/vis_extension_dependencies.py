@@ -1,5 +1,6 @@
 """Prepare private dependency artifacts for an installed extension."""
 
+import csv
 import os
 import platform
 import re
@@ -9,7 +10,7 @@ import sys
 import sysconfig
 import tempfile
 from importlib.util import find_spec
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 MAX_SOURCE = 1024 * 1024
@@ -114,6 +115,29 @@ def dependency_site():
     return f"deps-{abi}-{host}"
 
 
+def prune_records(site, dropped):
+    """Keep hashes only for what the import artifact ships."""
+    removed = {path.removeprefix(site.name + "/") for path in dropped}
+    for record in site.glob("*.dist-info/RECORD"):
+        if not record.is_file():
+            continue
+        with record.open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.reader(stream))
+        kept = []
+        for row in rows:
+            # pip records wrappers relative to its temporary site directory,
+            # for example ../../bin/tool or ../../Scripts/tool.exe.
+            if row:
+                parts = PurePosixPath(row[0]).parts
+                root = next((part for part in parts if part != ".."), None)
+                if root in ("bin", "Scripts") or row[0] in removed:
+                    continue
+            kept.append(row)
+        if kept != rows:
+            with record.open("w", encoding="utf-8", newline="") as stream:
+                csv.writer(stream, lineterminator="\n").writerows(kept)
+
+
 def prepare_dependencies(request):
     snapshot = existing(request["snapshot"])
     _, rows, index = dependency_inputs(snapshot)
@@ -170,6 +194,7 @@ def prepare_dependencies(request):
                 if name.endswith(".pth") and path.is_file():
                     path.unlink()
                     dropped.append(path.relative_to(target.parent).as_posix())
+            prune_records(target, dropped)
         except (OSError, subprocess.SubprocessError) as error:
             if index:
                 raise Fault(

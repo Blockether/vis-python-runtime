@@ -180,6 +180,19 @@ class PrepareTest(unittest.TestCase):
                 self.assertNotIn("private-test-value", trace)
                 self.assertNotIn(work, trace)
 
+    def test_record_excludes_removed_scripts_and_site_hooks(self):
+        with tempfile.TemporaryDirectory() as work:
+            base = Path(work)
+            root = base / "source"
+            fixture(root, "1.0.0", {"unshipped.pth": "import sys\n"})
+            stage = base / "stage"
+            self.assertTrue(prepare(root, stage)["ok"])
+            (record,) = (stage / "out" / SITE).glob("*.dist-info/RECORD")
+            text = record.read_text(encoding="utf-8")
+            self.assertNotIn("not-shipped", text)
+            self.assertNotIn("unshipped.pth", text)
+            self.assertIn("vis_wheel_fixture.py,", text)
+
     def test_locked_artifact_is_repeatable_and_does_not_change_source(self):
         with tempfile.TemporaryDirectory() as work:
             base = Path(work)
