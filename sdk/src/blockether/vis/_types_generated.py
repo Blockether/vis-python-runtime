@@ -2042,6 +2042,7 @@ class FsEntry(TypedDict):
     entry_count: NotRequired[int | None]
     is_repo: NotRequired[bool]
     branch: NotRequired[str | None]
+    access: NotRequired[Literal["pending"]]
 
 
 class FsListing(TypedDict):
