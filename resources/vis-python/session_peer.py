@@ -668,10 +668,6 @@ class Peer:
         self.namespace.update(self.injected)
         self.platform.policy.read = read
         self.platform.policy.write = write
-        # A bound shell verb means the person allows processes in this session.
-        self.platform.policy.processes = any(
-            tool["path"] in (["bash"], ["powershell"]) for tool in frame["tools"]
-        )
         self.revision = revision
         self.reply(frame, {})
 
