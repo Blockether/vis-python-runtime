@@ -440,8 +440,7 @@ def test_extension_run_creates_a_session_and_runs_one_turn(monkeypatch, create_o
 
     replies = {
         ("POST", "/v1/sessions"): (201, {"id": "N"}),
-        ("GET", "/v1/sessions/N/seq"): (200, {"seq": 0}),
-        ("POST", "/v1/sessions/N/turns"): (200, {"turn_id": "T"}),
+        ("POST", "/v1/sessions/N/turns"): (200, {"turn_id": "T", "seq": 0}),
         ("GET", "/v1/sessions/N/turns/T"): (200, {"status": "completed"}),
     }
     bodies = {}

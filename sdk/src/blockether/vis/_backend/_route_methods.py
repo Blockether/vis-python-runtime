@@ -421,26 +421,6 @@ class Routes:
         return response.json()
 
     @_sync_route
-    def put_mcp_server(
-        self,
-        name: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-        body: JSONValue = None,
-    ) -> _Exchange[_types.McpServer]:
-        """PUT /v1/mcp/servers/:name — json response."""
-        response = yield _request(
-            "PUT",
-            "/v1/mcp/servers/:name",
-            path={"name": name},
-            query=query,
-            timeout=timeout,
-            body=body,
-        )
-        return response.json()
-
-    @_sync_route
     def post_mcp_server_enable(
         self,
         name: str,
@@ -662,24 +642,6 @@ class Routes:
             timeout=timeout,
         )
         return None if response.status == 204 else response.json()
-
-    @_sync_route
-    def get_project(
-        self,
-        project_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.Project]:
-        """GET /v1/projects/:pid — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/projects/:pid",
-            path={"pid": project_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
 
     @_sync_route
     def patch_project(
@@ -920,24 +882,6 @@ class Routes:
         response = yield _request(
             "POST",
             "/v1/providers/:provider-id/logout",
-            path={"provider-id": provider_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
-    def get_provider_models(
-        self,
-        provider_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.ProviderModels]:
-        """GET /v1/providers/:provider-id/models — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/providers/:provider-id/models",
             path={"provider-id": provider_id},
             query=query,
             timeout=timeout,
@@ -1603,24 +1547,6 @@ class Routes:
         return response.json()
 
     @_sync_route
-    def get_session_model(
-        self,
-        session_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.SessionModelRecord]:
-        """GET /v1/sessions/:sid/model — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/sessions/:sid/model",
-            path={"sid": session_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
     def patch_session_model(
         self,
         session_id: str,
@@ -1717,24 +1643,6 @@ class Routes:
         return response.json()
 
     @_sync_route
-    def get_session_resources_logs(
-        self,
-        session_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.SessionResourceLogs]:
-        """GET /v1/sessions/:sid/resources/logs — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/sessions/:sid/resources/logs",
-            path={"sid": session_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
     def post_session_resources_stop(
         self,
         session_id: str,
@@ -1764,60 +1672,6 @@ class Routes:
         response = yield _request(
             "POST",
             "/v1/sessions/:sid/resume-queue",
-            path={"sid": session_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
-    def get_session_seq(
-        self,
-        session_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.SessionSeq]:
-        """GET /v1/sessions/:sid/seq — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/sessions/:sid/seq",
-            path={"sid": session_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
-    def get_session_slashes(
-        self,
-        session_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.SessionSlashes]:
-        """GET /v1/sessions/:sid/slashes — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/sessions/:sid/slashes",
-            path={"sid": session_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
-    def get_session_keybindings(
-        self,
-        session_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.KeybindingList]:
-        """GET /v1/sessions/:sid/keybindings — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/sessions/:sid/keybindings",
             path={"sid": session_id},
             query=query,
             timeout=timeout,
@@ -1919,63 +1773,6 @@ class Routes:
             body=body,
         )
         return response.json() if response.status == 202 else response
-
-    @_sync_route
-    def delete_session_speech_job(
-        self,
-        session_id: str,
-        job_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.Forgotten]:
-        """DELETE /v1/sessions/:sid/speech/jobs/:job-id — json response."""
-        response = yield _request(
-            "DELETE",
-            "/v1/sessions/:sid/speech/jobs/:job-id",
-            path={"sid": session_id, "job-id": job_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
-    def get_session_speech_job(
-        self,
-        session_id: str,
-        job_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.VoiceJob]:
-        """GET /v1/sessions/:sid/speech/jobs/:job-id — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/sessions/:sid/speech/jobs/:job-id",
-            path={"sid": session_id, "job-id": job_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
-    def get_session_speech_job_audio(
-        self,
-        session_id: str,
-        job_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_client.Response]:
-        """GET /v1/sessions/:sid/speech/jobs/:job-id/audio — binary response."""
-        response = yield _request(
-            "GET",
-            "/v1/sessions/:sid/speech/jobs/:job-id/audio",
-            path={"sid": session_id, "job-id": job_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response
 
     @_sync_route
     def get_session_suggest(
@@ -2210,25 +2007,6 @@ class Routes:
         return response.json()
 
     @_sync_route
-    def get_session_turn_trace(
-        self,
-        session_id: str,
-        turn_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.TurnTrace]:
-        """GET /v1/sessions/:sid/turns/:tid/trace — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/sessions/:sid/turns/:tid/trace",
-            path={"sid": session_id, "tid": turn_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
     def get_session_usage(
         self,
         session_id: str,
@@ -2264,42 +2042,6 @@ class Routes:
             query=query,
             timeout=timeout,
             body=body,
-        )
-        return response.json()
-
-    @_sync_route
-    def get_session_views_input(
-        self,
-        session_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.ViewRequests]:
-        """GET /v1/sessions/:sid/views/input — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/sessions/:sid/views/input",
-            path={"sid": session_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
-    def get_session_views_live(
-        self,
-        session_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.AppList]:
-        """GET /v1/sessions/:sid/views/live — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/sessions/:sid/views/live",
-            path={"sid": session_id},
-            query=query,
-            timeout=timeout,
         )
         return response.json()
 
@@ -2481,44 +2223,6 @@ class Routes:
         return response.json()
 
     @_sync_route
-    def delete_session_voice_job(
-        self,
-        session_id: str,
-        job_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.Forgotten]:
-        """DELETE /v1/sessions/:sid/voice/jobs/:job-id — json response."""
-        response = yield _request(
-            "DELETE",
-            "/v1/sessions/:sid/voice/jobs/:job-id",
-            path={"sid": session_id, "job-id": job_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
-    def get_session_voice_job(
-        self,
-        session_id: str,
-        job_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.VoiceJob]:
-        """GET /v1/sessions/:sid/voice/jobs/:job-id — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/sessions/:sid/voice/jobs/:job-id",
-            path={"sid": session_id, "job-id": job_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
     def post_sessions_archive(
         self,
         *,
@@ -2634,24 +2338,6 @@ class Routes:
         return response.json()
 
     @_sync_route
-    def get_automation(
-        self,
-        automation_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.AutomationsAutomation]:
-        """GET /v1/automations/:automation-id — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/automations/:automation-id",
-            path={"automation-id": automation_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
     def patch_automation(
         self,
         automation_id: str,
@@ -2730,7 +2416,7 @@ class Routes:
     @_sync_route
     def get_settings(
         self, *, query: Query = _EMPTY_QUERY, timeout: float | None = None
-    ) -> _Exchange[_types.Settings]:
+    ) -> _Exchange[_types.SettingsRead]:
         """GET /v1/settings — json response."""
         response = yield _request(
             "GET", "/v1/settings", path={}, query=query, timeout=timeout
@@ -2762,24 +2448,6 @@ class Routes:
         """PATCH /v1/settings — json response."""
         response = yield _request(
             "PATCH", "/v1/settings", path={}, query=query, timeout=timeout, body=body
-        )
-        return response.json()
-
-    @_sync_route
-    def get_setting(
-        self,
-        setting_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.Setting]:
-        """GET /v1/settings/:id — json response."""
-        response = yield _request(
-            "GET",
-            "/v1/settings/:id",
-            path={"id": setting_id},
-            query=query,
-            timeout=timeout,
         )
         return response.json()
 

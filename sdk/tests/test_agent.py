@@ -34,11 +34,13 @@ class Gateway:
         if route == "/v1/sessions" and method == "POST":
             self.sessions.append(json.loads(body))
             return 201, {"id": f"session-{len(self.sessions)}"}
-        if parts[-1] == "seq":
-            return 200, {"seq": 0}
         if parts[-1] == "turns" and method == "POST":
             self.submissions.append((parts[3], json.loads(body)))
-            return 202, {"turn_id": str(len(self.submissions)), "status": "queued"}
+            return 202, {
+                "turn_id": str(len(self.submissions)),
+                "status": "queued",
+                "seq": 0,
+            }
         if len(parts) == 6 and parts[4] == "turns" and method == "GET":
             index = int(parts[5]) - 1
             answer = (

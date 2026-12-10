@@ -8,7 +8,7 @@ from types import ModuleType
 
 import pytest
 from blockether.vis import Agent, Extension, activity, state, testing
-from sdk_paths import VIS
+from sdk_paths import VIS, call_example
 from test_agent_extension_lifecycle import gateway as gateway
 
 
@@ -36,7 +36,7 @@ def test_recipe_runs_after_py3_and_supplies_context(recipe):
     assert hook["ops"] == ["py3"]
     assert hook["phase"] == "after"
     assert "not been checked" in module.context({})["code_quality"]["findings"][0]
-    hook["fn"]({"op": "py3", "args": [], "result": {"stdout": ""}})
+    call_example(hook["fn"], {"op": "py3", "args": [], "result": {"stdout": ""}})
     assert module.context({})["code_quality"] == {
         "checked": 0,
         "limit": 3,
@@ -178,7 +178,7 @@ def test_registered_check_presents_the_edit_check_fix_cycle(recipe, gateway):
 def test_nesting_activity_preserves_scan_errors_and_bounds_only_presentation(recipe):
     module, _ = recipe
     (module.SOURCE / "broken.py").write_text("if :\n")
-    report = module.check_nesting()
+    report = call_example(module.check_nesting)
     shown = module.present_nesting(phase="success", result=report)
     assert shown.summary == "0 files checked · 1 finding"
     assert "could not check" in shown.content[-1].text

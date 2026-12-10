@@ -10,7 +10,7 @@ from types import ModuleType
 import pytest
 from blockether.vis import Extension, _contracts, extension_package, testing
 from blockether.vis.types import Catalog
-from sdk_paths import SDK, VIS
+from sdk_paths import SDK, VIS, call_example
 
 REPOSITORY = VIS
 EXAMPLE = SDK / "examples/greeter"
@@ -29,8 +29,11 @@ def test_example_snippets_match_the_tested_source(page, source, language):
     snippet = (EXAMPLE / source).read_text().rstrip()
     document = (DOCS / page).read_text()
     # The pinned manual can predate the async handler contract.
-    assert (f"```{language}\n{snippet}\n```" in document
-            or f"```{language}\n{snippet.replace('async def hello(', 'def hello(')}\n```" in document)
+    assert (
+        f"```{language}\n{snippet}\n```" in document
+        or f"```{language}\n{snippet.replace('async def hello(', 'def hello(')}\n```"
+        in document
+    )
 
 
 def test_example_manifest_registration_and_domain_behavior(monkeypatch):
@@ -165,10 +168,10 @@ def test_quickstart_runs_as_one_project_extension(monkeypatch):
     # #232: prose explains behavior; the generated contract supplies call structure.
     assert "Greet one person without sending a message." in tool["doc"]
     assert "uppercase: bool (keyword_only; default False)" in tool["doc"]
-    assert module.hello(" Ada ") == "Hello, Ada!"
-    assert module.hello("Ada", uppercase=True) == "HELLO, ADA!"
+    assert call_example(module.hello, " Ada ") == "Hello, Ada!"
+    assert call_example(module.hello, "Ada", uppercase=True) == "HELLO, ADA!"
     with pytest.raises(ValueError, match="blank"):
-        module.hello(" ")
+        call_example(module.hello, " ")
 
 
 def test_greeter_derives_call_shape_with_a_semantic_only_docstring(monkeypatch):

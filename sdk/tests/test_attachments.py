@@ -24,8 +24,6 @@ def attachment_gateway():
         match method, route.path:
             case "POST", "/v1/sessions":
                 return 201, {"id": "s"}
-            case "GET", "/v1/sessions/s/seq":
-                return 200, {"seq": 0}
             case "PUT", "/v1/sessions/s/client-extensions":
                 return 200, {"is_registered": True}
             case "DELETE", "/v1/sessions/s/client-extensions":
@@ -37,7 +35,7 @@ def attachment_gateway():
                 pending.clear()
                 return 200, {"is_accepted": True}
             case "POST", "/v1/sessions/s/turns":
-                return 202, {"turn_id": "t", "status": "queued"}
+                return 202, {"turn_id": "t", "status": "queued", "seq": 0}
             case "GET", "/v1/sessions/s/turns/t":
                 return 200, {"turn_id": "t", "status": "completed", "content": []}
             case "POST", "/v1/sessions/s/attachments":

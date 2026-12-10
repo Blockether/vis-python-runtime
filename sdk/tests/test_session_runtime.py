@@ -45,13 +45,11 @@ def test_runtime_catalog_and_session_selection(supports_selection, asynchronous)
             assert method == "POST"
             assert json.loads(body) == {"code": "emit 2 + 2"}
             return 200, block
-        if path == "/v1/sessions/s1/seq":
-            return 200, {"seq": 0}
         if path == "/v1/sessions/s1/turns":
             assert method == "POST"
             assert json.loads(body)["request"] == "Add two and two."
-            return 202, {"turn_id": "t1", "status": "queued"}
-        if path == "/v1/sessions/s1/turns/t1":
+            return 202, {"turn_id": "t1", "status": "queued", "seq": 0}
+        if path.partition("?")[0] == "/v1/sessions/s1/turns/t1":
             return 200, turn
         assert path == "/v1/sessions"
         if method == "GET":

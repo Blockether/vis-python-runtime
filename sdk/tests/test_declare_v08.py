@@ -331,7 +331,7 @@ def test_agent_publishes_compiled_tool_activity_before_the_receipt(
             assert json.loads(body) == {"status": "success", "result": "done"}
             seen.append("receipt")
             return 200, {"is_accepted": True}
-        if path.endswith("/turns/turn"):
+        if urlsplit(path).path.endswith("/turns/turn"):
             return 200, {"status": "completed"}
         return 404, {}
 

@@ -148,12 +148,7 @@ def _args(
     contract = _operation_contract(op.id)
     scope = contract.get("scope")
     if "session" in op.signature.parameters:
-        if binding.flavor == "host" and "script_session_route" in contract:
-            if args.get("session") is not None:
-                raise errors.NotSupported(
-                    f"{op.id}: session scope is only available in scripts"
-                )
-        elif (
+        if (
             scope == "session"
             or args.get("session") is not None
             or binding.session_id is not None

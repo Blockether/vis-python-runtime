@@ -139,7 +139,7 @@ def _turn(session, expected_id):
     from blockether.vis._agent import _turn_handle
 
     return _turn_handle(
-        session._backend, session.id, {"turn_id": expected_id}, 0, session._binding
+        session._backend, session.id, {"turn_id": expected_id}, None, session._binding
     )
 
 
@@ -237,12 +237,10 @@ def test_session_lifecycle_and_headers():
         if path == "/v1/sessions" and method == "POST":
             assert json.loads(body) == {"title": "Example", "root": "/work"}
             return 201, {"id": "session-one"}
-        if path == "/v1/sessions/session-one/seq":
-            return 200, {"seq": 3}
         if path == "/v1/sessions/session-one/turns" and method == "POST":
             assert json.loads(body)["request"] == "Hello"
             assert json.loads(body)["idempotency_key"]
-            return 202, {"turn_id": "turn-one", "status": "queued"}
+            return 202, {"turn_id": "turn-one", "status": "queued", "seq": 0}
         if path == "/v1/sessions/session-one/turns/turn-one":
             return 200, {"turn_id": "turn-one", "status": "completed", "content": []}
         if path.endswith("/cancel"):
@@ -257,7 +255,7 @@ def test_session_lifecycle_and_headers():
             assert session.id == "session-one"
             assert session.read().title == "Example"
             turn = session.send("Hello")
-            assert turn.id == "turn-one"
+            assert (turn.id, turn.cursor) == ("turn-one", 0)
             assert turn.wait(timeout=1)["status"] == "completed"
             assert turn.cancel()["status"] == "cancelling"
             session.delete()
@@ -266,11 +264,12 @@ def test_session_lifecycle_and_headers():
         assert headers["x-vis-protocol"] == str(_HANDSHAKE["protocol"]["const"])
         assert headers["x-vis-client-id"] == "sdk-lease"
         assert calls[-1][0:2] == ("DELETE", "/v1/clients/sdk-lease")
+        assert not any(path.endswith("/seq") for _, path, *_ in calls)
         with pytest.raises(TransportError, match="closed"):
             session.read()
 
 
-@pytest.mark.parametrize("protocol,minimum", [(1, 1), (99, 99), (None, 12)])
+@pytest.mark.parametrize("protocol,minimum", [(24, 24), (99, 99), (None, 12)])
 def test_incompatible_handshake_never_registers_a_client(protocol, minimum):
     with endpoint(
         lambda *_: (200, {"protocol": {"protocol": protocol, "min_client": minimum}})
@@ -490,10 +489,14 @@ def test_form_and_live_actions_use_one_route():
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
-        if path.endswith("/views/input"):
-            return 200, {"requests": [{**samples["input"], "session_id": "child"}]}
-        if path.endswith("/views/live"):
-            return 200, {"views": [samples["live"]]}
+        if path.endswith("?include=input_views"):
+            return 200, {
+                "input_views": {
+                    "requests": [{**samples["input"], "session_id": "child"}]
+                }
+            }
+        if path.endswith("?include=live_views"):
+            return 200, {"live_views": {"views": [samples["live"]]}}
         assert path in {
             "/v1/sessions/session-one/views/input-one/actions",
             "/v1/sessions/session-one/views/live-one/actions",
@@ -1021,15 +1024,18 @@ def test_malformed_session_creation_is_a_protocol_error(payload):
         assert len(calls) == 1  # A malformed reply must not repeat the mutation.
 
 
-@pytest.mark.parametrize("payload", [None, [], {}, {"seq": True}, {"seq": -1}])
-def test_malformed_cursor_prevents_turn_submission(payload):
+@pytest.mark.parametrize("bad_seq", [{}, {"seq": True}, {"seq": -1}])
+def test_malformed_submission_cursor_is_not_retried(bad_seq):
     with (
-        endpoint(lambda *_: (200, payload), handshake=True) as (url, calls),
+        endpoint(lambda *_: (202, {"turn_id": "t", **bad_seq}), handshake=True) as (
+            url,
+            calls,
+        ),
         Client.gateway(url) as client,
     ):
-        with pytest.raises(ProtocolError):
+        with pytest.raises(ProtocolError, match="seq"):
             _session(client, "s").send("Hello")
-        assert [call[0] for call in calls] == ["GET"]
+        assert [call[0] for call in calls] == ["POST"]
 
 
 @pytest.mark.parametrize(
@@ -1043,18 +1049,18 @@ def test_replay_options_require_integer_counts(options):
     assert not client._backend._streams
 
 
-@pytest.mark.parametrize("payload", [None, [], {}, {"turn_id": ""}, {"turn_id": 4}])
-def test_malformed_turn_creation_is_not_retried(payload):
-    def respond(method, path, body):
-        return (200, {"seq": 0}) if path.endswith("/seq") else (202, payload)
-
+@pytest.mark.parametrize("bad_id", [{}, {"turn_id": ""}, {"turn_id": 4}])
+def test_malformed_turn_creation_is_not_retried(bad_id):
     with (
-        endpoint(respond, handshake=True) as (url, calls),
+        endpoint(lambda *_: (202, {"seq": 0, **bad_id}), handshake=True) as (
+            url,
+            calls,
+        ),
         Client.gateway(url) as client,
     ):
-        with pytest.raises(ProtocolError):
+        with pytest.raises(ProtocolError, match="turn_id"):
             _session(client, "s").send("Hello")
-        assert [call[0] for call in calls] == ["GET", "POST"]
+        assert [call[0] for call in calls] == ["POST"]
 
 
 @pytest.mark.parametrize("operation", ["turns", "views.list_inputs", "views.list"])
@@ -1091,9 +1097,46 @@ def test_malformed_view_records_are_protocol_errors(field):
                 View.list()
 
 
+@pytest.mark.parametrize("async_client", [False, True])
+def test_session_run_long_polls_until_settled(async_client):
+    queries = []
+
+    def respond(method, path, body):
+        if method == "POST":
+            assert path == "/v1/sessions/s/turns"
+            return 202, {"turn_id": "t", "status": "queued", "seq": 0}
+        parsed = urlsplit(path)
+        assert parsed.path == "/v1/sessions/s/turns/t"
+        queries.append(parse_qs(parsed.query))
+        return 200, {
+            "turn_id": "t",
+            "status": "completed" if len(queries) == 2 else "running",
+        }
+
+    async def run_async(url):
+        async with AsyncClient.gateway(url) as client:
+            async with client.bind(session="s"):
+                session = await aio.Session.current()
+                return await session.run("Hello", timeout=60)
+
+    with endpoint(respond, handshake=True) as (url, calls):
+        if async_client:
+            result = asyncio.run(run_async(url))
+        else:
+            with Client.gateway(url) as client:
+                result = _session(client, "s").run("Hello", timeout=60)
+    assert result["status"] == "completed"
+    assert queries == [{"wait_ms": ["30000"]}] * 2
+    assert [method for method, *_ in calls] == ["POST", "GET", "GET"]
+
+
 def test_malformed_turn_status_does_not_spin_until_timeout():
     def respond(method, path, body):
-        return (200, {"seq": 0}) if path.endswith("/seq") else (200, {})
+        return (
+            (200, {"attach": {"epoch": "e", "cursor": 0}})
+            if path.endswith("?include=queued")
+            else (200, {})
+        )
 
     with (
         endpoint(respond, handshake=True) as (url, calls),
@@ -1103,7 +1146,7 @@ def test_malformed_turn_status_does_not_spin_until_timeout():
         with pytest.raises(ProtocolError, match="status"):
             turn.wait(timeout=1)
         assert [path for _, path, _, _ in calls] == [
-            "/v1/sessions/s/seq",
+            "/v1/sessions/s?include=queued",
             "/v1/sessions/s/turns/t",
         ]
 
@@ -1115,8 +1158,8 @@ def test_turn_wait_follows_the_event_stream_instead_of_polling():
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
-        if path == "/v1/sessions/s/seq":
-            return 200, {"seq": 4}
+        if (method, path) == ("POST", "/v1/sessions/s/turns"):
+            return 202, {"turn_id": "t", "status": "queued", "seq": 4}
         if path == "/v1/sessions/s/turns/t":
             reads.append(time.monotonic())
             # The turn runs for 0.5 s, then ends with its terminal event.
@@ -1137,7 +1180,7 @@ def test_turn_wait_follows_the_event_stream_instead_of_polling():
 
     with endpoint(respond) as (url, _), Client.gateway(url) as client:
         assert (
-            _turn(_session(client, "s"), "t").wait(timeout=2)["status"] == "completed"
+            _session(client, "s").send("Hello").wait(timeout=2)["status"] == "completed"
         )
     assert len(reads) == 2
 
@@ -1153,10 +1196,10 @@ def test_turn_wait_repairs_an_unproven_poll_page(restarted, settlement_page):
         if result := compatible(method, path, body):
             return result
         route = urlsplit(path).path
+        if path.endswith("?include=queued"):
+            return 200, {"attach": {"epoch": "e", "cursor": 41}}
         if route.endswith("/client-calls"):
             return 200, {"calls": []}
-        if route.endswith("/seq"):
-            return 200, {"seq": 41}
         if route.endswith("/turns/t"):
             reads += 1
             return 200, {"status": "sent" if pages >= settlement_page else "queued"}
@@ -1269,8 +1312,8 @@ def test_turn_wait_repairs_an_elided_terminal_frame():
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
-        if path == "/v1/sessions/s/seq":
-            return 200, {"seq": 4}
+        if path == "/v1/sessions/s?include=queued":
+            return 200, {"attach": {"epoch": "e", "cursor": 4}}
         if path == "/v1/sessions/s/turns/t":
             reads.append(path)
             return 200, {"status": "completed" if len(reads) > 1 else "running"}
@@ -1309,8 +1352,8 @@ def test_turn_wait_continues_when_a_proxy_ends_streams_that_made_progress():
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
-        if path == "/v1/sessions/s/seq":
-            return 200, {"seq": 0}
+        if path == "/v1/sessions/s?include=queued":
+            return 200, {"attach": {"epoch": "e", "cursor": 0}}
         if path == "/v1/sessions/s/turns/t":
             status = "completed" if len(streams) == 6 else "running"
             return 200, {"turn_id": "t", "status": status}
@@ -1345,8 +1388,8 @@ def test_turn_wait_replays_sent_after_a_lost_live_notification():
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
-        if path.endswith("/seq"):
-            return 200, {"seq": 4}
+        if path.endswith("?include=queued"):
+            return 200, {"attach": {"epoch": "e", "cursor": 4}}
         if path.endswith("/turns/t"):
             reads.append(len(streams))
             return 200, receipt if streams else {"status": "queued"}
@@ -1378,8 +1421,8 @@ def test_turn_wait_reads_the_stored_turn_after_a_gap_or_reconnect(reconnect):
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
-        if path.endswith("/seq"):
-            return 200, {"seq": 41}
+        if path.endswith("?include=queued"):
+            return 200, {"attach": {"epoch": "e", "cursor": 41}}
         if path.endswith("/turns/t"):
             reads.append(path)
             return 200, receipt if len(reads) > 1 else {"status": "queued"}
@@ -1421,8 +1464,8 @@ def test_turn_wait_reports_deletion_without_reading_a_gone_record(kind, reason):
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
-        if path.endswith("/seq"):
-            return 200, {"seq": 4}
+        if path.endswith("?include=queued"):
+            return 200, {"attach": {"epoch": "e", "cursor": 4}}
         if path.endswith("/turns/t"):
             reads.append(path)
             if len(reads) == 1:
@@ -1467,11 +1510,9 @@ def test_attachments_cover_one_turn_several_turns_or_the_conversation():
             return result
         if path == "/v1/sessions/s/artifacts":
             return 200, {"artifacts": rows}
-        if path == "/v1/sessions/s/seq":
-            return 200, {"seq": 0}
         if path == "/v1/sessions/s/turns":
             if method == "POST":
-                return 202, {"turn_id": "t3", "status": "queued"}
+                return 202, {"turn_id": "t3", "status": "queued", "seq": 0}
             return 200, {"turns": [{"turn_id": f"t{n}"} for n in (1, 2, 3, 4)]}
         if path == "/v1/sessions/s/iterations/i3/attachments/1":
             return 200, b"# Spec", "text/markdown"
@@ -1516,8 +1557,8 @@ def test_turn_wait_on_a_silent_stream_keeps_its_deadline():
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
-        if path == "/v1/sessions/s/seq":
-            return 200, {"seq": 0}
+        if path == "/v1/sessions/s?include=queued":
+            return 200, {"attach": {"epoch": "e", "cursor": 0}}
         if path == "/v1/sessions/s/turns/t":
             return 200, {"turn_id": "t", "status": "running"}
         time.sleep(2)
@@ -1570,6 +1611,64 @@ def test_settings_batch_preserves_request_and_response():
         assert client.routes.patch_settings(body=body) == reply
         assert calls[-1][:2] == ("PATCH", "/v1/settings")
         assert json.loads(calls[-1][3]) == body
+
+
+def test_setting_get_uses_bound_scope_and_preserves_item_errors():
+    from blockether.vis._declare import Setting
+
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        parts = urlsplit(path)
+        assert (method, parts.path) == ("GET", "/v1/settings")
+        query = parse_qs(parts.query)
+        if query == {"global_ids": ["speed"]}:
+            item = {"setting": {"id": "speed", "value": 4}}
+        elif query == {"ids": ["speed"], "scope": ["session"], "target_id": ["s"]}:
+            item = {"setting": {"id": "speed", "value": 6}}
+        else:
+            assert query == {"global_ids": ["missing"]}
+            item = {
+                "status": 403,
+                "error": {"type": "setting-denied", "message": "private"},
+            }
+            return 200, {"items": {"missing": item}}
+        return 200, {"items": {"speed": item}}
+
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        setting = Setting("example", "speed", 2)
+        assert setting.get() == 4
+        with client.bind(session="s"):
+            assert setting.get() == 6
+            with pytest.raises(PermissionDenied, match="setting-denied") as error:
+                Setting("example", "missing", 2, scope="global").get()
+            assert (error.value.status, error.value.code) == (403, "setting-denied")
+            assert "private" not in str(error.value)
+
+
+def test_automations_list_filters_by_id():
+    def respond(method, path, body):
+        return compatible(method, path, body) or (200, {"automations": [{"id": "a1"}]})
+
+    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
+        assert client.routes.get_automations(query={"id": "a1"}) == {
+            "automations": [{"id": "a1"}]
+        }
+        assert calls[-1][:2] == ("GET", "/v1/automations?id=a1")
+        assert not hasattr(client.routes, "get_automation")
+
+
+def test_list_keybindings_reads_the_session_include():
+    rows = [{"extension": "forge", "key": "d", "title": "Deploy"}]
+
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        assert (method, path) == ("GET", "/v1/sessions/s?include=keybindings")
+        return 200, {"keybindings": {"keybindings": rows}}
+
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        assert keybindings.list(session=_session(client, "s")) == rows
 
 
 def test_extensions_reload_preserves_request_and_response():
@@ -1779,7 +1878,6 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
         ("post_automations", (), "POST", "/v1/automations", True),
         ("get_automation_runs", (), "GET", "/v1/automations/runs", False),
         ("get_automation_run", ("r1",), "GET", "/v1/automations/runs/r1", False),
-        ("get_automation", ("a1",), "GET", "/v1/automations/a1", False),
         ("patch_automation", ("a1",), "PATCH", "/v1/automations/a1", True),
         ("delete_automation", ("a1",), "DELETE", "/v1/automations/a1", False),
         ("post_automation_run", ("a1",), "POST", "/v1/automations/a1/run", False),
@@ -1992,7 +2090,7 @@ def test_a_lost_lease_with_application_extensions_is_surfaced(monkeypatch):
 
 
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
-@pytest.mark.parametrize("scope", ["global", "bound", "explicit"])
+@pytest.mark.parametrize("bound", [None, "session-one"])
 @pytest.mark.parametrize(
     "name, resource, event_name",
     [
@@ -2001,14 +2099,9 @@ def test_a_lost_lease_with_application_extensions_is_surfaced(monkeypatch):
     ],
 )
 def test_all_job_streams_preserve_event_name_and_stop_on_terminal(
-    is_async, scope, name, resource, event_name
+    is_async, bound, name, resource, event_name
 ):
-    sid = "session-one"
-    prefix = "/v1" if scope == "global" else f"/v1/sessions/{sid}"
-    route = f"{prefix}/{resource}/jobs/job-one/events"
-    bound = (
-        sid if scope == "bound" else "other-session" if scope == "explicit" else None
-    )
+    route = f"/v1/{resource}/jobs/job-one/events"
 
     def respond(verb, path, body):
         if result := compatible(verb, path, body):
@@ -2030,9 +2123,8 @@ def test_all_job_streams_preserve_event_name_and_stop_on_terminal(
 
     async def exercise_async(url):
         async with AsyncClient.gateway(url) as client, client.bind(session=bound):
-            kwargs = {"session": sid} if scope == "explicit" else {}
             async with aclosing(
-                getattr(aio.speech, name)("job-one", reconnects=0, **kwargs)
+                getattr(aio.speech, name)("job-one", reconnects=0)
             ) as events:
                 return [event async for event in events]
 
@@ -2041,12 +2133,7 @@ def test_all_job_streams_preserve_event_name_and_stop_on_terminal(
             values = asyncio.run(exercise_async(url))
         else:
             with Client.gateway(url) as client, client.bind(session=bound):
-                kwargs = (
-                    {"session": _session(client, sid)} if scope == "explicit" else {}
-                )
-                with closing(
-                    getattr(speech, name)("job-one", reconnects=0, **kwargs)
-                ) as events:
+                with closing(getattr(speech, name)("job-one", reconnects=0)) as events:
                     values = list(events)
         assert [v.type for v in values] == [event_name, event_name]
         assert values[-1].id == "job-one"
@@ -2058,14 +2145,11 @@ def test_all_job_streams_preserve_event_name_and_stop_on_terminal(
 @pytest.mark.parametrize(
     "name, resource", [("events", "speech"), ("transcription_events", "voice")]
 )
-def test_host_job_stream_stays_global_and_rejects_an_explicit_session(
-    is_async, name, resource
-):
+def test_host_job_stream_stays_global_in_session_binding(is_async, name, resource):
     from base64 import b64encode
 
     from blockether.vis import _binding
     from blockether.vis._backend.host import HostBackend
-    from blockether.vis.errors import NotSupported
 
     calls = []
 
@@ -2076,9 +2160,6 @@ def test_host_job_stream_stays_global_and_rejects_an_explicit_session(
 
     async def exercise_async():
         run = getattr(aio.speech, name)
-        with pytest.raises(NotSupported, match="only available in scripts"):
-            run("job-one", session="session-one")
-        assert calls == []
         async with aclosing(run("job-one", reconnects=0)) as events:
             return [event async for event in events]
 
@@ -2088,9 +2169,6 @@ def test_host_job_stream_stays_global_and_rejects_an_explicit_session(
             values = asyncio.run(exercise_async())
         else:
             run = getattr(speech, name)
-            with pytest.raises(NotSupported, match="only available in scripts"):
-                run("job-one", session="session-one")
-            assert calls == []
             with closing(run("job-one", reconnects=0)) as events:
                 values = list(events)
     assert len(values) == 1 and values[0].is_done
@@ -2100,8 +2178,7 @@ def test_host_job_stream_stays_global_and_rejects_an_explicit_session(
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
 @pytest.mark.parametrize("sid", [None, "session-one"], ids=["global", "scoped"])
 def test_job_stream_repairs_without_a_marker_id(is_async, sid):
-    prefix = "/v1" if sid is None else f"/v1/sessions/{sid}"
-    resource = f"{prefix}/speech/jobs/job-one"
+    resource = "/v1/speech/jobs/job-one"
 
     def respond(verb, path, body):
         if result := compatible(verb, path, body):
@@ -2207,7 +2284,7 @@ def test_live_views_filter_by_placement_on_the_session_route():
     def respond(method, path, body):
         if path.startswith(("/v1/capabilities", "/v1/clients")):
             return compatible(method, path, body)
-        return 200, {"views": []}
+        return 200, {"live_views": {"views": []}}
 
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
         assert View.list(placement="panel", session=_session(client, "s1")) == []
@@ -2216,7 +2293,7 @@ def test_live_views_filter_by_placement_on_the_session_route():
         for method, path, _, _ in calls
         if not path.startswith(("/v1/capabilities", "/v1/clients"))
     ]
-    assert sent == [("GET", "/v1/sessions/s1/views/live?placement=panel")]
+    assert sent == [("GET", "/v1/sessions/s1?include=live_views&placement=panel")]
 
 
 def test_live_view_reads_one_app_and_the_archived_apps():
@@ -2240,7 +2317,7 @@ def test_live_view_reads_one_app_and_the_archived_apps():
             return compatible(method, path, body)
         if path.startswith("/v1/sessions/s1/views/live/app-1"):
             return 200, {"view": app}
-        return 200, {"views": [app]}
+        return 200, {"live_views": {"views": [app]}}
 
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
         session = _session(client, "s1")
@@ -2260,7 +2337,10 @@ def test_live_view_reads_one_app_and_the_archived_apps():
     ]
     assert sent == [
         ("GET", "/v1/sessions/s1/views/live/app-1"),
-        ("GET", "/v1/sessions/s1/views/live?placement=attachment&archived=true"),
+        (
+            "GET",
+            "/v1/sessions/s1?include=live_views&placement=attachment&archived=true",
+        ),
     ]
 
 
@@ -2442,9 +2522,12 @@ def test_agent_name_is_saved_locked_and_unlocked():
                 return 409, {"error": {"type": "setting-locked", "message": "locked"}}
             held["name"] = request["value"]
             held["locked"] = request.get("is_locked", held["locked"])
-        elif parts.path != "/v1/settings/agent_name":
+        elif parts.path != "/v1/settings":
             return compatible(method, path, body)
-        return 200, {"id": "agent_name", "type": "string", "value": held["name"]}
+        row = {"id": "agent_name", "type": "string", "value": held["name"]}
+        return 200, {
+            "items": {"agent_name": {"setting": row}}
+        } if method == "GET" else row
 
     with (
         endpoint(respond, handshake=True) as (url, calls),
@@ -2452,7 +2535,7 @@ def test_agent_name_is_saved_locked_and_unlocked():
         client.bind(),
     ):
         assert machine.agent_name() == "Vis"
-        assert parse_qs(urlsplit(calls[-1][1]).query) == {"scope": ["global"]}
+        assert parse_qs(urlsplit(calls[-1][1]).query) == {"global_ids": ["agent_name"]}
         assert machine.set_agent_name("  Ada ") == "Ada"
         assert json.loads(calls[-1][3]) == {
             "scope": "global",
@@ -2485,13 +2568,16 @@ def test_machine_name_reads_saves_and_removes_the_setting(environment):
         if method == "POST" and parts.path == "/v1/settings":
             request = json.loads(body)
             saved["name"] = request.get("value")
-        elif parts.path != "/v1/settings/machine_name":
+        elif parts.path != "/v1/settings":
             return compatible(method, path, body)
-        return 200, {
+        row = {
             "id": "machine_name",
             "type": "string",
             "value": environment or saved["name"] or "",
         }
+        return 200, {
+            "items": {"machine_name": {"setting": row}}
+        } if method == "GET" else row
 
     with (
         endpoint(respond, handshake=True) as (url, calls),
@@ -2499,7 +2585,9 @@ def test_machine_name_reads_saves_and_removes_the_setting(environment):
         client.bind(),
     ):
         assert machine.name() == environment
-        assert parse_qs(urlsplit(calls[-1][1]).query) == {"scope": ["global"]}
+        assert parse_qs(urlsplit(calls[-1][1]).query) == {
+            "global_ids": ["machine_name"]
+        }
         # The environment of the gateway wins: the answer is the name in effect.
         assert machine.set_name("  Studio Mac ") == (environment or "Studio Mac")
         assert json.loads(calls[-1][3]) == {

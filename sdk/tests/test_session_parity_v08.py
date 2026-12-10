@@ -210,10 +210,8 @@ def _callback_responder(operation):
                     "item_ids": ["build"],
                 }
                 return 200, {"events": [event], "cursor": 1, "is_open": False}
-        if path == f"{_SESSION_PATH}/one/seq":
-            return 200, {"seq": 0}
         if method == "POST" and path == f"{_SESSION_PATH}/one/turns":
-            return 202, {"turn_id": "turn", "status": "queued"}
+            return 202, {"turn_id": "turn", "status": "queued", "seq": 0}
         if path == f"{_SESSION_PATH}/one/turns/turn":
             polls += 1
             if polls == 1:

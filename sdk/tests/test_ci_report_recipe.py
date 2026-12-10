@@ -8,7 +8,7 @@ from types import ModuleType
 
 import pytest
 from blockether.vis import activity
-from sdk_paths import VIS
+from sdk_paths import VIS, call_example
 
 
 @pytest.fixture
@@ -29,7 +29,7 @@ def test_recipe_registers_a_typed_read_without_changing_the_report(recipe, tmp_p
     path = tmp_path / "report.json"
     source = '{"passed": 42, "failed": 1, "build": "example"}'
     path.write_text(source)
-    report = module.read_ci_report(str(path))
+    report = call_example(module.read_ci_report, str(path))
     assert isinstance(report, module.CIReport)
     assert (report.path, report.passed, report.failed) == (str(path), 42, 1)
     assert path.read_text() == source
@@ -55,22 +55,22 @@ def test_recipe_rejects_invalid_summaries(recipe, tmp_path, data, message):
     path = tmp_path / "report.json"
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match=message):
-        module.read_ci_report(str(path))
+        call_example(module.read_ci_report, str(path))
 
 
 def test_recipe_keeps_path_file_encoding_and_json_errors_explicit(recipe, tmp_path):
     module, _ = recipe
     with pytest.raises(ValueError, match="path must be absolute"):
-        module.read_ci_report("report.json")
+        call_example(module.read_ci_report, "report.json")
     path = tmp_path / "report.json"
     with pytest.raises(FileNotFoundError):
-        module.read_ci_report(str(path))
+        call_example(module.read_ci_report, str(path))
     path.write_text("not JSON")
     with pytest.raises(json.JSONDecodeError):
-        module.read_ci_report(str(path))
+        call_example(module.read_ci_report, str(path))
     path.write_bytes(b"\xff")
     with pytest.raises(UnicodeDecodeError):
-        module.read_ci_report(str(path))
+        call_example(module.read_ci_report, str(path))
 
 
 def test_recipe_activity_covers_running_failures_counts_and_empty_results(
@@ -89,7 +89,7 @@ def test_recipe_activity_covers_running_failures_counts_and_empty_results(
         (0, 0, "No tests reported"),
     ):
         path.write_text(json.dumps({"passed": passed, "failed": failed}))
-        report = module.read_ci_report(str(path))
+        report = call_example(module.read_ci_report, str(path))
         shown = module.present_report(phase="success", result=report)
         assert shown.headline == "Read CI report"
         assert shown.summary == expected

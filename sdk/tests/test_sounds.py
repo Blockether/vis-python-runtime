@@ -10,11 +10,7 @@ from blockether.vis import Client, sounds
 from sdk_paths import CONTRACT
 from test_client import compatible, endpoint
 
-FIXTURE = json.loads(
-    (
-        CONTRACT / "fixtures/setting-presets.json"
-    ).read_text()
-)
+FIXTURE = json.loads((CONTRACT / "fixtures/setting-presets.json").read_text())
 BUILTIN = tuple(b["id"] for b in FIXTURE["row"]["editor_options"]["builtin"])
 
 
@@ -31,12 +27,14 @@ def settings_gateway(value=None):
             return result
         url = urlsplit(path)
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
-        if method == "GET" and url.path == "/v1/settings/sounds":
-            assert query == {"scope": "global"}
-            return 200, {"id": "sounds", "enabled": state["sounds"]}
-        if method == "GET" and url.path == "/v1/settings/sound_presets":
-            assert query == {"scope": "global"}
-            return 200, row
+        if method == "GET" and url.path == "/v1/settings":
+            assert query == {"global_ids": "sounds,sound_presets"}
+            return 200, {
+                "items": {
+                    "sounds": {"setting": {"id": "sounds", "enabled": state["sounds"]}},
+                    "sound_presets": {"setting": row},
+                }
+            }
         if method == "POST" and url.path == "/v1/settings":
             body = json.loads(raw)
             writes.append(body)

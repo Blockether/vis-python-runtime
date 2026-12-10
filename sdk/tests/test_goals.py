@@ -15,14 +15,12 @@ def test_goal_uses_slash_turn(budget):
             return result
         if path == "/v1/sessions/s1":
             return 200, {"id": "s1"}
-        if path.endswith("/seq"):
-            return 200, {"seq": 3}
         if path.endswith("/turns"):
             payload = json.loads(body)
             prefix = "/goal -- " if budget is None else f"/goal --budget {budget} -- "
             assert payload["request"] == prefix + '--pause "quoted"\nsecond line'
             assert payload["idempotency_key"] == "goal-request"
-            return 202, {"turn_id": "goal-turn", "status": "queued"}
+            return 202, {"turn_id": "goal-turn", "status": "queued", "seq": 3}
         return 404, {}
 
     with endpoint(respond) as (url, calls), Client.gateway(url):
@@ -32,7 +30,7 @@ def test_goal_uses_slash_turn(budget):
             iteration_budget=budget,
             idempotency_key="goal-request",
         )
-        assert turn.id == "goal-turn"
+        assert (turn.id, turn.cursor) == ("goal-turn", 3)
         assert not hasattr(session, "get_goal")
         assert not hasattr(session, "update_goal")
         assert not any("/goals" in call[1] for call in calls)

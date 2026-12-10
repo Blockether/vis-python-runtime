@@ -187,20 +187,13 @@ class _TurnWait:
         )
 
 
-def _event_cursor(raw: Any) -> int:
-    cursor = _field(raw, "seq", int)
-    if cursor < 0:
-        raise errors.ProtocolError("invalid response field: seq")
-    return cursor
-
-
 class _Turn:
     def __init__(
         self,
         backend: RouteBackend,
         session: Session,
         ident: str,
-        cursor: int,
+        cursor: int | None,
         binding: _binding.Binding,
     ) -> None:
         self._backend = backend
@@ -214,10 +207,18 @@ class _Turn:
         return {"sid": self.session.id, "tid": self.id}
 
     @property
-    def _seq(self) -> RouteRequest:
+    def _attach_head(self) -> RouteRequest:
         return RouteRequest(
-            "GET", "/v1/sessions/:sid/seq", {"sid": self.session.id}, {}, None
+            "GET",
+            "/v1/sessions/:sid",
+            {"sid": self.session.id},
+            {"include": "queued"},
+            None,
         )
+
+    @staticmethod
+    def _head_cursor(reply: Any) -> int:
+        return _field(_field(reply, "attach", dict), "cursor", int)
 
     def _events(self, cursor: int, wait: _TurnWait) -> dict[str, Any]:
         args = {
@@ -247,7 +248,11 @@ class Turn(_Turn):
         """Wait for settlement. A timeout does not cancel this turn."""
         wait = _TurnWait(self.id, timeout)
         try:
-            cursor = _event_cursor(self._backend._request(*self._seq, wait.remaining()))
+            cursor = self.cursor
+            if cursor is None:
+                cursor = self._head_cursor(
+                    self._backend._request(*self._attach_head, wait.remaining())
+                )
             record = self.read(timeout=wait.remaining())
             if wait.settled(record):
                 return record
@@ -287,9 +292,11 @@ class AsyncTurn(_Turn):
         """Wait for settlement without blocking the event loop."""
         wait = _TurnWait(self.id, timeout)
         try:
-            cursor = _event_cursor(
-                await self._backend._arequest(*self._seq, wait.remaining())
-            )
+            cursor = self.cursor
+            if cursor is None:
+                cursor = self._head_cursor(
+                    await self._backend._arequest(*self._attach_head, wait.remaining())
+                )
             record = await self.read(timeout=wait.remaining())
             if wait.settled(record):
                 return record
@@ -311,7 +318,11 @@ class AsyncTurn(_Turn):
 
 
 def _turn_handle(
-    backend: RouteBackend, session_id: str, result: Any, cursor: int, binding: Binding
+    backend: RouteBackend,
+    session_id: str,
+    result: Any,
+    cursor: int | None,
+    binding: Binding,
 ) -> Turn | AsyncTurn:
     cls, turn = (
         (mirror_class(Session), AsyncTurn)

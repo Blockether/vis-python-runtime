@@ -2036,32 +2036,6 @@ class SdkEventReceipt(TypedDict):
     delivered: int
 
 
-class SdkSubscriptionCreated(TypedDict):
-    subscription_id: str
-
-
-BusTopic: TypeAlias = str
-
-
-BusScope: TypeAlias = Literal["global", "session"]
-
-
-class BusSignal(TypedDict):
-    """One signal that a subscriber gets. Delivery is in the gateway process, in
-    publish order for each subscriber.
-    """
-
-    topic: BusTopic
-    data: JSONValue
-    scope: BusScope
-    published_at_ms: int
-
-
-class SdkSubscriptionPage(TypedDict):
-    events: list[BusSignal]
-    dropped: int
-
-
 class FsEntry(TypedDict):
     name: str
     path: str
@@ -2306,6 +2280,7 @@ class TurnCouncilEntry(TypedDict):
     entry_id: int
     thread_id: int
     author_session_id: str
+    author_title: NotRequired[str]
     source: str
     title: NotRequired[str | None]
     content: str
@@ -2321,6 +2296,7 @@ class TurnCouncil(TypedDict):
     entry_id: int
     thread_id: int
     author_session_id: str
+    author_title: NotRequired[str]
     source: str
     title: NotRequired[str | None]
     content: str
@@ -2358,6 +2334,36 @@ class TurnCost(TypedDict):
     total_cost: float
 
 
+RuntimeBlockKind: TypeAlias = Literal["code"]
+
+
+class TranscriptForm(TypedDict):
+    block_kind: NotRequired[RuntimeBlockKind]
+    display_language: NotRequired[RuntimeDisplayLanguage]
+
+
+class TraceRun(TypedDict):
+    """The run of a step. The gateway puts the steps of a turn into runs
+    (contract/fixtures/trace-runs.json). A client puts adjacent steps with the same
+    head together. A step without run is a run of its own.
+    """
+
+    head: int
+    kind: Literal["steps", "error"]
+    error: NotRequired[dict[str, JSONValue]]
+
+
+class TranscriptIteration(TypedDict):
+    forms: NotRequired[list[TranscriptForm]]
+    run: NotRequired[TraceRun]
+
+
+class TurnTrace(TypedDict):
+    iterations: list[TranscriptIteration] | None
+    prefix_revision: NotRequired[str]
+    trace_revision: NotRequired[str]
+
+
 class TurnRecord(TypedDict):
     """One turn of a session as the turn routes answer it. The engine can add fields."""
 
@@ -2379,6 +2385,8 @@ class TurnRecord(TypedDict):
     council: NotRequired[TurnCouncil | None]
     tokens: NotRequired[TurnTokens]
     cost: NotRequired[TurnCost]
+    trace: NotRequired[TurnTrace]
+    seq: NotRequired[int]
 
 
 class QueuePausedMarker(TypedDict):
@@ -2417,6 +2425,69 @@ class SessionResume(TypedDict):
     queue_paused: JSONValue
     running_client_id: str | None
     root: JSONValue
+
+
+class SessionAttachCursor(TypedDict):
+    epoch: str
+    cursor: int
+
+
+class TranscriptTurnsItem(TypedDict):
+    turn_id: str
+    iterations: list[TranscriptIteration]
+    trace_revision: NotRequired[str]
+    display_request: NotRequired[str]
+    council: NotRequired[TurnCouncil | None]
+
+
+class TranscriptRecord(TypedDict):
+    turns: list[TranscriptTurnsItem]
+    total: int
+    offset: int
+    has_more: bool
+
+
+class ViewRequests(TypedDict):
+    requests: list[dict[str, JSONValue]]
+
+
+SessionModelPair: TypeAlias = None | AgentsModelPair
+
+
+class SessionModelRecord(TypedDict):
+    model: SessionModelPair
+    default: SessionModelPair
+
+
+class SessionSlashesCommandsItem(TypedDict):
+    name: str
+    doc: str
+
+
+class SessionSlashes(TypedDict):
+    commands: list[SessionSlashesCommandsItem]
+
+
+class Keybinding(TypedDict):
+    """One TUI key binding that an extension declares: the key after C-x runs a slash
+    command, a built-in TUI verb or an extension function.
+    """
+
+    key: str
+    command: NotRequired[str]
+    action: NotRequired[str]
+    run: NotRequired[Literal[True]]
+    label: NotRequired[str]
+    group: NotRequired[str]
+    extension: NotRequired[str]
+
+
+class KeybindingList(TypedDict):
+    """The TUI key bindings of the extensions of one session, in extension order, then
+    declaration order.
+    """
+
+    keybindings: list[Keybinding]
 
 
 class SessionRecord(TypedDict):
@@ -2468,6 +2539,14 @@ class SessionRecord(TypedDict):
     match: NotRequired[SessionMatch]
     resume: NotRequired[SessionResume]
     root: NotRequired[str]
+    attach: NotRequired[SessionAttachCursor]
+    transcript: NotRequired[TranscriptRecord]
+    live_views: NotRequired[AppList]
+    input_views: NotRequired[ViewRequests]
+    model_settings: NotRequired[SessionModelRecord]
+    slashes: NotRequired[SessionSlashes]
+    keybindings: NotRequired[KeybindingList]
+    external_id: NotRequired[str | None]
 
 
 class SessionRead(TypedDict):
@@ -2635,11 +2714,6 @@ class ProviderLimits(TypedDict):
     report: ProviderReport
 
 
-class ProviderModels(TypedDict):
-    models: list[str]
-    hidden_count: NotRequired[int]
-
-
 class ProviderResetOutcome(TypedDict):
     outcome: Literal["reset", "nothing_to_reset", "no_credit", "already_redeemed"]
 
@@ -2705,25 +2779,21 @@ class SessionList(TypedDict):
     next_cursor: NotRequired[str | None]
 
 
-class SessionCreatedResume(TypedDict):
-    cursor: int
-    root: JSONValue
-
-
-class SessionCreated(TypedDict):
-    """The answer of POST /v1/sessions: the new session id and the values that made it.
-    Read GET /v1/sessions/:sid for the full session.
-    """
+class SessionCreatedMinimal(TypedDict):
+    """The new session id and creation metadata, when no sections are requested."""
 
     runtime_id: NotRequired[RuntimeRuntimeId]
     id: str
-    channel: str
+    channel: str | None
     title: str | None
     goal: None | SessionGoal
     external_id: str | None
     group_id: str | None
     origin: SessionOrigin
-    resume: NotRequired[SessionCreatedResume]
+    project_id: NotRequired[str | None]
+
+
+SessionCreated: TypeAlias = SessionCreatedMinimal | SessionRecord
 
 
 ActivityPage: TypeAlias = dict[str, JSONValue]
@@ -3568,14 +3638,6 @@ class AgentNote(TypedDict):
     agent_note: str | None
 
 
-SessionModelPair: TypeAlias = None | AgentsModelPair
-
-
-class SessionModelRecord(TypedDict):
-    model: SessionModelPair
-    default: SessionModelPair
-
-
 class QueueSendNowSkippedItem(TypedDict):
     turn_id: str
     reason: Literal["not_steerable", "held_by_cancel"]
@@ -3590,49 +3652,10 @@ class SessionResources(TypedDict):
     resources: list[dict[str, JSONValue]]
 
 
-class SessionResourceLogs(TypedDict):
-    lines: list[str] | None
-
-
 class SessionResourceStop(TypedDict):
     result: str
     id: NotRequired[str]
     message: NotRequired[str]
-
-
-class SessionSeq(TypedDict):
-    seq: int
-
-
-class SessionSlashesCommandsItem(TypedDict):
-    name: str
-    doc: str
-
-
-class SessionSlashes(TypedDict):
-    commands: list[SessionSlashesCommandsItem]
-
-
-class Keybinding(TypedDict):
-    """One TUI key binding that an extension declares: the key after C-x runs a slash
-    command, a built-in TUI verb or an extension function.
-    """
-
-    key: str
-    command: NotRequired[str]
-    action: NotRequired[str]
-    run: NotRequired[Literal[True]]
-    label: NotRequired[str]
-    group: NotRequired[str]
-    extension: NotRequired[str]
-
-
-class KeybindingList(TypedDict):
-    """The TUI key bindings of the extensions of one session, in extension order, then
-    declaration order.
-    """
-
-    keybindings: list[Keybinding]
 
 
 class KeybindingRunResult(TypedDict):
@@ -3688,58 +3711,7 @@ class VoiceJob(TypedDict):
     updated_at: NotRequired[int]
 
 
-class Forgotten(TypedDict):
-    is_forgotten: bool
-
-
-class JobElidedPayload(TypedDict):
-    id: NotRequired[str]
-    is_elided: Literal[True]
-
-
-JobEventPayload: TypeAlias = VoiceJob | JobElidedPayload
-
-
 SessionSuggestions: TypeAlias = list[JSONValue]
-
-
-RuntimeBlockKind: TypeAlias = Literal["code"]
-
-
-class TranscriptForm(TypedDict):
-    block_kind: NotRequired[RuntimeBlockKind]
-    display_language: NotRequired[RuntimeDisplayLanguage]
-
-
-class TraceRun(TypedDict):
-    """The run of a step. The gateway puts the steps of a turn into runs
-    (contract/fixtures/trace-runs.json). A client puts adjacent steps with the same
-    head together. A step without run is a run of its own.
-    """
-
-    head: int
-    kind: Literal["steps", "error"]
-    error: NotRequired[dict[str, JSONValue]]
-
-
-class TranscriptIteration(TypedDict):
-    forms: NotRequired[list[TranscriptForm]]
-    run: NotRequired[TraceRun]
-
-
-class TranscriptTurnsItem(TypedDict):
-    turn_id: str
-    iterations: list[TranscriptIteration]
-    trace_revision: NotRequired[str]
-    display_request: NotRequired[str]
-    council: NotRequired[TurnCouncil | None]
-
-
-class TranscriptRecord(TypedDict):
-    turns: list[TranscriptTurnsItem]
-    total: int
-    offset: int
-    has_more: bool
 
 
 class TurnList(TypedDict):
@@ -3762,12 +3734,6 @@ class TurnAttachmentLink(TypedDict):
 
     content_url: str
     expires_at: int
-
-
-class TurnTrace(TypedDict):
-    iterations: list[TranscriptIteration] | None
-    prefix_revision: NotRequired[str]
-    trace_revision: NotRequired[str]
 
 
 class SessionUsageUsageExtensions(TypedDict):
@@ -3848,15 +3814,6 @@ class SessionVc(TypedDict):
     computed_at: int | None
     stale: bool
     computing: bool
-
-
-class SessionVcBranches(TypedDict):
-    branch: str | None
-    branches: list[str]
-
-
-class ViewRequests(TypedDict):
-    requests: list[dict[str, JSONValue]]
 
 
 class SdkInputCreated(TypedDict):
@@ -4168,6 +4125,13 @@ class Settings(TypedDict):
     groups: list[SettingsGroupsItem]
 
 
+class SettingsItems(TypedDict):
+    items: dict[str, JSONValue]
+
+
+SettingsRead: TypeAlias = Settings | SettingsItems
+
+
 class SettingPreviewResult(TypedDict):
     is_played: bool
 
@@ -4185,6 +4149,18 @@ class ExtensionReload(TypedDict):
     reload_id: str
     failed: int
     scopes: list[ExtensionReloadScopesItem]
+
+
+class Forgotten(TypedDict):
+    is_forgotten: bool
+
+
+class JobElidedPayload(TypedDict):
+    id: NotRequired[str]
+    is_elided: Literal[True]
+
+
+JobEventPayload: TypeAlias = VoiceJob | JobElidedPayload
 
 
 class VoiceModel(TypedDict):
@@ -5565,18 +5541,15 @@ RESPONSE_TYPES: dict[str, str] = {
     "DELETE /v1/clients/:cid": "ClientRelease",
     "DELETE /v1/decisions/training/jobs/:job-id": "DecisionJob",
     "DELETE /v1/devices/:token": "Removed",
-    "DELETE /v1/events/subscriptions/:subscription-id": "EmptyObject",
     "DELETE /v1/mcp/servers/:name": "McpDeleted",
     "DELETE /v1/providers/:provider-id": "RouterFleet",
     "DELETE /v1/secrets/:name/cache": "SdkFsBoolean",
     "DELETE /v1/session-groups/:gid": "SessionGroupDeleted",
     "DELETE /v1/sessions/:sid/client-extensions": "EmptyObject",
-    "DELETE /v1/sessions/:sid/speech/jobs/:job-id": "Forgotten",
     "DELETE /v1/sessions/:sid/turns/:tid": "TurnCancel",
     "DELETE /v1/sessions/:sid/views/input/:view-id": "EmptyObject",
     "DELETE /v1/sessions/:sid/views/live/:view-id": "SdkViewStatus",
     "DELETE /v1/sessions/:sid/views/live/:view-id/watch/:watch-id": "SdkViewWatchReply",
-    "DELETE /v1/sessions/:sid/voice/jobs/:job-id": "Forgotten",
     "DELETE /v1/sessions/:sid/voice/live/:vid": "VoiceLiveClosed",
     "DELETE /v1/speech/jobs/:job-id": "Forgotten",
     "DELETE /v1/speech/voices/:voice-id": "Forgotten",
@@ -5592,7 +5565,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/apps/:view-id/state": "SdkViewState",
     "GET /v1/apps/:view-id/watch/:watch-id": "SdkViewWatchReply",
     "GET /v1/automations": "AutomationsList",
-    "GET /v1/automations/:automation-id": "AutomationsAutomation",
     "GET /v1/automations/runs": "AutomationsRunList",
     "GET /v1/automations/runs/:run-id": "AutomationsRun",
     "GET /v1/capabilities": "Capabilities",
@@ -5601,16 +5573,13 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/decisions/models/:model-ref": "DecisionModel",
     "GET /v1/decisions/training/jobs/:job-id": "DecisionJob",
     "GET /v1/devices": "Devices",
-    "GET /v1/events/subscriptions/:subscription-id": "SdkSubscriptionPage",
     "GET /v1/fs": "FsListing",
     "GET /v1/mcp/servers": "McpServers",
     "GET /v1/models": "ModelsCatalog",
     "GET /v1/projects": "ProjectList",
-    "GET /v1/projects/:pid": "Project",
     "GET /v1/projects/overview": "ProjectOverview",
     "GET /v1/provider-presets": "ProviderPresets",
     "GET /v1/providers/:provider-id/limits": "ProviderLimits",
-    "GET /v1/providers/:provider-id/models": "ProviderModels",
     "GET /v1/providers/:provider-id/status": "ProviderStatus",
     "GET /v1/proxy": "Proxy",
     "GET /v1/router": "RouterFleet",
@@ -5635,18 +5604,11 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/fs/openers": "FileOpeners",
     "GET /v1/sessions/:sid/inspect": "SessionInspect",
     "GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/link": "AttachmentLink",
-    "GET /v1/sessions/:sid/keybindings": "KeybindingList",
-    "GET /v1/sessions/:sid/model": "SessionModelRecord",
     "GET /v1/sessions/:sid/prompt": "SessionPrompt",
     "GET /v1/sessions/:sid/resources": "SessionResources",
-    "GET /v1/sessions/:sid/resources/logs": "SessionResourceLogs",
-    "GET /v1/sessions/:sid/seq": "SessionSeq",
     "GET /v1/sessions/:sid/shell": "SdkShellList",
     "GET /v1/sessions/:sid/shell/:shell-id": "SdkShell",
     "GET /v1/sessions/:sid/shell/:shell-id/log": "ShellLogPage",
-    "GET /v1/sessions/:sid/slashes": "SessionSlashes",
-    "GET /v1/sessions/:sid/speech/jobs/:job-id": "VoiceJob",
-    "GET /v1/sessions/:sid/speech/jobs/:job-id/events": "JobEventPayload",
     "GET /v1/sessions/:sid/suggest": "SessionSuggestions",
     "GET /v1/sessions/:sid/tasks": "TaskList",
     "GET /v1/sessions/:sid/tasks/:task-id": "TaskStatus",
@@ -5657,24 +5619,17 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/turns/:tid": "TurnRecord",
     "GET /v1/sessions/:sid/turns/:tid/attachments": "TurnAttachments",
     "GET /v1/sessions/:sid/turns/:tid/attachments/:aid/link": "TurnAttachmentLink",
-    "GET /v1/sessions/:sid/turns/:tid/trace": "TurnTrace",
     "GET /v1/sessions/:sid/usage": "SessionUsage",
     "GET /v1/sessions/:sid/vc": "SessionVc",
-    "GET /v1/sessions/:sid/vc/branches": "SessionVcBranches",
-    "GET /v1/sessions/:sid/views/input": "ViewRequests",
     "GET /v1/sessions/:sid/views/input/:view-id": "SdkInputWait",
-    "GET /v1/sessions/:sid/views/live": "AppList",
     "GET /v1/sessions/:sid/views/live/:view-id": "AppView",
     "GET /v1/sessions/:sid/views/live/:view-id/events": "SdkViewEvents",
     "GET /v1/sessions/:sid/views/live/:view-id/log": "ViewLog",
     "GET /v1/sessions/:sid/views/live/:view-id/state": "SdkViewState",
     "GET /v1/sessions/:sid/views/live/:view-id/watch/:watch-id": "SdkViewWatchReply",
-    "GET /v1/sessions/:sid/voice/jobs/:job-id": "VoiceJob",
-    "GET /v1/sessions/:sid/voice/jobs/:job-id/events": "JobEventPayload",
     "GET /v1/sessions/:sid/voice/live/:vid": "VoiceLiveSnapshot",
     "GET /v1/sessions/actions/search": "SessionSearch",
-    "GET /v1/settings": "Settings",
-    "GET /v1/settings/:id": "Setting",
+    "GET /v1/settings": "SettingsRead",
     "GET /v1/speech/jobs/:job-id": "VoiceJob",
     "GET /v1/speech/jobs/:job-id/events": "JobEventPayload",
     "GET /v1/speech/model": "VoiceModel",
@@ -5695,7 +5650,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "PATCH /v1/sessions/:sid": "SessionRecord",
     "PATCH /v1/sessions/:sid/model": "SessionModelRecord",
     "PATCH /v1/sessions/:sid/turns/:tid": "TurnRecord",
-    "PATCH /v1/sessions/:sid/vc/branch": "SessionVcBranches",
     "PATCH /v1/sessions/:sid/views/live/:view-id": "SdkViewStatus",
     "PATCH /v1/settings": "Settings",
     "PATCH /v1/speech/voices/:voice-id": "SpeechVoice",
@@ -5719,7 +5673,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/devices": "DeviceRegistered",
     "POST /v1/devices/actions/test": "DeviceTest",
     "POST /v1/events": "SdkEventReceipt",
-    "POST /v1/events/subscriptions": "SdkSubscriptionCreated",
     "POST /v1/extensions/reload": "ExtensionReload",
     "POST /v1/fs/actions/mkdir": "FsEntry",
     "POST /v1/hooks/:automation-id": "AutomationsWebhookResult",
@@ -5816,7 +5769,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/web/launches": "WebLaunch",
     "POST /v1/web/launches/redeem": "WebLaunchGrant",
     "PUT /v1/decisions/aliases/:alias": "DecisionAlias",
-    "PUT /v1/mcp/servers/:name": "McpServer",
     "PUT /v1/sessions/:sid/client-extensions": "EmptyObject",
     "PUT /v1/sessions/:sid/group": "SessionRecord",
     "PUT /v1/sessions/:sid/iterations/:iid/attachments/:idx/agent-note": "AgentNote",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import inspect
+import json
 import math
 import mimetypes
 import os
@@ -51,7 +52,7 @@ if TYPE_CHECKING:
 
 
 _task_reader: ContextVar[bool] = ContextVar("vis_task_reader", default=False)
-_OWNER_WAIT_MAX_MS = definition("gateway", "owner_turn_wait_ms")["maximum"]
+_TURN_WAIT_MAX_MS = definition("gateway", "owner_turn_wait_ms")["maximum"]
 
 
 def _is_owner_turn_wait(method: str, route: str, query: Mapping[str, Any]) -> bool:
@@ -132,16 +133,21 @@ class RouteDispatch:
                 0  # The waiter updates this before it sends each request.
             )
         if op_id == "Setting.get":
-            scope = args["self"].get("scope")
+            setting = args["self"]
+            scope = setting.get("scope")
             if scope is None:
                 scope = "session" if binding.session_id is not None else "global"
             if scope == "session":
-                values["target_id"] = _binding.session_id(binding)
+                query = {
+                    "scope": "session",
+                    "target_id": _binding.session_id(binding),
+                    "ids": setting["name"],
+                }
             elif scope == "global":
-                values["target_id"] = None
+                query = {"global_ids": setting["name"]}
             else:
                 raise errors.VisError(f"Setting.get cannot select a {scope} target")
-            values["scope"] = scope
+            return RouteRequest(method, path, {}, query, None)
         if op_id.startswith("sounds."):
             # The planner chooses the setting IDs and values from the current rows.
             return RouteRequest(
@@ -283,11 +289,6 @@ class RouteDispatch:
             for key, source in op["path"].items()
             if not (global_view and key == "sid")
         }
-        if values.get("session") is not None and (
-            alternate := op.get("script_session_route")
-        ):
-            method, path = alternate.split(" ", 1)
-            path_params["sid"] = values["session"]
         body: Any = None
         if "body_value" in op:
             body = value(op["body_value"])
@@ -360,6 +361,8 @@ class RouteDispatch:
         ):
             body["validators"] = args["validators"]
         query = fields(op["query"])
+        if (include := _SESSION_READ_INCLUDES.get(op_id)) and not global_view:
+            query = {"include": include, **query}
         if op_id == "View.list" and query.get("archived") is False:
             query.pop("archived")
         query = {
@@ -371,6 +374,14 @@ class RouteDispatch:
         if op_id == "speech.model" and args["prepare"]:
             method = "POST"
         return RouteRequest(method, path, path_params, query, body)
+
+
+_SESSION_READ_INCLUDES = {
+    "Session.model": "model",
+    "View.list": "live_views",
+    "hitl.pending": "input_views",
+    "keybindings.list": "keybindings",
+}
 
 
 def _response_field(op: str, raw: Any, key: str) -> Any:
@@ -446,7 +457,28 @@ def _artifacts(op: str, raw: Any, args: Args, sid: str) -> Any:
     raise errors.GatewayError(404, "attachment-not-found")
 
 
-def _result(op: str, raw: Any, args: Args, route: RouteRequest) -> Any:
+def _batch_setting(raw: Any, ident: str, token: str | None) -> dict[str, Any]:
+    from blockether.vis._backend.gateway import check_status
+
+    row = _field(_field(raw, "items", dict), ident, dict)
+    if "error" in row:
+        status = _field(row, "status", int)
+        if not 400 <= status <= 599:
+            raise errors.ProtocolError("invalid status for a settings item error")
+        check_status(status, json.dumps({"error": row["error"]}).encode(), token)
+    return _field(row, "setting", dict)
+
+
+def _result(
+    op: str, raw: Any, args: Args, route: RouteRequest, token: str | None
+) -> Any:
+    if (include := _SESSION_READ_INCLUDES.get(op)) and "sid" in route.path_params:
+        raw = _response_field(
+            op, raw, "model_settings" if include == "model" else include
+        )
+    if op in {"Setting.get", "machine.agent_name", "machine.name"}:
+        ident = route.query.get("ids") or route.query["global_ids"]
+        raw = _batch_setting(raw, ident, token)
     if op == "Council" and isinstance(raw, Mapping):
         return {"session_id": route.path_params["sid"], **raw}
     if op == "Shell.poll":
@@ -695,7 +727,8 @@ def _run_turn(
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise errors.VisTimeout("turn wait timed out; turn was not cancelled")
-            turn = yield read, remaining
+            wait_ms = min(_TURN_WAIT_MAX_MS, int(remaining * 1000))
+            turn = yield read._replace(query={"wait_ms": wait_ms}), remaining
             if (
                 turn is not None
                 and _response_field("Session.run", turn, "status")
@@ -816,7 +849,7 @@ def _speech_remaining(deadline: float) -> float:
 
 
 def _sound_plan(
-    op: str, route: RouteRequest, args: Args
+    op: str, route: RouteRequest, args: Args, token: str | None
 ) -> Generator[RouteRequest, Any, Any]:
     from blockether.vis._backend._transport_types import (
         _ENABLED,
@@ -842,13 +875,17 @@ def _sound_plan(
         from blockether.vis._backend._transport import _field
 
         return _field(raw, "is_played", bool)
-    enabled_route = RouteRequest(
-        "GET", "/v1/settings/:id", {"id": _ENABLED}, _GLOBAL, None
+    read = RouteRequest(
+        "GET", "/v1/settings", {}, {"global_ids": f"{_ENABLED},{_PRESETS}"}, None
     )
-    presets_route = enabled_route._replace(path_params={"id": _PRESETS})
-    enabled = yield enabled_route
-    presets = yield presets_route
-    current = _read_sound_settings(enabled, presets)
+
+    def parse_settings(batch: Any) -> Any:
+        return _read_sound_settings(
+            _batch_setting(batch, _ENABLED, token),
+            _batch_setting(batch, _PRESETS, token),
+        )
+
+    current = parse_settings((yield read))
     if op == "sounds.get":
         return current
     active, custom = current.active, current.custom
@@ -914,9 +951,7 @@ def _sound_plan(
             }
         )
     if new_enabled is not None or write_preset:
-        enabled = yield enabled_route
-        presets = yield presets_route
-        return _read_sound_settings(enabled, presets)
+        return parse_settings((yield read))
     return current
 
 
@@ -1272,7 +1307,7 @@ class RouteBackend:
             return None
         extensions._check_thread()
         return request._replace(
-            query={"owner_wait_ms": min(_OWNER_WAIT_MAX_MS, int(timeout * 1000))}
+            query={"owner_wait_ms": min(_TURN_WAIT_MAX_MS, int(timeout * 1000))}
         )
 
     def _turn_run(self, route: RouteRequest, args: Args) -> Any:
@@ -1280,8 +1315,6 @@ class RouteBackend:
             request, timeout = next(plan)
             while True:
                 wait = self._owner_turn_query(request, timeout)
-                if wait is None and request.method == "GET":
-                    time.sleep(min(0.1, timeout))
                 raw = self._request(*(wait or request), timeout)
                 try:
                     request, timeout = plan.send(raw)
@@ -1293,8 +1326,6 @@ class RouteBackend:
             request, timeout = next(plan)
             while True:
                 wait = self._owner_turn_query(request, timeout)
-                if wait is None and request.method == "GET":
-                    await asyncio.sleep(min(0.1, timeout))
                 raw = await self._arequest(*(wait or request), timeout)
                 try:
                     request, timeout = plan.send(raw)
@@ -1366,7 +1397,9 @@ class RouteBackend:
                     return done.value
 
     def _sound(self, op: str, route: RouteRequest, args: Args) -> Any:
-        with closing(_sound_plan(op, route, args)) as plan:
+        with closing(
+            _sound_plan(op, route, args, getattr(self, "_token", None))
+        ) as plan:
             request = next(plan)
             while True:
                 raw = self._request(*request, None)
@@ -1376,7 +1409,9 @@ class RouteBackend:
                     return done.value
 
     async def _asound(self, op: str, route: RouteRequest, args: Args) -> Any:
-        with closing(_sound_plan(op, route, args)) as plan:
+        with closing(
+            _sound_plan(op, route, args, getattr(self, "_token", None))
+        ) as plan:
             request = next(plan)
             while True:
                 raw = await self._arequest(*request, None)
@@ -1500,11 +1535,8 @@ class RouteBackend:
         if op == "Session.run":
             return self._turn_run(route, args)
         if op in {"Session.send", "Session.goal"}:
-            seq = RouteRequest(
-                "GET", "/v1/sessions/:sid/seq", route.path_params, {}, None
-            )
-            cursor = _field(self._request(*seq, timeout), "seq", int)
             result = self._request(*route, timeout)
+            cursor = _field(result, "seq", int)
             return self._turn_handle(route.path_params["sid"], result, cursor, binding)
         if op in {"View.open", "View.attach"}:
             route = self._view_route(op, route, args, binding)
@@ -1555,7 +1587,7 @@ class RouteBackend:
             raw = self._council_binding_error(op, failure)
         if op in {"Council.run", "Council.changed"}:
             return self._council_result(op, route, raw)
-        result = _result(op, raw, args, route)
+        result = _result(op, raw, args, route, getattr(self, "_token", None))
         if op in {"View.close", "View.archive"} and getattr(self, "_views", None):
             from blockether.vis._client import _close_view
 
@@ -1600,11 +1632,8 @@ class RouteBackend:
         if op == "Session.run":
             return await self._aturn_run(route, args)
         if op in {"Session.send", "Session.goal"}:
-            seq = RouteRequest(
-                "GET", "/v1/sessions/:sid/seq", route.path_params, {}, None
-            )
-            cursor = _field(await self._arequest(*seq, timeout), "seq", int)
             result = await self._arequest(*route, timeout)
+            cursor = _field(result, "seq", int)
             return self._turn_handle(route.path_params["sid"], result, cursor, binding)
         if op in {"View.open", "View.attach"}:
             route = self._view_route(op, route, args, binding)
@@ -1655,7 +1684,7 @@ class RouteBackend:
             raw = self._council_binding_error(op, failure)
         if op in {"Council.run", "Council.changed"}:
             return await self._acouncil_result(op, route, raw)
-        result = _result(op, raw, args, route)
+        result = _result(op, raw, args, route, getattr(self, "_token", None))
         if op in {"View.close", "View.archive"} and getattr(self, "_views", None):
             from blockether.vis._client import _aclose_view
 

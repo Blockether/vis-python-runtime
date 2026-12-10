@@ -55,12 +55,10 @@ def gateway():
             return 201, {"id": "session-one"}
         if path == "/v1/sessions/session-one":
             return 200, {"id": "session-one"}
-        if path == "/v1/sessions/session-one/seq":
-            return 200, {"seq": 3}
         if path == "/v1/sessions/session-one/turns" and method == "POST":
             submissions.append(json.loads(body))
-            return 202, {"turn_id": "turn-one", "status": "queued"}
-        if path == "/v1/sessions/session-one/turns/turn-one":
+            return 202, {"turn_id": "turn-one", "status": "queued", "seq": 3}
+        if urlsplit(path).path == "/v1/sessions/session-one/turns/turn-one":
             return 200, result
         if path.startswith("/v1/sessions/session-one/transcript"):
             return 200, b"# SDK session\n", "text/markdown"
@@ -280,10 +278,8 @@ def test_async_recipe_returns_the_end_of_its_turn_or_none_when_quiet(recipe):
             return response
         if path == "/v1/sessions/session-one":
             return 200, {"id": "session-one"}
-        if path == "/v1/sessions/session-one/seq":
-            return 200, {"seq": 3}
         if method == "POST" and path == "/v1/sessions/session-one/turns":
-            return 202, {"turn_id": "turn-one", "status": "queued"}
+            return 202, {"turn_id": "turn-one", "status": "queued", "seq": 3}
         if path.startswith("/v1/events?"):
             return 200, _quiet_events(*bodies.pop(0)), "text/event-stream"
         raise AssertionError(f"Unexpected request: {method} {path}")

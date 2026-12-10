@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any, Unpack
 from blockether.vis._ops import Maker, operation
 
 if TYPE_CHECKING:
-    from blockether.vis import Session
     from blockether.vis._backend._transport import JobEvent, StreamOptions
     from blockether.vis.types import VoiceModel
 
@@ -90,30 +89,14 @@ def model(engine: str | None = None, *, prepare: bool = False) -> VoiceModel:
 
 
 @operation("speech.events", stream=True)
-def events(
-    job_id: str,
-    *,
-    session: Session | str | None = None,
-    **options: Unpack[StreamOptions],
-) -> Iterator[JobEvent]:
-    """Stream synthesis job events.
-
-    In scripts, use the explicit or bound session if there is one. Extensions stream
-    global events and cannot pass a session.
-    """
+def events(job_id: str, **options: Unpack[StreamOptions]) -> Iterator[JobEvent]:
+    """Stream synthesis job events by job ID, even in a session binding."""
     ...
 
 
 @operation("speech.transcription_events", stream=True)
 def transcription_events(
-    job_id: str,
-    *,
-    session: Session | str | None = None,
-    **options: Unpack[StreamOptions],
+    job_id: str, **options: Unpack[StreamOptions]
 ) -> Iterator[JobEvent]:
-    """Stream transcription job events.
-
-    In scripts, use the explicit or bound session if there is one. Extensions stream
-    global events and cannot pass a session.
-    """
+    """Stream transcription job events by job ID, even in a session binding."""
     ...

@@ -79,9 +79,9 @@ def test_setting_dispatch_reads_the_effective_session_value():
     )
     assert request == RouteRequest(
         "GET",
-        "/v1/settings/:id",
-        {"id": "own_setting"},
-        {"scope": "session", "target_id": "current"},
+        "/v1/settings",
+        {},
+        {"scope": "session", "target_id": "current", "ids": "own_setting"},
         None,
     )
 

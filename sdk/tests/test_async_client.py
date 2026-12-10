@@ -360,7 +360,7 @@ def test_async_agent_callbacks_run_in_a_call_binding() -> None:
         if path.endswith("/client-calls/call/result"):
             seen.append(json.loads(body))
             return 200, {}
-        if path.endswith("/turns/turn"):
+        if path.partition("?")[0].endswith("/turns/turn"):
             return 200, {"status": "completed"}
         return _respond(method, path, body)
 

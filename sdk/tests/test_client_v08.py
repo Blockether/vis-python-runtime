@@ -221,10 +221,13 @@ def test_sound_presets_use_the_sound_settings_rows() -> None:
     }
 
     def response(method: str, path: str, body: bytes) -> tuple[Any, ...]:
-        if path == "/v1/settings/sounds?scope=global":
-            return 200, enabled
-        if path == "/v1/settings/sound_presets?scope=global":
-            return 200, presets
+        if (method, path) == ("GET", "/v1/settings?global_ids=sounds%2Csound_presets"):
+            return 200, {
+                "items": {
+                    "sounds": {"setting": enabled},
+                    "sound_presets": {"setting": presets},
+                }
+            }
         if path == "/v1/settings" and method == "POST":
             update = json.loads(body)
             if update["id"] == "sounds":
@@ -282,8 +285,8 @@ def test_pending_input_can_be_cancelled(is_async):
     def respond(method, path, body):
         if answer := compatible(method, path, body):
             return answer
-        if (method, path) == ("GET", "/v1/sessions/s1/views/input"):
-            return 200, {"requests": [request]}
+        if (method, path) == ("GET", "/v1/sessions/s1?include=input_views"):
+            return 200, {"input_views": {"requests": [request]}}
         if (method, path) == ("POST", "/v1/sessions/s1/views/input/actions"):
             assert json.loads(body) == {"action": "cancel"}
             return 200, outcome

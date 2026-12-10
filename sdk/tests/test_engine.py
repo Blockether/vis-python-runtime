@@ -982,7 +982,9 @@ def test_real_council_managed_child_wakes_once(tmp_path, monkeypatch):
         parent = Session.create(title="Managed parent", root=str(work))
         turn = parent.send("Delegate a bounded task")
         assert turn.wait(timeout=30)["status"] == "completed"
-        trace = client.routes.get_session_turn_trace(parent.id, turn.id)
+        trace = client.routes.get_session_turn(
+            parent.id, turn.id, query={"include": "trace"}
+        )["trace"]
         children = [
             line.removeprefix("Fixture child: ")
             for row in trace["iterations"]
@@ -1100,7 +1102,7 @@ def test_shortcuts_omit_optional_nulls_at_the_real_gateway(
             session.delete()
 
 
-def test_attach_and_raw_events_use_protocol_24(tmp_path, monkeypatch, engines):
+def test_attach_and_raw_events_use_protocol_25(tmp_path, monkeypatch, engines):
     with sdk_fixture(tmp_path, monkeypatch, engines=engines) as (
         client,
         work,
@@ -1112,16 +1114,16 @@ def test_attach_and_raw_events_use_protocol_24(tmp_path, monkeypatch, engines):
             handshake["min_client"],
             handshake["min_gateway"],
         ) == (
-            24,
-            24,
-            24,
+            25,
+            25,
+            25,
         )
         old = httpx.get(
             f"{client._backend._url}/v1/attach",
             headers={
                 "Authorization": "Bearer sdk-fixture-token",
-                "X-Vis-Protocol": "23",
-                "X-Vis-Min-Gateway-Protocol": "23",
+                "X-Vis-Protocol": "24",
+                "X-Vis-Min-Gateway-Protocol": "24",
             },
             timeout=30,
         )

@@ -9,7 +9,7 @@ from types import ModuleType
 
 import pytest
 from blockether.vis import activity, extension_package
-from sdk_paths import VIS
+from sdk_paths import VIS, call_example
 
 
 def test_reference_examples_execute_without_host_or_network(monkeypatch, tmp_path):
@@ -28,9 +28,10 @@ def test_reference_examples_execute_without_host_or_network(monkeypatch, tmp_pat
     monkeypatch.setitem(sys.modules, module.__name__, module)
     exec(compile(example, "counter.py", "exec", dont_inherit=True), module.__dict__)
     path = tmp_path / "count"
-    assert module.Counter().read(str(path)).value == 0
-    assert module.Counter().write(str(path), value=8).value == 8
-    assert module.Counter().read(str(path)).value == 8
+    counter = module.Counter()
+    assert call_example(counter.read, str(path)).value == 0
+    assert call_example(counter.write, str(path), value=8).value == 8
+    assert call_example(counter.read, str(path)).value == 8
     assert module.catalog.spec("counter.write").tag == "mutation"
 
 

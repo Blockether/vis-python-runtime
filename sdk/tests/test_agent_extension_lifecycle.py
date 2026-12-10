@@ -130,12 +130,10 @@ def gateway(request):
                 state["results"].setdefault(sid, []).append(json.loads(body))
                 state["pending"][sid] = []
             return 200, {"is_accepted": True}
-        if suffix == ["seq"]:
-            return 200, {"seq": 0}
         if suffix == ["turns"]:
             if state["callback_on_submit"]:
                 queue(state, sid)
-            return 202, {"turn_id": "turn-one", "status": "queued"}
+            return 202, {"turn_id": "turn-one", "status": "queued", "seq": 0}
         if suffix == ["turns", "turn-one"]:
             pending = state["pending"].get(sid, [])
             query = urlsplit(path).query
@@ -186,22 +184,10 @@ def queue(state, sid, name="remember", value="Ada"):
 
 @pytest.mark.parametrize(
     "gateway, requests, answer_bytes",
-    [(False, 106, 3884), (True, 8, 381)],
+    [(False, 106, 3894), (True, 8, 391)],
     indirect=["gateway"],
 )
-def test_owner_wait_request_and_body_counts(
-    gateway, requests, answer_bytes, monkeypatch
-):
-    # Keep the fixture's 50 legacy reads without a five-second test delay.
-    from types import SimpleNamespace
-
-    from blockether.vis._backend import _routes
-
-    monkeypatch.setattr(
-        _routes,
-        "time",
-        SimpleNamespace(sleep=lambda _: None, monotonic=_routes.time.monotonic),
-    )
+def test_owner_wait_request_and_body_counts(gateway, requests, answer_bytes):
     client, state, calls = gateway
     state["hold_reads"] = 49
     state["callback_on_submit"] = True

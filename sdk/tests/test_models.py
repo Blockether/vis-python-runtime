@@ -121,7 +121,14 @@ def session_respond(method, path, raw):
         if bool(body.get("provider")) != bool(body.get("model")):
             return 400, {"error": {"type": "invalid-request"}}
         return 201, {"id": "s1"}
-    if route == "/v1/sessions/s1/model":
+    if (method, path) == ("GET", "/v1/sessions/s1?include=model"):
+        return 200, {
+            "model_settings": {
+                "model": None,
+                "default": {"provider": "alpha", "model": "large"},
+            }
+        }
+    if method == "PATCH" and route == "/v1/sessions/s1/model":
         if any(
             value is not None and not isinstance(value, str)
             for value in (body.get("provider"), body.get("model"))
@@ -170,6 +177,15 @@ def test_session_model_pin_and_fork():
                 Session.create(model="small")
 
 
+def test_session_model_keeps_not_found():
+    with endpoint(session_respond) as (url, _), Client.gateway(url):
+        session = Session.create()
+        session._data["id"] = "missing"
+        with pytest.raises(errors.GatewayError) as error:
+            session.model()
+        assert error.value.status == 404
+
+
 class Answer(BaseModel):
     text: str
 
@@ -186,8 +202,8 @@ def test_session_run_waits_on_the_same_conversation():
             return 200, {"seq": 0}
         if method == "POST" and path.endswith("/turns"):
             sent.append(json.loads(body))
-            return 202, {"turn_id": "t1", "status": "queued"}
-        if path.endswith("/turns/t1"):
+            return 202, {"turn_id": "t1", "status": "queued", "seq": 0}
+        if path.partition("?")[0].endswith("/turns/t1"):
             return 200, {"status": "completed", "content": [], "turn_id": "t1"}
         return 404, {}
 
