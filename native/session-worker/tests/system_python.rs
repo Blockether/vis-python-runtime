@@ -309,6 +309,27 @@ subprocess.run(['echo', 'forbidden'])",
         "{error}"
     );
 
+    // A bound shell verb also lets `subprocess` start processes; unbinding it refuses them again.
+    let shell = json!({"tool": "session.shell", "summary": "Shell", "contract": {"path": ["sh_probe"], "type": "object", "properties": {}}});
+    wire.send(json!({"id": 20, "op": "bind_tools", "add": [shell], "remove": []}));
+    assert_eq!(wire.reply(20)["value"], json!({}));
+    wire.eval(
+        21,
+        "subprocess.run(['echo', 'allowed'], capture_output=True, text=True).stdout",
+    );
+    assert_eq!(wire.reply(21)["value"]["value"], "allowed\n");
+    wire.send(json!({"id": 22, "op": "bind_tools", "add": [], "remove": ["session.shell"]}));
+    assert_eq!(wire.reply(22)["value"], json!({}));
+    wire.eval(23, "import os; os.system('true')");
+    let error = wire.reply(23);
+    assert!(
+        error["value"]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("RuntimeError: vis sandbox: starting a process is refused here"),
+        "{error}"
+    );
+
     wire.eval(17, "await sample.echo(x=17)");
     let late = wire.take();
     assert_eq!(late["call"], "b17");

@@ -372,6 +372,19 @@ impl Session {
                 "The tool names or contracts could not be bound.",
             );
         }
+        let processes = if next.contains("session.shell") {
+            "True"
+        } else {
+            "False"
+        };
+        if bridge
+            .exec(&format!(
+                "__import__('_vis_host').allow_processes({processes})"
+            ))
+            .is_err()
+        {
+            return failure("invalid_binding", "The process policy could not be set.");
+        }
         self.lifecycle.lock().unwrap().bound = next;
         empty()
     }
@@ -451,12 +464,9 @@ impl Session {
             let fallback = prompts["capabilities"]
                 .as_str()
                 .context("No capability prompt.")?;
-            let Some(tools) = facts.get("bound_tools").and_then(Value::as_array) else {
-                return Ok(value(
-                    json!({"core": core, "capabilities": fallback.trim_end()}),
-                ));
-            };
-            let has = |tool: &str| tools.contains(&json!(tool));
+            // Without the bound tool list, assume the default: shell commands on.
+            let tools = facts.get("bound_tools").and_then(Value::as_array);
+            let has = |tool: &str| tools.is_none_or(|tools| tools.contains(&json!(tool)));
             let mut lines = vec![
                 fallback
                     .lines()
@@ -466,7 +476,7 @@ impl Session {
             ];
             let shims: Vec<_> = SHIMS
                 .iter()
-                .filter(|shim| has(&format!("session.{shim}")))
+                .filter(|shim| tools.is_some() && has(&format!("session.{shim}")))
                 .copied()
                 .collect();
             if !shims.is_empty() {
@@ -497,11 +507,11 @@ fn shell_hint(is_bound: bool, is_windows: bool) -> String {
     };
     if is_bound {
         format!(
-            "`subprocess`, `os.system` and `os.popen` cannot start a process here. Use the sandbox `{verb}` verb. `await {verb}(command)` waits up to 30 seconds. It returns the result if the process exits, or a running handle listed in `session[\"shells\"]`. `await {verb}(command, background=True)` returns a running handle: then use `await wait(sh, timeout=seconds)`."
+            "For commands prefer `await {verb}(command)` over `subprocess`; `doc(\"{verb}\")` covers handles."
         )
     } else {
         format!(
-            "Shell commands are off in this sandbox. `{verb}` is not bound, and you cannot use a live handle. `subprocess`, `os.system` and `os.popen` raise an error. Nothing here can start a process. Turn on '{setting}' in the settings dialog."
+            "Shell commands are off: `{verb}` is not bound and `subprocess` raises. Turn on '{setting}' in settings."
         )
     }
 }
@@ -513,7 +523,10 @@ fn shell_hint_keeps_the_platform_verb_and_setting() {
         (false, "bash", "Bash commands"),
         (true, "powershell", "PowerShell commands"),
     ] {
-        assert!(shell_hint(true, is_windows).contains(&format!("`await {verb}(command)`")));
+        let bound = shell_hint(true, is_windows);
+        assert!(bound.contains(&format!("`await {verb}(command)`")));
+        let other = if is_windows { "bash" } else { "powershell" };
+        assert!(!bound.contains(other));
         let disabled = shell_hint(false, is_windows);
         assert!(disabled.starts_with("Shell commands are off"));
         assert!(disabled.contains(&format!("`{verb}` is not bound")));

@@ -239,6 +239,7 @@ class Session:
         host.set_loop = self.set_loop
         host.wait_rpc = self.wait_rpc
         host.wake_rpc = self.wake_rpc
+        host.allow_processes = lambda on: setattr(policy, "processes", on is True)
         host.current_block = lambda: getattr(self.local, "block", None) or None
         host.threads = lambda: {
             "cap": THREAD_CAP,
