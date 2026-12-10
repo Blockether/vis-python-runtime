@@ -66,7 +66,7 @@ def fixture(root, version, extra=None):
         f"# Local fixture\nvis-wheel-fixture=={version} \\\n"
         f"    --hash=sha256:{hashlib.sha256(wheel.read_bytes()).hexdigest()}\n")
     (root / "entry.py").write_text(
-        "import vis_wheel_fixture\ndef version(): return vis_wheel_fixture.VERSION\n")
+        "import vis_wheel_fixture\nasync def version(): return vis_wheel_fixture.VERSION\n")
     return wheel
 
 
@@ -165,7 +165,7 @@ class PrepareTest(unittest.TestCase):
                 root = Path(work)
                 (root / "entry.py").write_text(
                     "def nested():\n    raise ValueError('private-test-value')\n"
-                    "def version():\n    return nested()\n"
+                    "async def version():\n    return nested()\n"
                 )
                 with tempfile.TemporaryFile(mode="w+") as log:
                     with worker(root, {}, root / "peer.sock", package=package, stderr=log) as call:
