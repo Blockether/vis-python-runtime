@@ -2529,6 +2529,7 @@ class ProviderAuthVariant1(TypedDict):
     url: NotRequired[str]
     redirect_uri: NotRequired[str]
     callback_mode: NotRequired[str]
+    purpose: NotRequired[Literal["console"]]
     user_code: NotRequired[str]
     verification_uri: NotRequired[str]
     interval_ms: NotRequired[int]
@@ -2646,6 +2647,7 @@ class ProviderResetOutcome(TypedDict):
 class ProviderStatusStatus(TypedDict):
     auth_state: str
     is_authenticated: bool
+    console: NotRequired[Literal["linked", "available"]]
 
 
 class ProviderStatus(TypedDict):
