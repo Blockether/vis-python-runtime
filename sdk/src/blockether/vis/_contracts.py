@@ -1155,7 +1155,6 @@ def fill_live_node(node: Any) -> Any:
 
 
 _LIVE_ITEMS = {
-    "stats": "stat",
     "steps": "step",
     "lanes": "lane",
     "rows": "row",
@@ -1575,7 +1574,7 @@ def _hand_lines(node: dict[str, Any], *, is_declaration: bool) -> list[str]:
                         preview["node"], is_declaration=is_declaration
                     )
                 ]
-    elif kind in ("stat", "steps", "badge", "list", "chart"):
+    elif kind in ("steps", "badge", "list", "chart"):
         key = live_collection(kind)
         if key and (one := _repeated(_ids(node.get(key)))) is not None:
             lines.append(named_line(f"/{key}", "repeated_item_id", {"id": one}))
@@ -1956,9 +1955,8 @@ def _filled_items(key: str, items: Any) -> Any:
 
 
 def _pruned_selection(node: dict[str, Any]) -> None:
-    """A selection names only the rows of a table, the cards of a canvas or the
-    issues of a board that still exist."""
-    if node.get("type") in ("table", "canvas", "board") and "selected_ids" in node:
+    """A selection names only rows or cards that still exist."""
+    if node.get("type") in ("table", "canvas") and "selected_ids" in node:
         held = node.get(live_collection(node["type"]) or "") or []
         kept = {one.get("id") for one in held}
         node["selected_ids"] = [one for one in node["selected_ids"] if one in kept]
@@ -2175,7 +2173,7 @@ def apply_live_node_op(
             node["threads"] = held
     elif name == "set":
         node.update({k: _filled_items(k, v) for k, v in given.items()})
-        if kind in ("canvas", "board") and given.get("is_selectable") is False:
+        if kind == "canvas" and given.get("is_selectable") is False:
             node.pop("selected_ids", None)
         # A blank detail CLEARS it, like a declaration that leaves the key out.
         if "detail" in given and not str(given["detail"]).strip():

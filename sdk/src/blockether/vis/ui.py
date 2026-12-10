@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import re
-import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from os import PathLike
+from types import EllipsisType
 from typing import (
     Any,
     Final,
@@ -23,12 +23,8 @@ import blockether.vis as _vis
 from blockether.vis._ui_generated import (
     _toggle_option,
     _ui_app,
+    _ui_avatar,
     _ui_badge,
-    _ui_board,
-    _ui_board_column,
-    _ui_board_epic,
-    _ui_board_issue,
-    _ui_board_person,
     _ui_button,
     _ui_canvas,
     _ui_canvas_card,
@@ -49,6 +45,7 @@ from blockether.vis._ui_generated import (
     _ui_diff,
     _ui_diff_preview,
     _ui_divider,
+    _ui_each,
     _ui_flex,
     _ui_grid,
     _ui_heading,
@@ -73,15 +70,16 @@ from blockether.vis._ui_generated import (
     _ui_section,
     _ui_select,
     _ui_shortcut,
+    _ui_skeleton,
     _ui_slider,
     _ui_spinner,
-    _ui_stat,
     _ui_status,
     _ui_steps,
     _ui_table,
     _ui_table_column,
     _ui_table_group,
     _ui_table_row,
+    _ui_tabs,
     _ui_tally,
     _ui_thread,
     _ui_timeline,
@@ -91,7 +89,6 @@ from blockether.vis._ui_runtime import checked_mapping
 from blockether.vis._ui_runtime import field_bound as _ui_bound
 from blockether.vis._ui_runtime import fit_items as _ui_fit
 from blockether.vis._ui_types import (
-    BoardIssueFields,
     CanvasCardFields,
     CanvasItemFields,
     CanvasItemOptions,
@@ -101,8 +98,6 @@ from blockether.vis._wire import JSONInput, JSONValue
 
 __all__ = [
     "Badge",
-    "Board",
-    "BoardIssueFields",
     "Button",
     "Canvas",
     "CanvasCardFields",
@@ -129,7 +124,6 @@ __all__ = [
     "Scene",
     "Section",
     "Spinner",
-    "Stat",
     "Tally",
     "Compare",
     "Status",
@@ -164,7 +158,6 @@ __all__ = [
     "button",
     "status",
     "progress",
-    "stat",
     "tally",
     "compare",
     "steps",
@@ -175,6 +168,10 @@ __all__ = [
     "output",
     "table",
     "app",
+    "avatar",
+    "each",
+    "skeleton",
+    "tabs",
     "diff",
     "image",
     "media",
@@ -182,7 +179,6 @@ __all__ = [
     "thread",
     "scene",
     "canvas",
-    "board",
     "limit",
 ]
 
@@ -195,6 +191,22 @@ def _live_item(item_id: object, spec: Mapping[str, object]) -> dict[str, Any]:
     item: dict[str, object] = {"id": str(item_id)}
     item.update({k: v for k, v in spec.items() if v is not None})
     return item
+
+
+def _node_options(
+    when: JSONInput | EllipsisType,
+    bind: Mapping[str, JSONInput] | None,
+    hint: str | None,
+    display: str | None = None,
+) -> dict[str, JSONInput]:
+    fields: dict[str, JSONInput] = {
+        k: v
+        for k, v in (("bind", bind), ("hint", hint), ("display", display))
+        if v is not None
+    }
+    if when is not ...:
+        fields["when"] = when
+    return fields
 
 
 def _node(type_name: str, name: str, spec: Mapping[str, object]) -> dict[str, Any]:
@@ -234,14 +246,25 @@ def _container(
     node = {"type": kind, "children": list(children)}
     if id is not None:
         node["id"] = str(id)
-    node.update({key: value for key, value in spec.items() if value is not None})
+    node.update(_live_fields(spec))
+    if kind == "each":
+        node["items"] = spec["items"]
     return node
+
+
+def _live_fields(spec: Mapping[str, object]) -> dict[str, Any]:
+    """Keep null expressions but omit absent options."""
+    return {
+        str(k): v
+        for k, v in spec.items()
+        if (v is not ... if k == "when" else v is not None)
+    }
 
 
 def _live_node(
     type_name: str, node_id: object, spec: Mapping[str, object]
 ) -> dict[str, Any]:
-    node = {str(k): v for k, v in spec.items() if v is not None}
+    node = _live_fields(spec)
     node["type"] = type_name
     node["id"] = str(node_id)
     return node
@@ -495,16 +518,6 @@ class _SceneUI:
     mesh: Final = staticmethod(_ui_scene_mesh)
 
 
-class _BoardUI:
-    """Build a board and its columns, people, epics and issues."""
-
-    __call__: Final = staticmethod(_ui_board)
-    column: Final = staticmethod(_ui_board_column)
-    person: Final = staticmethod(_ui_board_person)
-    epic: Final = staticmethod(_ui_board_epic)
-    issue: Final = staticmethod(_ui_board_issue)
-
-
 class _CanvasUI:
     """Build a canvas and its items, arrows, and pictures."""
 
@@ -543,7 +556,6 @@ spinner: Final = _ui_spinner
 button: Final = _ui_button
 status: Final = _ui_status
 progress: Final = _ui_progress
-stat: Final = _ui_stat
 tally: Final = _ui_tally
 compare: Final = _ui_compare
 steps: Final = _ui_steps
@@ -561,7 +573,10 @@ picture: Final[_PictureUI] = _PictureUI()
 thread: Final = _ui_thread
 scene: Final[_SceneUI] = _SceneUI()
 canvas: Final[_CanvasUI] = _CanvasUI()
-board: Final[_BoardUI] = _BoardUI()
+avatar: Final = _ui_avatar
+each: Final = _ui_each
+skeleton: Final = _ui_skeleton
+tabs: Final = _ui_tabs
 limit: Final[_LimitUI] = _LimitUI()
 
 
@@ -590,11 +605,6 @@ class ViewEvent:
     A draft that a person changed in a thread of an app gives `thread_id`. The event
     has no text: read the draft from `state()` of the app. A canvas draft has an
     `item_id`. On Send, each canvas comment has its `item_id` in `comments`.
-    A board `move` gives `item_id`, the `column` and the `index` in that column:
-    the host has moved the issue. A board `edit` gives `values`, the fields that
-    the person set, and `item_id`, or no `item_id` for a new issue; `is_removed`
-    asks to delete the issue. The owner makes the change, for example with
-    `Board.apply(event)`.
     """
 
     type: str
@@ -610,9 +620,6 @@ class ViewEvent:
     item_ids: list[str] | None = None
     thread_id: str | None = None
     item_id: str | None = None
-    column: str | None = None
-    index: int | None = None
-    is_removed: bool | None = None
 
     @classmethod
     def _from_wire(cls, raw: Mapping[str, Any]) -> Self:
@@ -632,9 +639,6 @@ class ViewEvent:
             item_ids=None if item_ids is None else list(item_ids),
             thread_id=raw.get("thread_id"),
             item_id=raw.get("item_id"),
-            column=raw.get("column"),
-            index=raw.get("index"),
-            is_removed=raw.get("is_removed"),
         )
 
 
@@ -662,7 +666,7 @@ class _KeyedNode(Node):
 
     def remove(self: Node, *item_ids: str | Iterable[str]) -> _vis.View:
         """Remove items by id. Give the ids as arguments or as one iterable."""
-        # Stat, Steps and Timeline borrow this method, so `self` can be any node.
+        # Steps and Timeline borrow this method.
         # Ids as arguments or as one iterable, because a caller with a list
         # should not have to spread it.
         ids = (
@@ -829,32 +833,6 @@ class Compare(Node):
             rows=None if rows is None else [dict(one) for one in rows],
             label=label,
         )
-
-
-class Stat(Node):
-    """A node that shows counters. Each counter has an id."""
-
-    def set(
-        self, stat_id: str, value_text: object, label: str, tone: LogTone | None = None
-    ) -> _vis.View:
-        """Add or replace one counter by id. Give the label in each call."""
-        return self._op(
-            "append",
-            stats=[
-                _live_item(
-                    stat_id,
-                    {"value_text": str(value_text), "label": label, "tone": tone},
-                )
-            ],
-        )
-
-    def clear(self) -> _vis.View:
-        """Remove all counters."""
-        return self._op("clear")
-
-    def remove(self, *item_ids: str | Iterable[str]) -> _vis.View:
-        """Remove counters by id. Give the ids as arguments or as one iterable."""
-        return _KeyedNode.remove(self, *item_ids)
 
 
 class Steps(Node):
@@ -1414,164 +1392,6 @@ class Menu(Node):
         return self._op("set", label=label)
 
 
-class Board(_KeyedNode):
-    """Columns of issues that people drag from column to column.
-
-    A person moves an issue: the host moves it and sends a `move` event. A person
-    makes, changes or deletes an issue: the host sends an `edit` event, and the
-    owner changes the board. `apply(event)` does that change.
-    """
-
-    def set(
-        self,
-        *,
-        columns: Iterable[Mapping[str, JSONValue]] | None = None,
-        people: Iterable[Mapping[str, JSONValue]] | None = None,
-        epics: Iterable[Mapping[str, JSONValue]] | None = None,
-        is_editable: bool | None = None,
-        is_selectable: bool | None = None,
-        label: str | None = None,
-        group_by: str | None = None,
-    ) -> _vis.View:
-        """Change the columns, people, epics, rows or controls of the board."""
-        return self._op(
-            "set",
-            columns=None if columns is None else list(columns),
-            people=None if people is None else list(people),
-            epics=None if epics is None else list(epics),
-            is_editable=is_editable,
-            is_selectable=is_selectable,
-            label=label,
-            group_by=group_by,
-        )
-
-    def put(self, *issues: Mapping[str, JSONValue]) -> _vis.View:
-        """Add issues, or replace each issue that has the same ID.
-
-        Build each issue with `vis.ui.board.issue`.
-        """
-        return self._op("append", issues=list(issues))
-
-    def issue(
-        self,
-        issue_id: object,
-        title: object,
-        column: object,
-        **spec: Unpack[BoardIssueFields],
-    ) -> _vis.View:
-        """Add or replace one issue. See `vis.ui.board.issue`."""
-        return self.put(_ui_board_issue(issue_id, title, column, **spec))
-
-    def replace(self, issues: Iterable[Mapping[str, JSONValue]]) -> _vis.View:
-        """Make `issues` all the issues of the board, in their order, in one step."""
-        if isinstance(issues, (str, dict)) or not hasattr(issues, "__iter__"):
-            raise TypeError("replace takes a list of vis.ui.board.issue(...) values")
-        return self._op("replace", issues=[dict(one) for one in issues])
-
-    def select(self, *issue_ids: object) -> _vis.View:
-        """Mark one issue as selected, or none. The board must be selectable."""
-        return self._op("set", selected_ids=[str(one) for one in issue_ids])
-
-    def move(self, issue_id: object, column: object, index: int) -> _vis.View | None:
-        """Put issue `issue_id` at place `index` of `column`, 0 at the top, as a person does."""
-        changed = _board_moved(self.issues, str(issue_id), str(column), int(index))
-        return self.put(*changed) if changed else None
-
-    def apply(self, event: ViewEvent, *, key_prefix: object = None) -> str | None:
-        """Do the change of an `edit` event, and give the ID of the issue.
-
-        A new issue goes to the bottom of its column. With `key_prefix`, it gets
-        the next free key, for example `VIS-13`. A `move` event needs no change:
-        the host moved the issue. Other events give None.
-        """
-        if event.type == "move":
-            return event.item_id
-        if event.type != "edit":
-            return None
-        held = self.issues
-        issue: dict[str, Any]
-        if event.is_removed:
-            if event.item_id is None:
-                raise ValueError("An edit event that removes an issue has no item_id.")
-            self.remove(event.item_id)
-            return event.item_id
-        import uuid
-
-        values = dict(event.values or {})
-        now = int(time.time() * 1000)
-        if event.item_id:
-            issue = dict(held.get(event.item_id) or {"id": event.item_id})
-        else:
-            column = values.get("column")
-            ranks = [
-                one.get("rank", 0)
-                for one in held.values()
-                if one.get("column") == column
-            ]
-            issue = {
-                "id": f"issue-{uuid.uuid4().hex[:12]}",
-                "rank": max(ranks, default=-1) + 1,
-            }
-            if key_prefix:
-                issue["key"] = _board_next_key(held.values(), str(key_prefix))
-        for name, value in values.items():
-            if value is None:
-                issue.pop(name, None)
-            else:
-                issue[name] = value
-        issue["updated_at"] = now
-        self.put(issue)
-        return issue["id"]
-
-    @property
-    def issues(self) -> dict[str, dict[str, Any]]:
-        """The issues of this board as the host holds them, by ID."""
-        held = self._view._node_state(self.node_id).get("issues") or []
-        return {one["id"]: one for one in held}
-
-    @property
-    def columns(self) -> list[dict[str, Any]]:
-        """The columns of this board, in their order."""
-        return list(self._view._node_state(self.node_id).get("columns") or [])
-
-    @property
-    def selected_ids(self) -> list[str]:
-        """The ID of the selected issue, in a list, or an empty list."""
-        return list(self._view._node_state(self.node_id).get("selected_ids") or [])
-
-
-def _board_moved(
-    issues: Mapping[str, dict[str, Any]], issue_id: str, column: str, index: int
-) -> list[dict[str, Any]]:
-    """The issues that change when `issue_id` goes to place `index` of `column`, as
-    the host moves it: each issue of that column gets its place as its rank."""
-    if issue_id not in issues:
-        raise ValueError(f"the board has no issue {issue_id!r}")
-    others = sorted(
-        (
-            one
-            for one in issues.values()
-            if one.get("column") == column and one["id"] != issue_id
-        ),
-        key=lambda one: one.get("rank", 0),
-    )
-    at = min(max(index, 0), len(others))
-    order = others[:at] + [dict(issues[issue_id], column=column)] + others[at:]
-    ranked = [dict(one, rank=rank) for rank, one in enumerate(order)]
-    return [one for one in ranked if one != issues[one["id"]]]
-
-
-def _board_next_key(issues: Iterable[dict[str, Any]], prefix: str) -> str:
-    """The next free key with `prefix`, for example `VIS-13` after `VIS-12`."""
-    numbers = [
-        int(one["key"][len(prefix) + 1 :])
-        for one in issues
-        if str(one.get("key", "")).startswith(prefix + "-")
-        and one["key"][len(prefix) + 1 :].isdigit()
-    ]
-    return f"{prefix}-{max(numbers, default=0) + 1}"
-
-
 _LIVE_NODES = {
     "paragraph": Text,
     "heading": Text,
@@ -1581,7 +1401,6 @@ _LIVE_NODES = {
     "button": Button,
     "status": Status,
     "progress": Progress,
-    "stat": Stat,
     "tally": Tally,
     "compare": Compare,
     "steps": Steps,
@@ -1599,11 +1418,14 @@ _LIVE_NODES = {
     "thread": Thread,
     "scene": Scene,
     "canvas": Canvas,
-    "board": Board,
     "section": Section,
     "collapsible": Section,
     "dialog": Dialog,
     "menu": Menu,
+    "avatar": Text,
+    "each": Section,
+    "skeleton": Node,
+    "tabs": Section,
 }
 # The typed handle of each node type that is not an input. Each input type of the
 # view schema has an `Input` handle. A test compares this table with the schema.
@@ -1633,3 +1455,4 @@ class ViewOptions(TypedDict, total=False):
     is_persistent: bool | None
     agent_note: str | None
     header: Sequence[str] | None
+    state: Mapping[str, JSONInput] | None

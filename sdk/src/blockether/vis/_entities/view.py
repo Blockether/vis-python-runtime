@@ -392,6 +392,8 @@ def _open_options(args: dict[str, Any]) -> None:
     options = args["options"]
     if "shortcuts" in options:
         options["shortcuts"] = _shortcut_payload(options["shortcuts"])
+    if options.get("state") is None:
+        options.pop("state", None)
 
 
 def _operator_action(args: dict[str, Any]) -> None:
@@ -467,6 +469,8 @@ class View(Entity):
         **options: Unpack[ui.ViewOptions],
     ) -> View:
         """Open a view with these nodes and an optional event callback.
+
+        `state` seeds client logic. Each client gets its own copy.
 
         In a package worker, bind `on_event` with `Extension.app_action`.
         A view with validators needs this callback.

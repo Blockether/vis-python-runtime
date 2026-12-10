@@ -851,10 +851,7 @@ def test_a_live_view_outside_is_a_transcript_and_a_readable_state(capsys):
                     is_selectable=True,
                     selected_ids=[],
                 ),
-                vis.ui.stat(
-                    "why",
-                    stats=[{"id": "queued", "label": "Queued", "value_text": "1"}],
-                ),
+                vis.ui.paragraph("why", "Queued"),
                 direction="row",
             ),
             vis.ui.output("tail", label="Output"),
@@ -878,7 +875,7 @@ def test_a_live_view_outside_is_a_transcript_and_a_readable_state(capsys):
         assert nodes["tail"]["lines"] == ["cloning", "compiling"]
         assert nodes["now"]["text"] == "Building"
         # A row is a node of its own in the state the host holds, and the ops
-        # above reached the table and the counter INSIDE it by id alone.
+        # above reached the table INSIDE it by id alone.
         arranged = state["nodes"][1]
         assert arranged["type"] == "flex"
         assert arranged["direction"] == "row"

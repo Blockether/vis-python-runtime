@@ -70,6 +70,14 @@ def test_a_view_record_takes_each_field_that_its_schema_allows():
         assert set(allowed) <= {field.name for field in fields(value)}, name
 
 
+def test_live_view_record_keeps_the_initial_state():
+    sample = {**fixtures()["live"], "state": {"ready": False}}
+    view = record("live", sample)
+    assert view.to_wire() == sample
+    with pytest.raises(TypeError):
+        view.state["ready"] = True
+
+
 def test_live_app_header_ids_roundtrip_as_immutable_metadata():
     sample = {
         **fixtures()["live"],

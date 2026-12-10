@@ -1206,27 +1206,6 @@ def _input_types() -> set[str]:
     return _contracts.input_types()
 
 
-def _board_moved(
-    issues: Mapping[str, dict[str, Any]], issue_id: str, column: str, index: int
-) -> list[dict[str, Any]]:
-    """The issues that change when `issue_id` goes to place `index` of `column`, as
-    the host moves it: each issue of that column gets its place as its rank."""
-    if issue_id not in issues:
-        raise ValueError(f"the board has no issue {issue_id!r}")
-    others = sorted(
-        (
-            one
-            for one in issues.values()
-            if one.get("column") == column and one["id"] != issue_id
-        ),
-        key=lambda one: one.get("rank", 0),
-    )
-    at = min(max(index, 0), len(others))
-    order = others[:at] + [dict(issues[issue_id], column=column)] + others[at:]
-    ranked = [dict(one, rank=rank) for rank, one in enumerate(order)]
-    return [one for one in ranked if one != issues[one["id"]]]
-
-
 def _view_watch_batch(
     envelope: dict[str, Any], read: Callable[[dict[str, JSONValue]], dict[str, Any]]
 ) -> _gateway_types.ViewWatchAwaitBatchReply:
@@ -1638,8 +1617,6 @@ class LiveRecorder:
                 "activate": self.activate,
                 "change": self.change,
                 "select": self.select,
-                "move": self.move,
-                "edit": self.edit,
                 "shortcut": self.press_shortcut if app else None,
                 "submit": self.submit,
                 "draft": self._draft if app else None,
@@ -2269,85 +2246,6 @@ class LiveRecorder:
             if not answer.get("error"):
                 self._event("select", node_id, item_ids=ids)
             return answer
-
-    def _board_refusal(
-        self, node_id: str, item_id: str | None, column: str | None = None
-    ) -> str | None:
-        """Why the board `node_id` refuses a move or an edit, as the host says it, or None."""
-        node = next(
-            (
-                one
-                for one in self._nodes(self._open_view().get("nodes"))
-                if one.get("id") == node_id
-            ),
-            None,
-        )
-        if node is None:
-            return "unknown_node"
-        if node.get("type") != "board":
-            return "not_board"
-        if not node.get("is_editable"):
-            return "not_editable"
-        if item_id is not None and item_id not in {
-            one["id"] for one in node.get("issues") or []
-        }:
-            return "unknown_item"
-        if column is not None and column not in {
-            one["id"] for one in node.get("columns") or []
-        }:
-            return "unknown_column"
-        return None
-
-    def move(
-        self, node_id: object, item_id: object, column: object, index: int
-    ) -> dict[str, Any]:
-        """Simulate a person moving a board issue, as the host does.
-
-        An accepted move changes the ranks of the column and queues a `move` event.
-        """
-        node_id, item_id, column = str(node_id), str(item_id), str(column)
-        with self._condition:
-            if reason := self._board_refusal(node_id, item_id, column):
-                return {"is_accepted": False, "reason": reason}
-            issues = {one["id"]: one for one in self.node(node_id).get("issues") or []}
-            changed = _board_moved(issues, item_id, column, int(index))
-            if changed:
-                answer = self._patch_ops(
-                    [{"op": "append", "node_id": node_id, "issues": changed}]
-                )
-                if answer.get("error"):
-                    return answer
-            self._event(
-                "move", node_id, item_id=item_id, column=column, index=int(index)
-            )
-            return {"is_accepted": True}
-
-    def edit(
-        self,
-        node_id: object,
-        values: Mapping[str, JSONValue],
-        item_id: object = None,
-        is_removed: bool = False,
-    ) -> dict[str, Any]:
-        """Simulate a person making, changing or deleting a board issue.
-
-        The host changes nothing: an accepted edit queues an `edit` event for the owner.
-        """
-        node_id = str(node_id)
-        item_id = None if item_id is None else str(item_id)
-        if reason := self._board_refusal(node_id, item_id):
-            return {"is_accepted": False, "reason": reason}
-        if item_id is None and (
-            is_removed or "title" not in values or "column" not in values
-        ):
-            return {"is_accepted": False, "reason": "missing_values"}
-        payload: dict[str, Any] = {"values": dict(values)}
-        if item_id is not None:
-            payload["item_id"] = item_id
-        if is_removed:
-            payload["is_removed"] = True
-        self._event("edit", node_id, **payload)
-        return {"is_accepted": True}
 
     def close(
         self, reason: object = "interrupted", **ending: JSONValue

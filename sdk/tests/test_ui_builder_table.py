@@ -17,7 +17,6 @@ PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kc
 
 # Give valid items to builders that also check their children.
 ITEMS = {
-    "vis.ui.board": {"id": "todo", "title": "To do"},
     "vis.ui.canvas": {"id": "card", "title": "Card"},
     "vis.ui.table": {"id": "column", "label": "Column"},
     "vis.ui.timeline": {"id": "lane", "label": "Lane", "start": 0, "tone": "ok"},
@@ -64,7 +63,7 @@ def _sample(field, path) -> Any:
 
 def test_builder_paths_are_unique():
     paths = [row["name"] for row in _rows()]
-    assert len(set(paths)) == len(paths) == 65
+    assert len(set(paths)) == len(paths) == 63
 
 
 def test_python_note_paths_name_builders():
@@ -91,7 +90,6 @@ def test_generated_builders_can_load_before_ui():
 
 def test_shared_types_keep_their_public_identity():
     for cls in (
-        ui.BoardIssueFields,
         ui.CanvasItemFields,
         ui.CanvasItemOptions,
         ui.CanvasValue,
@@ -137,6 +135,8 @@ def test_python_builder_matches_view_schema(row):
     primary = "q" if path == "vis.ui.app.shortcut" else "n1"
     args: list[Any] = [primary]
     kwargs = {}
+    if path == "vis.ui.each":
+        args.extend([[], "/id"])
     primary_field = next(iter(row.get("copy_id", [])), row.get("primary", "id"))
     expected = {primary_field: primary, **row.get("fixed", {})}
     picture = path in {"vis.ui.image", "vis.ui.picture", "vis.ui.canvas.picture"}
@@ -167,13 +167,19 @@ def test_python_builder_matches_view_schema(row):
             value = base64.b64decode(PNG)
         else:
             expected["url" if key == "source" else key] = expected_value
-        match field.get("python"):
+        parameter = signature.parameters.get(key)
+        is_spread = parameter is not None and parameter.kind is parameter.VAR_POSITIONAL
+        match field.get("python") or ("spread" if is_spread else None):
             case "keyword":
                 kwargs[key] = value
             case "spread":
                 args.extend(value)
             case _:
                 args.append(value)
+    if "type" in row:
+        logic = {"when": False, "bind": {"label": "bound"}, "hint": "Help"}
+        kwargs.update(logic)
+        expected.update(logic)
     actual = build(*args, **kwargs)
     assert isinstance(actual, dict)
     assert {key: actual[key] for key in expected} == expected

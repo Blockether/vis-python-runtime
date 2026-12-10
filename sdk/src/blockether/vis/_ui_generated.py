@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from types import EllipsisType
 from typing import Any, Literal, Unpack
 
 import blockether.vis as _vis
 from blockether.vis import _ui_runtime as _ops
 from blockether.vis._ui_types import (
-    BoardIssueFields,
     CanvasCardFields,
     CanvasItemOptions,
     CanvasValue,
@@ -30,6 +30,7 @@ def _ui_app(
     settings_name: object = None,
     scope: str | None = None,
     is_persistent: bool | None = None,
+    state: Mapping[str, JSONInput] | None = None,
     **options: JSONValue,
 ) -> dict[str, Any]:
     """Build a declaration for a live app that stays in the session.
@@ -89,6 +90,8 @@ def _ui_app(
         "live_view",
         "global",
     )
+    if state is not None:
+        request["state"] = dict(state)
     return request
 
 
@@ -109,9 +112,38 @@ def _ui_shortcut(
     return _vis.ui._checked_shortcut(key, action, node_id=node_id, label=label)
 
 
+def _ui_avatar(
+    node_id: object,
+    text: object,
+    *,
+    tone: str | None = None,
+    size: str | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+) -> dict[str, Any]:
+    """Show a person or agent as a round mark with initials. `text` is the full name."""
+    return _vis.ui._live_node(
+        "avatar",
+        node_id,
+        {
+            "text": str(text),
+            "tone": tone,
+            "size": size,
+            "when": when,
+            "bind": bind,
+            "hint": hint,
+        },
+    )
+
+
 def _ui_badge(
     node_id: object,
     badges: Sequence[Mapping[str, JSONValue]] | None = None,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """Build a row of short labels. Each badge has an `id` and `label`, and can have
@@ -120,105 +152,17 @@ def _ui_badge(
 
     For each badge, give a dict such as `{'id': 'beta', 'label': 'Beta'}`.
     """
-    return _vis.ui._live_node("badge", node_id, dict(spec, badges=badges))
-
-
-def _ui_board(
-    node_id: object,
-    columns: Iterable[Mapping[str, JSONValue]],
-    issues: Iterable[Mapping[str, JSONValue]] | None = None,
-    *,
-    people: Iterable[Mapping[str, JSONValue]] | None = None,
-    epics: Iterable[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """Build a board with columns of issues that people can move, open, and change.
-
-    Build `columns` with `vis.ui.board.column`, `issues` with
-    `vis.ui.board.issue`, `people` with `vis.ui.board.person`, and `epics` with
-    `vis.ui.board.epic`. If `is_editable` is true, people can move, create,
-    change, and delete issues. If `is_selectable` is true, a person can select one
-    issue. Set `group_by` to `assignee`, `epic`, or `priority` to put the issues
-    in rows. The board shows all the issues it gets. Filter them in the app.
-
-    Use `is_editable=True` to permit edits and `is_selectable=True` to permit
-    selection.
-    """
     return _vis.ui._live_node(
-        "board",
+        "badge",
         node_id,
         dict(
             spec,
-            columns=list(columns),
-            issues=list(issues or []),
-            people=None if people is None else list(people),
-            epics=None if epics is None else list(epics),
+            badges=badges,
+            when=when,
+            bind=bind,
+            hint=hint,
         ),
     )
-
-
-def _ui_board_column(
-    column_id: object,
-    title: object,
-    *,
-    tone: str | None = None,
-    limit: int | None = None,
-    is_done: bool | None = None,
-) -> dict[str, Any]:
-    """Build one column of a board. `limit` marks a column that holds too many
-    issues. If `is_done` is true, the issues in the column are marked as done.
-
-    Use `is_done=True` to mark the issues in the column as done.
-    """
-    return _vis.ui._live_item(
-        column_id,
-        {"title": str(title), "tone": tone, "limit": limit, "is_done": is_done},
-    )
-
-
-def _ui_board_epic(
-    epic_id: object,
-    title: object,
-    *,
-    color: str | None = None,
-) -> dict[str, Any]:
-    """One epic that an issue can name as its `epic`. `color` is #rrggbb."""
-    return _vis.ui._live_item(epic_id, {"title": str(title), "color": color})
-
-
-def _ui_board_issue(
-    issue_id: object,
-    title: object,
-    column: object,
-    **spec: Unpack[BoardIssueFields],
-) -> dict[str, Any]:
-    """One issue in `column`.
-
-    Optional fields: `key` (for example VIS-12), `rank`, `kind` (task, story, bug,
-    epic or subtask), `priority` (highest to lowest), `assignee`, `epic`,
-    `points`, `labels`, `text` (Markdown), `due` (YYYY-MM-DD), `is_flagged`,
-    `subtasks_done`, `subtasks_total` and `updated_at`.
-    """
-    if (labels := spec.get("labels")) is not None:
-        spec["labels"] = [str(one) for one in labels]
-    return _vis.ui._live_item(
-        issue_id,
-        dict(
-            spec,
-            title=str(title),
-            column=str(column),
-        ),
-    )
-
-
-def _ui_board_person(
-    person_id: object,
-    name: object,
-    *,
-    color: str | None = None,
-) -> dict[str, Any]:
-    """One person that an issue can name as its `assignee`. `color` is #rrggbb."""
-    return _vis.ui._live_item(person_id, {"name": str(name), "color": color})
 
 
 def _ui_button(
@@ -227,6 +171,10 @@ def _ui_button(
     *,
     is_disabled: bool = False,
     variant: str | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+    on: Sequence[Mapping[str, JSONInput]] | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """Build a button for an operator action. Accepted presses increment `clicks` in
@@ -249,6 +197,10 @@ def _ui_button(
             label=str(label),
             is_disabled=is_disabled,
             variant=variant,
+            when=when,
+            bind=bind,
+            hint=hint,
+            on=None if on is None else list(on),
         ),
     )
 
@@ -258,6 +210,9 @@ def _ui_canvas(
     cards: Iterable[Mapping[str, JSONValue]] | None = None,
     *,
     threads: Iterable[Mapping[str, JSONValue]] | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """A board of items with arrows that a person can pan and zoom.
@@ -280,6 +235,9 @@ def _ui_canvas(
             threads=None
             if threads is None
             else _vis.ui._canvas_list(threads, "threads"),
+            when=when,
+            bind=bind,
+            hint=hint,
         ),
     )
 
@@ -377,7 +335,15 @@ def _ui_canvas_text(
     return _vis.ui._ui_canvas_card(item_id, title, kind="text", **spec)
 
 
-def _ui_card(node_id: str, title: str, **spec: JSONInput) -> dict[str, Any]:
+def _ui_card(
+    node_id: str,
+    title: str,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+    **spec: JSONInput,
+) -> dict[str, Any]:
     """Build a titled card with optional `text`, `tone`, and one `meta` line. If
     `is_selectable` is true, the person can activate the card like a button. The
     live node tracks the number of activations in `clicks`. `reveals` names an app
@@ -386,7 +352,17 @@ def _ui_card(node_id: str, title: str, **spec: JSONInput) -> dict[str, Any]:
     Use `is_selectable=True` to permit activation. Read `view[node_id].clicks` to
     count activations. Use `reveals="key"` to show another app.
     """
-    return _vis.ui._live_node("card", node_id, dict(spec, title=str(title)))
+    return _vis.ui._live_node(
+        "card",
+        node_id,
+        dict(
+            spec,
+            title=str(title),
+            when=when,
+            bind=bind,
+            hint=hint,
+        ),
+    )
 
 
 def _ui_chart(
@@ -395,6 +371,9 @@ def _ui_chart(
     *,
     kind: str | None = None,
     categories: Iterable[str] | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """Show numbers as bars or lines. `kind` is `bar` (the default) or `line`. Each
@@ -414,17 +393,28 @@ def _ui_chart(
             series=series,
             kind=kind,
             categories=None if categories is None else list(categories),
+            when=when,
+            bind=bind,
+            hint=hint,
         ),
     )
 
 
-def _ui_checkbox(name: str, **spec: object) -> dict[str, Any]:
+def _ui_checkbox(
+    name: str,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+    **spec: object,
+) -> dict[str, Any]:
     """Return a checkbox field. The answer is true or false.
 
     In Vis, if `is_required` is true, the box must be ticked.
 
     The answer is a `bool`. Use `is_required=True` to require a tick in Vis.
     """
+    spec.update(_vis.ui._node_options(when, bind, hint))
     return _vis.ui._node("checkbox", name, spec)
 
 
@@ -435,6 +425,9 @@ def _ui_code(
     language: str | None = None,
     start_line: int | None = None,
     marks: Sequence[int] | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """Literal code. Whitespace is kept, and content is never executed.
@@ -451,6 +444,9 @@ def _ui_code(
             language=language,
             start_line=start_line,
             marks=None if marks is None else list(marks),
+            when=when,
+            bind=bind,
+            hint=hint,
         ),
     )
 
@@ -463,6 +459,9 @@ def _ui_collapsible(
     description: str | None = None,
     icon: str | None = None,
     is_growing: bool | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
 ) -> dict[str, Any]:
     """A part of the view that a person opens and closes with its label.
 
@@ -477,12 +476,19 @@ def _ui_collapsible(
         description=description,
         icon=_vis.ui._command_icon(icon),
         is_growing=is_growing,
+        when=when,
+        bind=bind,
+        hint=hint,
     )
 
 
 def _ui_compare(
     node_id: object,
     rows: Sequence[Mapping[str, JSONValue]] | None = None,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """Return labelled values one under the other, such as expected and actual
@@ -491,12 +497,26 @@ def _ui_compare(
     Give each row a `label` and a `text`, and optionally a `tone` and a
     `language`.
     """
-    return _vis.ui._live_node("compare", node_id, dict(spec, rows=rows))
+    return _vis.ui._live_node(
+        "compare",
+        node_id,
+        dict(
+            spec,
+            rows=rows,
+            when=when,
+            bind=bind,
+            hint=hint,
+        ),
+    )
 
 
 def _ui_datetime(
     name: str,
     mode: Literal["date", "time", "datetime"] | None = None,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: object,
 ) -> dict[str, Any]:
     """Return a date, time or date-and-time field. The answer is text or null.
@@ -509,6 +529,7 @@ def _ui_datetime(
     """
     if mode is not None:
         spec["mode"] = mode
+    spec.update(_vis.ui._node_options(when, bind, hint))
     return _vis.ui._node("datetime", name, spec)
 
 
@@ -519,6 +540,10 @@ def _ui_dialog(
     is_open: bool = False,
     description: str | None = None,
     is_growing: bool | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+    side: Literal["center", "left", "right", "bottom"] | None = None,
 ) -> dict[str, Any]:
     """Build a dialog with a `title`. While the dialog is open, it shows its children
     over the view. Change `is_open` to open or close it. When a person closes it,
@@ -535,6 +560,10 @@ def _ui_dialog(
         is_open=is_open,
         description=description,
         is_growing=is_growing,
+        when=when,
+        bind=bind,
+        hint=hint,
+        side=side,
     )
 
 
@@ -546,6 +575,9 @@ def _ui_diff(
     new_revision: str | None = None,
     children: Iterable[Mapping[str, object]] | None = None,
     previews: Iterable[Mapping[str, JSONValue]] | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """A unified diff that people review line by line in an app.
@@ -567,6 +599,9 @@ def _ui_diff(
             new_revision=new_revision,
             children=None if children is None else list(children),
             previews=None if previews is None else list(previews),
+            when=when,
+            bind=bind,
+            hint=hint,
         ),
     )
 
@@ -579,9 +614,49 @@ def _ui_diff_preview(path: object, node: Mapping[str, JSONValue]) -> dict[str, A
     return {"path": str(path), "node": node}
 
 
-def _ui_divider(node_id: object, *, is_growing: bool | None = None) -> dict[str, Any]:
+def _ui_divider(
+    node_id: object,
+    *,
+    is_growing: bool | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+) -> dict[str, Any]:
     """A horizontal rule. In a menu, it separates commands."""
-    return _vis.ui._live_node("divider", node_id, {"is_growing": is_growing})
+    return _vis.ui._live_node(
+        "divider",
+        node_id,
+        {"is_growing": is_growing, "when": when, "bind": bind, "hint": hint},
+    )
+
+
+def _ui_each(
+    node_id: object,
+    items: JSONInput,
+    key: str,
+    *children: Mapping[str, object],
+    empty: str | None = None,
+    is_growing: bool | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+) -> dict[str, Any]:
+    """Repeat the children for each item of an expression's list. `key` is a path
+    into each item, like `/id`, that names the item. In the children, `$item`
+    reads the item and `$index` its place. `empty` shows when the list is empty.
+    """
+    return _vis.ui._container(
+        "each",
+        children,
+        id=node_id,
+        items=items,
+        key=key,
+        empty=empty,
+        is_growing=is_growing,
+        when=when,
+        bind=bind,
+        hint=hint,
+    )
 
 
 def _ui_flex(
@@ -593,6 +668,9 @@ def _ui_flex(
     align: str | None = None,
     justify: str | None = None,
     is_growing: bool | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
 ) -> dict[str, Any]:
     """Lay out children in a row or a column. A leading string names this layout.
 
@@ -613,6 +691,9 @@ def _ui_flex(
         align=align,
         justify=justify,
         is_growing=is_growing,
+        when=when,
+        bind=bind,
+        hint=hint,
     )
 
 
@@ -623,6 +704,9 @@ def _ui_grid(
     min_width: int | None = None,
     gap: int | None = None,
     is_growing: bool | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
 ) -> dict[str, Any]:
     """Lay out children in equal columns. A leading string names this layout.
 
@@ -637,6 +721,9 @@ def _ui_grid(
         min_width=min_width,
         gap=gap,
         is_growing=is_growing,
+        when=when,
+        bind=bind,
+        hint=hint,
     )
 
 
@@ -645,6 +732,9 @@ def _ui_heading(
     live_text: str | None = None,
     *,
     is_growing: bool | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """Build a heading for a form or a live view. A live heading has an `id` and
@@ -652,7 +742,9 @@ def _ui_heading(
 
     For a live heading, use `heading(id, text, level=2)`.
     """
-    growth = {} if is_growing is None else {"is_growing": is_growing}
+    growth = _vis.ui._node_options(when, bind, hint)
+    if is_growing is not None:
+        growth["is_growing"] = is_growing
     if live_text is not None:
         return _vis.ui._live_node(
             "heading",
@@ -673,6 +765,9 @@ def _ui_image(
     before: _MediaInput | Mapping[str, JSONValue] | None = None,
     media_type: str | None = None,
     is_growing: bool | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
 ) -> dict[str, Any]:
     """Build a picture in an app from bytes or a file path. `alt` says what it shows
     for a person who cannot see it. Set `before` to bytes, a file path, or a
@@ -689,20 +784,42 @@ def _ui_image(
     return _vis.ui._live_node(
         "image",
         node_id,
-        {**fields, "alt": alt, "label": label, "is_growing": is_growing},
+        {
+            **fields,
+            "alt": alt,
+            "label": label,
+            "is_growing": is_growing,
+            "when": when,
+            "bind": bind,
+            "hint": hint,
+        },
     )
 
 
 def _ui_link(
     node_id: object,
     links: Sequence[Mapping[str, JSONValue]] | None = None,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """Return a link node. Each link has an `id`, a `label` and a `target`.
 
     Use `target_kind` to mark a path or an attachment.
     """
-    return _vis.ui._live_node("link", node_id, dict(spec, links=links))
+    return _vis.ui._live_node(
+        "link",
+        node_id,
+        dict(
+            spec,
+            links=links,
+            when=when,
+            bind=bind,
+            hint=hint,
+        ),
+    )
 
 
 def _ui_listing(
@@ -710,6 +827,9 @@ def _ui_listing(
     items: Sequence[Mapping[str, JSONValue]] | None = None,
     *,
     is_ordered: bool = False,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """Build a list. Each item has an `id` and `text`, and can have a `detail` and
@@ -727,6 +847,9 @@ def _ui_listing(
             spec,
             items=items,
             is_ordered=bool(is_ordered),
+            when=when,
+            bind=bind,
+            hint=hint,
         ),
     )
 
@@ -741,6 +864,9 @@ def _ui_media(
     before: _MediaInput | None = None,
     media_type: str | None = None,
     is_growing: bool | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
 ) -> dict[str, Any]:
     """A sound or a video in an app, from bytes, a file path or a web address.
 
@@ -758,7 +884,15 @@ def _ui_media(
     return _vis.ui._live_node(
         "media",
         node_id,
-        {**fields, "alt": alt, "label": label, "is_growing": is_growing},
+        {
+            **fields,
+            "alt": alt,
+            "label": label,
+            "is_growing": is_growing,
+            "when": when,
+            "bind": bind,
+            "hint": hint,
+        },
     )
 
 
@@ -768,6 +902,9 @@ def _ui_menu(
     *items: Mapping[str, object],
     icon: str | None = None,
     is_growing: bool | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
 ) -> dict[str, Any]:
     """Open a list of buttons, submenus and dividers.
 
@@ -781,20 +918,38 @@ def _ui_menu(
         label=str(label),
         icon=_vis.ui._command_icon(icon),
         is_growing=is_growing,
+        when=when,
+        bind=bind,
+        hint=hint,
     )
 
 
-def _ui_multiline(name: str, **spec: object) -> dict[str, Any]:
+def _ui_multiline(
+    name: str,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+    **spec: object,
+) -> dict[str, Any]:
     """Return a multiline text field. A text answer keeps its newlines.
 
     An optional field without a value can give null.
 
     An optional field without a value can give `None`.
     """
+    spec.update(_vis.ui._node_options(when, bind, hint))
     return _vis.ui._node("multiline", name, spec)
 
 
-def _ui_otp(name: str, **spec: object) -> dict[str, Any]:
+def _ui_otp(
+    name: str,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+    **spec: object,
+) -> dict[str, Any]:
     """Build a one-time code field. In Vis, a nonblank answer is a `vis-secret:`
     handle.
 
@@ -804,10 +959,18 @@ def _ui_otp(name: str, **spec: object) -> dict[str, Any]:
 
     An optional code can give `None`.
     """
+    spec.update(_vis.ui._node_options(when, bind, hint))
     return _vis.ui._node("otp", name, spec)
 
 
-def _ui_output(node_id: object, **spec: JSONInput) -> dict[str, Any]:
+def _ui_output(
+    node_id: object,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+    **spec: JSONInput,
+) -> dict[str, Any]:
     """Build durable output that can open and close independently. It starts closed
     by default. Set `default_expanded` to true to open the active log at first.
     Updates keep the local choice. A completed receipt starts closed. Hiding the
@@ -821,7 +984,16 @@ def _ui_output(node_id: object, **spec: JSONInput) -> dict[str, Any]:
     Use `default_expanded=True` to open an active log at first. Use `write(...,
     tone="warn")` to style complete lines with a `LogTone`.
     """
-    return _vis.ui._live_node("log", node_id, spec)
+    return _vis.ui._live_node(
+        "log",
+        node_id,
+        dict(
+            spec,
+            when=when,
+            bind=bind,
+            hint=hint,
+        ),
+    )
 
 
 def _ui_paragraph(
@@ -829,6 +1001,9 @@ def _ui_paragraph(
     live_text: str | None = None,
     *,
     is_growing: bool | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """Build Markdown prose for a form or a live view. A live paragraph has an `id`
@@ -836,7 +1011,9 @@ def _ui_paragraph(
 
     For a live paragraph, use `paragraph(id, text)`.
     """
-    growth = {} if is_growing is None else {"is_growing": is_growing}
+    growth = _vis.ui._node_options(when, bind, hint)
+    if is_growing is not None:
+        growth["is_growing"] = is_growing
     if live_text is not None:
         return _vis.ui._live_node(
             "paragraph", text, dict(spec, **growth, text=str(live_text))
@@ -846,7 +1023,14 @@ def _ui_paragraph(
     return {"type": "paragraph", "text": str(text), **growth}
 
 
-def _ui_password(name: str, **spec: object) -> dict[str, Any]:
+def _ui_password(
+    name: str,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+    **spec: object,
+) -> dict[str, Any]:
     """Return a masked password field. A nonblank answer is a `vis-secret:` handle.
 
     `reveal` the handle on the trusted side, and never log it. An optional field
@@ -854,6 +1038,7 @@ def _ui_password(name: str, **spec: object) -> dict[str, Any]:
 
     An optional field without a value can give `None`.
     """
+    spec.update(_vis.ui._node_options(when, bind, hint))
     return _vis.ui._node("password", name, spec)
 
 
@@ -885,21 +1070,45 @@ def _ui_picture_type(
     return _ops.probe_media("picture", data)
 
 
-def _ui_plaintext(name: str, **spec: object) -> dict[str, Any]:
+def _ui_plaintext(
+    name: str,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+    **spec: object,
+) -> dict[str, Any]:
     """Return a single-line text field. The answer is text or null.
 
     The answer is a `str` or `None`.
     """
     _vis.ui._command_icon(spec.get("icon"))
+    spec.update(_vis.ui._node_options(when, bind, hint))
     return _vis.ui._node("plaintext", name, spec)
 
 
-def _ui_progress(node_id: object, **spec: JSONInput) -> dict[str, Any]:
+def _ui_progress(
+    node_id: object,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+    **spec: JSONInput,
+) -> dict[str, Any]:
     """Build a progress bar. Give `value` from 0 to 1, or `done` and `total`.
 
     Without them, the bar is indeterminate.
     """
-    return _vis.ui._live_node("progress", node_id, spec)
+    return _vis.ui._live_node(
+        "progress",
+        node_id,
+        dict(
+            spec,
+            when=when,
+            bind=bind,
+            hint=hint,
+        ),
+    )
 
 
 def _ui_scene(
@@ -909,6 +1118,9 @@ def _ui_scene(
     *,
     objects: Iterable[Mapping[str, JSONValue]] | None = None,
     meshes: Iterable[Mapping[str, JSONValue]] | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """A 3D world in an app. Send shapes, places and colours, never code.
@@ -929,6 +1141,9 @@ def _ui_scene(
             height=height,
             objects=list(objects or []),
             meshes=list(meshes or []),
+            when=when,
+            bind=bind,
+            hint=hint,
         ),
     )
 
@@ -971,6 +1186,9 @@ def _ui_section(
     description: str | None = None,
     icon: str | None = None,
     is_growing: bool | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
 ) -> dict[str, Any]:
     """Frame children with an optional label, description and icon.
 
@@ -984,6 +1202,9 @@ def _ui_section(
         description=description,
         icon=_vis.ui._command_icon(icon),
         is_growing=is_growing,
+        when=when,
+        bind=bind,
+        hint=hint,
     )
 
 
@@ -992,6 +1213,10 @@ def _ui_select(
     options: Iterable[str | Mapping[str, JSONValue]],
     *,
     is_multiple: bool = False,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+    display: Literal["menu", "radio"] | None = None,
     **spec: object,
 ) -> dict[str, Any]:
     """Build a select field for one or more option values. The answer is one option
@@ -1003,6 +1228,7 @@ def _ui_select(
     spec["options"] = list(options)
     if is_multiple is not False:
         spec["is_multiple"] = is_multiple
+    spec.update(_vis.ui._node_options(when, bind, hint, display))
     return _vis.ui._node("select", name, spec)
 
 
@@ -1015,13 +1241,40 @@ def _ui_option(value: str, label: str | None = None) -> dict[str, Any]:
     return {"value": value} if label is None else {"value": value, "label": label}
 
 
-def _ui_slider(name: str, **spec: object) -> dict[str, Any]:
+def _ui_skeleton(
+    node_id: object,
+    *,
+    lines: int = 3,
+    variant: Literal["text", "block"] = "text",
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+) -> dict[str, Any]:
+    """Show a placeholder while content loads: `lines` gray text lines (3 by
+    default), or one `block`.
+    """
+    return _vis.ui._live_node(
+        "skeleton",
+        node_id,
+        {"lines": lines, "variant": variant, "when": when, "bind": bind, "hint": hint},
+    )
+
+
+def _ui_slider(
+    name: str,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+    **spec: object,
+) -> dict[str, Any]:
     """Build a slider field with a numeric answer. Set `min`, `max`, and `step` to
     change the defaults of 0, 100, and 1. The wire type is `range`. Outside Vis
     the answer can be null.
 
     Outside Vis, the answer can be `None`.
     """
+    spec.update(_vis.ui._node_options(when, bind, hint))
     return _vis.ui._node("range", name, spec)
 
 
@@ -1031,6 +1284,9 @@ def _ui_spinner(
     *,
     variant: str = "braille",
     is_active: bool = True,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """A braille, dots, line or pulse indicator. Receipts never animate."""
@@ -1042,36 +1298,46 @@ def _ui_spinner(
             text=str(text),
             variant=variant,
             is_active=is_active,
+            when=when,
+            bind=bind,
+            hint=hint,
         ),
     )
-
-
-def _ui_stat(
-    node_id: object,
-    stats: Sequence[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """Return a node that shows counters. Give each counter an `id`, a `label` and a
-    `value_text`.
-    """
-    return _vis.ui._live_node("stat", node_id, dict(spec, stats=stats))
 
 
 def _ui_status(
     node_id: object,
     text: str | None = None,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """Return a status node: one line that tells what happens now.
 
     Options: `text`, `tone`, `detail` and `label`.
     """
-    return _vis.ui._live_node("status", node_id, dict(spec, text=text))
+    return _vis.ui._live_node(
+        "status",
+        node_id,
+        dict(
+            spec,
+            text=text,
+            when=when,
+            bind=bind,
+            hint=hint,
+        ),
+    )
 
 
 def _ui_steps(
     node_id: object,
     steps: Sequence[Mapping[str, JSONValue]] | None = None,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """Return a node that shows steps and their status. Give each step an `id` and a
@@ -1079,12 +1345,26 @@ def _ui_steps(
 
     The default tone is "idle".
     """
-    return _vis.ui._live_node("steps", node_id, dict(spec, steps=steps))
+    return _vis.ui._live_node(
+        "steps",
+        node_id,
+        dict(
+            spec,
+            steps=steps,
+            when=when,
+            bind=bind,
+            hint=hint,
+        ),
+    )
 
 
 def _ui_table(
     node_id: object,
     columns: Sequence[dict[str, JSONValue]] | None = None,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """Build a table. Rows have IDs and cells follow the column order. `order` is
@@ -1097,7 +1377,17 @@ def _ui_table(
     descending order. Use `is_selectable=True` to permit selection.
     """
     _vis.ui._check_table_columns(node_id, columns)
-    return _vis.ui._live_node("table", node_id, dict(spec, columns=columns))
+    return _vis.ui._live_node(
+        "table",
+        node_id,
+        dict(
+            spec,
+            columns=columns,
+            when=when,
+            bind=bind,
+            hint=hint,
+        ),
+    )
 
 
 def _ui_table_column(
@@ -1141,9 +1431,40 @@ def _ui_table_row(
     )
 
 
+def _ui_tabs(
+    node_id: object,
+    *children: Mapping[str, object],
+    state: str | None = None,
+    default: str | None = None,
+    is_growing: bool | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
+) -> dict[str, Any]:
+    """Show one child at a time, with a tab for each child. The tab text is the
+    child's label, else its id. `default` names the first open child. `state`
+    stores the open child's id at a path of the view state.
+    """
+    return _vis.ui._container(
+        "tabs",
+        children,
+        id=node_id,
+        state=state,
+        default=default,
+        is_growing=is_growing,
+        when=when,
+        bind=bind,
+        hint=hint,
+    )
+
+
 def _ui_tally(
     node_id: object,
     segments: Sequence[Mapping[str, JSONValue]] | None = None,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """Return counts as one bar of coloured shares, with each count under it.
@@ -1152,26 +1473,49 @@ def _ui_tally(
     "passed", "count": 41, "tone": "ok"}`. Options: `total`, the count of all
     items, while the work runs, and `label`.
     """
-    return _vis.ui._live_node("tally", node_id, dict(spec, segments=segments))
+    return _vis.ui._live_node(
+        "tally",
+        node_id,
+        dict(
+            spec,
+            segments=segments,
+            when=when,
+            bind=bind,
+            hint=hint,
+        ),
+    )
 
 
 def _ui_thread(
     node_id: object,
     *,
     messages: Iterable[Mapping[str, JSONValue]] | None = None,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """One conversation in an app: people write and send, the owner replies."""
     return _vis.ui._live_node(
         "thread",
         node_id,
-        dict(spec, messages=list(messages or [])),
+        dict(
+            spec,
+            messages=list(messages or []),
+            when=when,
+            bind=bind,
+            hint=hint,
+        ),
     )
 
 
 def _ui_timeline(
     node_id: object,
     lanes: Sequence[Mapping[str, JSONValue]] | None = None,
+    *,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
     """Show parallel work as bars on one time scale, like a Gantt chart. Each lane
@@ -1189,6 +1533,9 @@ def _ui_timeline(
         dict(
             spec,
             lanes=None if lanes is None else list(lanes),
+            when=when,
+            bind=bind,
+            hint=hint,
         ),
     )
 
@@ -1198,11 +1545,15 @@ def _ui_toggle(
     options: Iterable[str | Mapping[str, JSONValue]],
     *,
     is_multiple: bool = False,
+    when: JSONInput | EllipsisType = ...,
+    bind: Mapping[str, JSONInput] | None = None,
+    hint: str | None = None,
     **spec: object,
 ) -> dict[str, Any]:
     """Choose one option, or a list of options when `is_multiple` is true."""
     spec["options"] = _vis.ui._checked_toggle_options(options)
     spec["is_multiple"] = is_multiple
+    spec.update(_vis.ui._node_options(when, bind, hint))
     return _vis.ui._node("toggle", name, spec)
 
 

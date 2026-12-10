@@ -52,25 +52,6 @@ class CanvasItemOptions(CanvasItemFields, total=False):
     after: _CanvasAfter
 
 
-class BoardIssueFields(TypedDict, total=False):
-    """The fields of a board issue for `vis.ui.board.issue` and `Board.issue`."""
-
-    key: str | None
-    rank: float | None
-    kind: str | None
-    priority: str | None
-    assignee: str | None
-    epic: str | None
-    points: float | None
-    labels: Iterable[object] | None
-    text: str | None
-    due: str | None
-    is_flagged: bool | None
-    subtasks_done: int | None
-    subtasks_total: int | None
-    updated_at: int | None
-
-
 class CanvasValue(dict[str, JSONInput]):
     """A builder value with a record of the original wire data."""
 
@@ -92,5 +73,4 @@ class CanvasValue(dict[str, JSONInput]):
 CanvasCardFields.__module__ = "blockether.vis.ui"
 CanvasItemFields.__module__ = "blockether.vis.ui"
 CanvasItemOptions.__module__ = "blockether.vis.ui"
-BoardIssueFields.__module__ = "blockether.vis.ui"
 CanvasValue.__module__ = "blockether.vis.ui"

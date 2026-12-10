@@ -104,6 +104,7 @@ class LiveViewRecord(_ViewRecord):
     log: tuple[Mapping[str, Any], ...] | None = None
     settings_name: str | None = None
     header: tuple[str, ...] | None = None
+    state: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +115,7 @@ class ViewSnapshot(_ViewRecord):
     title: str
     nodes: tuple[Mapping[str, Any], ...]
     description: str | None = None
+    state: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)

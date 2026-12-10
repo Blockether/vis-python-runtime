@@ -146,6 +146,8 @@ def test_shared_fixture_covers_every_primitive_and_spinner():
             collect(node.get("children", []))
 
     collect(json.loads(fixture.read_text(encoding="utf-8"))["nodes"])
+    logic = CONTRACT / "fixtures/live-logic.json"
+    collect(json.loads(logic.read_text(encoding="utf-8"))["view"]["nodes"])
     branches = definition("view", "component")["oneOf"]
     inputs = {
         branch["properties"]["type"]["const"]
@@ -973,25 +975,15 @@ def test_an_empty_layout_is_refused_where_it_was_written():
 
 
 @pytest.mark.parametrize("host_kind", ["outside", "recorder"])
-def test_stat_and_step_updates_carry_the_label_the_schema_requires(
-    monkeypatch, host_kind
-):
+def test_step_updates_carry_the_label_the_schema_requires(monkeypatch, host_kind):
     # The watch view sent a counter update without its label, and the host
     # refused it. The recorder now refuses the same patch, as the View schema says.
-    nodes = [
-        vis.ui.stat(
-            "counts", stats=[{"id": "ok", "label": "Passed", "value_text": "0"}]
-        ),
-        vis.ui.steps("plan", steps=[{"id": "build", "label": "Build"}]),
-    ]
-    with vis.View.open("Counts", *nodes, flush_ms=0) as view:
+    node = vis.ui.steps("plan", steps=[{"id": "build", "label": "Build"}])
+    with vis.View.open("Plan", node, flush_ms=0) as view:
         with pytest.raises(RuntimeError, match="label"):
-            view["counts"]._op("append", stats=[{"id": "ok", "value_text": "1"}])
-        view["counts"].set("ok", "2", "Passed")
+            view["plan"]._op("append", steps=[{"id": "build", "tone": "ok"}])
         view["plan"].set("build", "Build", tone="ok")
-        counts, plan = view.state()["nodes"]
-        stats, steps = counts["stats"], plan["steps"]
-        assert stats == [{"id": "ok", "label": "Passed", "value_text": "2"}]
+        steps = view.state()["nodes"][0]["steps"]
         assert steps[0]["label"] == "Build" and steps[0]["tone"] == "ok"
 
 

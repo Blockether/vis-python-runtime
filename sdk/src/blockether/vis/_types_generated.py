@@ -67,8 +67,6 @@ class SdkViewEvent(TypedDict):
         "activate",
         "change",
         "draft",
-        "edit",
-        "move",
         "select",
         "shortcut",
         "submit",
@@ -82,8 +80,6 @@ class SdkViewEvent(TypedDict):
     submission_id: NotRequired[str]
     action: NotRequired[str]
     key: NotRequired[str]
-    column: NotRequired[str]
-    index: NotRequired[int]
     is_set: NotRequired[bool]
     item_ids: NotRequired[list[str]]
     value: NotRequired[ViewInputValue]
@@ -104,7 +100,19 @@ ViewSettlementReason: TypeAlias = Literal[
 ]
 
 
+ViewViewState: TypeAlias = dict[str, JSONValue]
+
+
 ViewIsGrowing: TypeAlias = bool
+
+
+ViewExpr: TypeAlias = JSONValue
+
+
+ViewBind: TypeAlias = dict[str, JSONValue]
+
+
+ViewHint: TypeAlias = str
 
 
 ViewTone: TypeAlias = Literal["error", "idle", "ok", "running", "warn"]
@@ -115,6 +123,9 @@ class ViewComponentVariant1(TypedDict):
     label: NotRequired[CommonNonBlankString]
     type: Literal["status"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     text: CommonNonBlankString
     tone: ViewTone
     detail: NotRequired[CommonNonBlankString]
@@ -125,24 +136,12 @@ class ViewComponentVariant2(TypedDict):
     label: NotRequired[CommonNonBlankString]
     type: Literal["progress"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     value: NotRequired[None | float]
     done: NotRequired[int]
     total: NotRequired[int]
-
-
-class ViewStat(TypedDict):
-    id: CommonNonBlankString
-    label: CommonNonBlankString
-    value_text: str
-    tone: NotRequired[ViewTone]
-
-
-class ViewComponentVariant3(TypedDict):
-    id: CommonNonBlankString
-    label: NotRequired[CommonNonBlankString]
-    type: Literal["stat"]
-    is_growing: NotRequired[ViewIsGrowing]
-    stats: list[ViewStat]
 
 
 class ViewStep(TypedDict):
@@ -153,11 +152,14 @@ class ViewStep(TypedDict):
     value: NotRequired[None | float]
 
 
-class ViewComponentVariant4(TypedDict):
+class ViewComponentVariant3(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["steps"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     steps: list[ViewStep]
 
 
@@ -174,11 +176,14 @@ class ViewLane(TypedDict):
     end: NotRequired[int]
 
 
-class ViewComponentVariant5(TypedDict):
+class ViewComponentVariant4(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["timeline"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     lanes: list[ViewLane]
 
 
@@ -190,11 +195,14 @@ class ViewBadgeItem(TypedDict):
     tone: NotRequired[ViewTone]
 
 
-class ViewComponentVariant6(TypedDict):
+class ViewComponentVariant5(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["badge"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     badges: list[ViewBadgeItem]
 
 
@@ -207,11 +215,14 @@ class ViewListItem(TypedDict):
     tone: NotRequired[ViewTone]
 
 
-class ViewComponentVariant7(TypedDict):
+class ViewComponentVariant6(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["list"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     is_ordered: bool
     items: list[ViewListItem]
 
@@ -230,21 +241,27 @@ class ViewChartSeries(TypedDict):
     values: list[float]
 
 
-class ViewComponentVariant8(TypedDict):
+class ViewComponentVariant7(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["chart"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     kind: ViewChartKind
     categories: NotRequired[list[CommonNonBlankString]]
     series: list[ViewChartSeries]
 
 
-class ViewComponentVariant9(TypedDict):
+class ViewComponentVariant8(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["log"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     lines: list[str]
     line_tones: NotRequired[list[JSONValue]]
     window_lines: int
@@ -282,21 +299,24 @@ ViewTableOrder: TypeAlias = Literal["insertion", "newest-first"]
 ViewSortDirection: TypeAlias = Literal["asc", "desc"]
 
 
-class ViewComponentVariant10Order2(TypedDict):
+class ViewComponentVariant9Order2(TypedDict):
     by: CommonNonBlankString
     dir: NotRequired[ViewSortDirection]
 
 
-class ViewComponentVariant10(TypedDict):
+class ViewComponentVariant9(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["table"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     columns: list[ViewTableColumn]
     rows: list[ViewRow]
     groups: NotRequired[list[ViewTableGroup]]
     max_rows: int
-    order: ViewTableOrder | ViewComponentVariant10Order2
+    order: ViewTableOrder | ViewComponentVariant9Order2
     is_selectable: NotRequired[bool]
     selected_ids: NotRequired[list[CommonNonBlankString]]
 
@@ -312,21 +332,27 @@ class ViewLink(TypedDict):
     tone: NotRequired[ViewTone]
 
 
-class ViewComponentVariant11(TypedDict):
+class ViewComponentVariant10(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["link"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     links: list[ViewLink]
 
 
 ViewReveals: TypeAlias = CommonNonBlankString
 
 
-class ViewComponentVariant12(TypedDict):
+class ViewComponentVariant11(TypedDict):
     id: CommonNonBlankString
     type: Literal["card"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     label: NotRequired[CommonNonBlankString]
     title: CommonNonBlankString
     text: NotRequired[str]
@@ -349,7 +375,7 @@ ViewFlexAlign: TypeAlias = Literal["start", "center", "end", "stretch", "baselin
 ViewFlexJustify: TypeAlias = Literal["start", "center", "end", "between"]
 
 
-class ViewComponentVariant13(TypedDict):
+class ViewComponentVariant12(TypedDict):
     """Lays its children out on one line, like a CSS flex box. A surface rounds `gap`
     to whole cells in a terminal.
     """
@@ -357,6 +383,9 @@ class ViewComponentVariant13(TypedDict):
     id: CommonNonBlankString
     type: Literal["flex"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     direction: ViewFlexDirection
     is_wrapping: NotRequired[bool]
     gap: NotRequired[ViewGap]
@@ -368,7 +397,7 @@ class ViewComponentVariant13(TypedDict):
 ViewSize: TypeAlias = Literal["xs", "sm", "md", "lg"]
 
 
-class ViewComponentVariant14(TypedDict):
+class ViewComponentVariant13(TypedDict):
     """Lays its children out in equal columns that continue in aligned rows. A surface
     shows as many columns of at least `min_width`, with `gap` between them, as fit,
     and at most `columns`. The narrowest surface shows one column.
@@ -377,6 +406,9 @@ class ViewComponentVariant14(TypedDict):
     id: CommonNonBlankString
     type: Literal["grid"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     columns: NotRequired[int]
     min_width: NotRequired[ViewSize]
     gap: NotRequired[ViewGap]
@@ -404,7 +436,7 @@ ViewCommandIcon: TypeAlias = Literal[
 ]
 
 
-class ViewComponentVariant15(TypedDict):
+class ViewComponentVariant14(TypedDict):
     """A framed part of the view, like a card. Its head shows the label, the icon and
     the description.
     """
@@ -412,13 +444,16 @@ class ViewComponentVariant15(TypedDict):
     id: CommonNonBlankString
     type: Literal["section"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     label: NotRequired[CommonNonBlankString]
     description: NotRequired[CommonNonBlankString]
     icon: NotRequired[ViewCommandIcon]
     children: list[ViewComponent]
 
 
-class ViewComponentVariant16(TypedDict):
+class ViewComponentVariant15(TypedDict):
     """A part of the view that a person opens and closes with its label. Local choices
     stay through updates.
     """
@@ -426,6 +461,9 @@ class ViewComponentVariant16(TypedDict):
     id: CommonNonBlankString
     type: Literal["collapsible"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     label: CommonNonBlankString
     description: NotRequired[CommonNonBlankString]
     icon: NotRequired[ViewCommandIcon]
@@ -433,7 +471,7 @@ class ViewComponentVariant16(TypedDict):
     children: list[ViewComponent]
 
 
-class ViewComponentVariant17(TypedDict):
+class ViewComponentVariant16(TypedDict):
     """A window over the view, with its label as the title. It shows only while
     `is_open` is true. A person closes it with `activate` on the dialog: the host
     sets `is_open` to false and then sends the owner the `activate` event.
@@ -442,13 +480,17 @@ class ViewComponentVariant17(TypedDict):
     id: CommonNonBlankString
     type: Literal["dialog"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
+    side: NotRequired[Literal["center", "left", "right", "bottom"]]
     label: CommonNonBlankString
     description: NotRequired[CommonNonBlankString]
     is_open: bool
     children: list[ViewComponent]
 
 
-class ViewComponentVariant18(TypedDict):
+class ViewComponentVariant17(TypedDict):
     """A button that opens a list of commands. Each button child is one command and
     sends its own `activate` event. A button with `is_selected` is the current
     choice, a menu child opens a submenu and a divider separates commands. The label
@@ -459,18 +501,21 @@ class ViewComponentVariant18(TypedDict):
     id: CommonNonBlankString
     type: Literal["menu"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     label: CommonNonBlankString
     icon: NotRequired[ViewCommandIcon]
     children: list[JSONValue]
 
 
-class ViewComponentVariant19OptionsItem(TypedDict):
+class ViewComponentVariant18OptionsItem(TypedDict):
     value: CommonNonBlankString
     label: CommonNonBlankString
     icon: NotRequired[ViewCommandIcon]
 
 
-class ViewComponentVariant19(TypedDict):
+class ViewComponentVariant18(TypedDict):
     """A row of joined choices, like a segmented control. With `is_multiple`, a person
     can choose more than one, and the answer is a list. An option with an icon shows
     only the icon, and its label stays the accessible name.
@@ -484,25 +529,34 @@ class ViewComponentVariant19(TypedDict):
     is_secret: NotRequired[Literal[False]]
     default: NotRequired[JSONValue]
     validate: NotRequired[list[JSONValue]]
-    options: list[ViewComponentVariant19OptionsItem]
+    options: list[ViewComponentVariant18OptionsItem]
     value: NotRequired[ViewInputValue]
     type: Literal["toggle"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     is_multiple: NotRequired[bool]
 
 
-class ViewComponentVariant20(TypedDict):
+class ViewComponentVariant19(TypedDict):
     id: CommonNonBlankString
     type: Literal["paragraph"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     label: NotRequired[CommonNonBlankString]
     text: CommonNonBlankString
 
 
-class ViewComponentVariant21(TypedDict):
+class ViewComponentVariant20(TypedDict):
     id: CommonNonBlankString
     type: Literal["heading"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     label: NotRequired[CommonNonBlankString]
     text: CommonNonBlankString
     level: int
@@ -514,10 +568,13 @@ ViewCodeStartLine: TypeAlias = int
 ViewCodeMarks: TypeAlias = list[int]
 
 
-class ViewComponentVariant22(TypedDict):
+class ViewComponentVariant21(TypedDict):
     id: CommonNonBlankString
     type: Literal["code"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     label: NotRequired[CommonNonBlankString]
     text: str
     language: NotRequired[CommonNonBlankString]
@@ -541,7 +598,7 @@ ViewTallySegments: TypeAlias = list[ViewTallySegment]
 ViewTallyTotal: TypeAlias = int
 
 
-class ViewComponentVariant23(TypedDict):
+class ViewComponentVariant22(TypedDict):
     """Counts as one bar of coloured shares with a labelled count under it, such as
     passed, failed and skipped tests.
     """
@@ -549,6 +606,9 @@ class ViewComponentVariant23(TypedDict):
     id: CommonNonBlankString
     type: Literal["tally"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     label: NotRequired[CommonNonBlankString]
     segments: ViewTallySegments
     total: NotRequired[ViewTallyTotal]
@@ -568,7 +628,7 @@ class ViewCompareRow(TypedDict):
 ViewCompareRows: TypeAlias = list[ViewCompareRow]
 
 
-class ViewComponentVariant24(TypedDict):
+class ViewComponentVariant23(TypedDict):
     """Labelled values one under the other, each on its tone, such as the expected and
     the actual value of a failed check.
     """
@@ -576,6 +636,9 @@ class ViewComponentVariant24(TypedDict):
     id: CommonNonBlankString
     type: Literal["compare"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     label: NotRequired[CommonNonBlankString]
     rows: ViewCompareRows
 
@@ -583,20 +646,52 @@ class ViewComponentVariant24(TypedDict):
 ViewSpinnerVariant: TypeAlias = Literal["braille", "dots", "line", "pulse"]
 
 
-class ViewComponentVariant25(TypedDict):
+class ViewComponentVariant24(TypedDict):
     id: CommonNonBlankString
     type: Literal["spinner"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     label: NotRequired[CommonNonBlankString]
     text: CommonNonBlankString
     variant: ViewSpinnerVariant
     is_active: bool
 
 
-class ViewComponentVariant26(TypedDict):
+ViewActionVariant1 = TypedDict(
+    "ViewActionVariant1",
+    {
+        "$set": "list[JSONValue]",
+    },
+)
+
+
+ViewStatePath: TypeAlias = str
+
+
+ViewActionVariant2 = TypedDict(
+    "ViewActionVariant2",
+    {
+        "$toggle": "ViewStatePath",
+    },
+)
+
+
+ViewAction: TypeAlias = ViewActionVariant1 | ViewActionVariant2
+
+
+ViewActions: TypeAlias = list[ViewAction]
+
+
+class ViewComponentVariant25(TypedDict):
     id: CommonNonBlankString
     type: Literal["button"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
+    on: NotRequired[ViewActions]
     label: CommonNonBlankString
     action: Literal["activate", "submit"]
     variant: NotRequired[Literal["primary", "secondary", "destructive"]]
@@ -607,10 +702,13 @@ class ViewComponentVariant26(TypedDict):
     clicks: NotRequired[int]
 
 
-class ViewComponentVariant27(TypedDict):
+class ViewComponentVariant26(TypedDict):
     id: CommonNonBlankString
     type: Literal["divider"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
 
 
 class ViewAuthor(TypedDict):
@@ -655,10 +753,13 @@ class ViewDiffPreview(TypedDict):
     node: JSONValue
 
 
-class ViewComponentVariant28(TypedDict):
+class ViewComponentVariant27(TypedDict):
     id: CommonNonBlankString
     type: Literal["diff"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     label: NotRequired[CommonNonBlankString]
     patch: str
     old_revision: NotRequired[CommonNonBlankString]
@@ -683,12 +784,15 @@ class ViewPicture(TypedDict):
     height: NotRequired[int]
 
 
-class ViewComponentVariant29(TypedDict):
+class ViewComponentVariant28(TypedDict):
     """A picture. With `before`, the surface compares the old picture with the new one."""
 
     id: CommonNonBlankString
     type: Literal["image"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     label: NotRequired[CommonNonBlankString]
     alt: str
     media_type: JSONValue
@@ -726,7 +830,7 @@ class ViewMedia(TypedDict):
     url: NotRequired[JSONValue]
 
 
-class ViewComponentVariant30(TypedDict):
+class ViewComponentVariant29(TypedDict):
     """A sound or a video that the person plays: base64 `data` with its `media_type`,
     or a web `url`. With `before`, the surface also plays the old version. A surface
     plays nothing until the person starts it. The media type starts with the kind.
@@ -735,6 +839,9 @@ class ViewComponentVariant30(TypedDict):
     id: CommonNonBlankString
     type: Literal["media"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     label: NotRequired[CommonNonBlankString]
     kind: JSONValue
     alt: str
@@ -774,7 +881,7 @@ class ViewSceneObject(TypedDict):
     is_emissive: bool
 
 
-class ViewComponentVariant31(TypedDict):
+class ViewComponentVariant30(TypedDict):
     """A 3D picture that the owner describes and every surface draws. x points right, y
     up and z to the viewer; the camera fits the rectangle from (0, 0) to (width,
     height) at z = 0.
@@ -784,6 +891,9 @@ class ViewComponentVariant31(TypedDict):
     label: NotRequired[CommonNonBlankString]
     type: Literal["scene"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     width: float
     height: float
     background: ViewSceneColor
@@ -792,90 +902,6 @@ class ViewComponentVariant31(TypedDict):
     tick_ms: int
     meshes: list[ViewSceneMesh]
     objects: list[ViewSceneObject]
-
-
-ViewBoardGroup: TypeAlias = Literal["none", "assignee", "epic", "priority"]
-
-
-class ViewBoardColumn(TypedDict):
-    """One column of a board."""
-
-    id: CommonNonBlankString
-    title: CommonNonBlankString
-    tone: NotRequired[ViewTone]
-    limit: NotRequired[int]
-    is_done: NotRequired[bool]
-
-
-ViewBoardColor: TypeAlias = str
-
-
-class ViewBoardPerson(TypedDict):
-    """One person that an issue can name."""
-
-    id: CommonNonBlankString
-    name: CommonNonBlankString
-    color: NotRequired[ViewBoardColor]
-
-
-class ViewBoardEpic(TypedDict):
-    """One large piece of work that issues belong to."""
-
-    id: CommonNonBlankString
-    title: CommonNonBlankString
-    color: NotRequired[ViewBoardColor]
-
-
-ViewBoardIssueKind: TypeAlias = Literal["task", "story", "bug", "epic", "subtask"]
-
-
-ViewBoardPriority: TypeAlias = Literal["highest", "high", "medium", "low", "lowest"]
-
-
-class ViewBoardIssue(TypedDict):
-    """One issue of a board. An append with the id of an issue replaces that whole
-    issue. Surfaces sort the issues of a column by `rank`, then by their order in
-    the board.
-    """
-
-    id: CommonNonBlankString
-    key: NotRequired[CommonNonBlankString]
-    title: CommonNonBlankString
-    column: CommonNonBlankString
-    rank: NotRequired[float]
-    kind: NotRequired[ViewBoardIssueKind]
-    priority: NotRequired[ViewBoardPriority]
-    assignee: NotRequired[CommonNonBlankString]
-    epic: NotRequired[CommonNonBlankString]
-    points: NotRequired[float]
-    labels: NotRequired[list[CommonNonBlankString]]
-    text: NotRequired[str]
-    due: NotRequired[str]
-    is_flagged: NotRequired[bool]
-    subtasks_done: NotRequired[int]
-    subtasks_total: NotRequired[int]
-    updated_at: NotRequired[int]
-
-
-class ViewComponentVariant32(TypedDict):
-    """A board of issues in columns, as a team plans its work. A person drags an issue
-    to another column or place, opens an issue to read and change it, and makes new
-    issues. The owner chooses which issues the board shows: an app filters and
-    searches them with its own inputs.
-    """
-
-    id: CommonNonBlankString
-    label: NotRequired[CommonNonBlankString]
-    type: Literal["board"]
-    is_growing: NotRequired[ViewIsGrowing]
-    group_by: NotRequired[ViewBoardGroup]
-    is_editable: NotRequired[bool]
-    is_selectable: NotRequired[bool]
-    selected_ids: NotRequired[list[CommonNonBlankString]]
-    columns: list[ViewBoardColumn]
-    people: NotRequired[list[ViewBoardPerson]]
-    epics: NotRequired[list[ViewBoardEpic]]
-    issues: list[ViewBoardIssue]
 
 
 ViewCanvasFlow: TypeAlias = Literal["auto", "right", "down"]
@@ -1053,7 +1079,7 @@ class ViewCanvasCard(TypedDict):
     edges: NotRequired[list[ViewCanvasEdge]]
 
 
-class ViewComponentVariant33(TypedDict):
+class ViewComponentVariant31(TypedDict):
     """A board of items with arrows between them, which a person can pan and zoom. An
     item is a card, a shape, a sticky note, a comment, a frame or a text. A surface
     puts the items in steps: an item goes one step after the last item that it comes
@@ -1064,6 +1090,9 @@ class ViewComponentVariant33(TypedDict):
     label: NotRequired[CommonNonBlankString]
     type: Literal["canvas"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     zoom: NotRequired[float]
     focus: NotRequired[str]
     is_locked: NotRequired[bool]
@@ -1075,10 +1104,13 @@ class ViewComponentVariant33(TypedDict):
     threads: NotRequired[list[JSONValue]]
 
 
-class ViewComponentVariant34(TypedDict):
+class ViewComponentVariant32(TypedDict):
     id: CommonNonBlankString
     type: Literal["thread"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
     label: NotRequired[CommonNonBlankString]
     anchor: NotRequired[ViewAnchor]
     messages: list[ViewMessage]
@@ -1086,7 +1118,7 @@ class ViewComponentVariant34(TypedDict):
     is_resolved: NotRequired[bool]
 
 
-class ViewComponentVariant35(TypedDict):
+class ViewComponentVariant33(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1099,6 +1131,9 @@ class ViewComponentVariant35(TypedDict):
     value: NotRequired[ViewInputValue]
     type: Literal["checkbox"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
 
 
 ViewDatetimeText: TypeAlias = str
@@ -1107,7 +1142,7 @@ ViewDatetimeText: TypeAlias = str
 ViewDatetimeMode: TypeAlias = Literal["date", "time", "datetime"]
 
 
-class ViewComponentVariant36(TypedDict):
+class ViewComponentVariant34(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1123,9 +1158,12 @@ class ViewComponentVariant36(TypedDict):
     value: NotRequired[ViewInputValue]
     type: Literal["datetime"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant37(TypedDict):
+class ViewComponentVariant35(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1140,9 +1178,12 @@ class ViewComponentVariant37(TypedDict):
     value: NotRequired[ViewInputValue]
     type: Literal["multiline"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant38(TypedDict):
+class ViewComponentVariant36(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1157,9 +1198,12 @@ class ViewComponentVariant38(TypedDict):
     value: NotRequired[ViewInputValue]
     type: Literal["otp"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant39(TypedDict):
+class ViewComponentVariant37(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1174,9 +1218,12 @@ class ViewComponentVariant39(TypedDict):
     value: NotRequired[ViewInputValue]
     type: Literal["password"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant40(TypedDict):
+class ViewComponentVariant38(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1192,9 +1239,12 @@ class ViewComponentVariant40(TypedDict):
     icon: NotRequired[ViewCommandIcon]
     type: Literal["plaintext"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant41(TypedDict):
+class ViewComponentVariant39(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1210,14 +1260,17 @@ class ViewComponentVariant41(TypedDict):
     value: NotRequired[ViewInputValue]
     type: Literal["range"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant42OptionsItem(TypedDict):
+class ViewComponentVariant40OptionsItem(TypedDict):
     value: CommonNonBlankString
     label: CommonNonBlankString
 
 
-class ViewComponentVariant42(TypedDict):
+class ViewComponentVariant40(TypedDict):
     """With `is_multiple`, a person can choose more than one option, and the answer is
     a list in option order. Without it, the answer is one value or null. For a
     single select, from `x-vis-fold-at` options on, a client shows the field as one
@@ -1233,11 +1286,78 @@ class ViewComponentVariant42(TypedDict):
     is_secret: NotRequired[Literal[False]]
     default: NotRequired[JSONValue]
     validate: NotRequired[list[JSONValue]]
-    options: list[ViewComponentVariant42OptionsItem]
+    options: list[ViewComponentVariant40OptionsItem]
     value: NotRequired[ViewInputValue]
     type: Literal["select"]
     is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
+    display: NotRequired[Literal["menu", "radio"]]
     is_multiple: NotRequired[bool]
+
+
+class ViewComponentVariant41(TypedDict):
+    """Repeats its children for each item of the `items` list. The client builds one
+    copy per item, keyed by the `key` path of the item; a child's id becomes `<each
+    id>/<key>/<child id>`. At most 500 items show.
+    """
+
+    id: CommonNonBlankString
+    type: Literal["each"]
+    is_growing: NotRequired[ViewIsGrowing]
+    label: NotRequired[CommonNonBlankString]
+    items: ViewExpr
+    key: ViewStatePath
+    empty: NotRequired[CommonNonBlankString]
+    children: list[ViewComponent]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
+
+
+class ViewComponentVariant42(TypedDict):
+    """Shows one child at a time. Each child is a tab, named by its label. Switching
+    tabs is local: it sends nothing to the owner.
+    """
+
+    id: CommonNonBlankString
+    type: Literal["tabs"]
+    is_growing: NotRequired[ViewIsGrowing]
+    label: NotRequired[CommonNonBlankString]
+    state: NotRequired[ViewStatePath]
+    default: NotRequired[CommonNonBlankString]
+    children: list[ViewComponent]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
+
+
+class ViewComponentVariant43(TypedDict):
+    """A round mark with the initials of `text`, the name of a person or an agent."""
+
+    id: CommonNonBlankString
+    type: Literal["avatar"]
+    is_growing: NotRequired[ViewIsGrowing]
+    text: CommonNonBlankString
+    tone: NotRequired[ViewTone]
+    size: NotRequired[Literal["small", "medium", "large"]]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
+
+
+class ViewComponentVariant44(TypedDict):
+    """A placeholder for content that is loading."""
+
+    id: CommonNonBlankString
+    type: Literal["skeleton"]
+    is_growing: NotRequired[ViewIsGrowing]
+    lines: NotRequired[int]
+    variant: NotRequired[Literal["text", "block"]]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
 
 
 ViewComponent: TypeAlias = (
@@ -1283,12 +1403,15 @@ ViewComponent: TypeAlias = (
     | ViewComponentVariant40
     | ViewComponentVariant41
     | ViewComponentVariant42
+    | ViewComponentVariant43
+    | ViewComponentVariant44
 )
 
 
 class ViewView(TypedDict):
     title: CommonNonBlankString
     description: NotRequired[CommonNonBlankString]
+    state: NotRequired[ViewViewState]
     nodes: list[ViewComponent]
 
 
@@ -1468,6 +1591,7 @@ class ViewLiveView(TypedDict):
     task_id: NotRequired[CommonNonBlankString]
     title: CommonNonBlankString
     description: NotRequired[CommonNonBlankString]
+    state: NotRequired[ViewViewState]
     source: NotRequired[CommonNonBlankString]
     session_id: NotRequired[CommonNonBlankString]
     placement: NotRequired[ViewPlacement]

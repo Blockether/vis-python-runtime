@@ -1,8 +1,6 @@
 {
   "vis.ui.app": "Pass this declaration to `View.open`. Give `shortcuts` as a list of `vis.ui.app.shortcut(...)` values. For `surfaces`, one example is `{\"inline\": False, \"session\": \"chat\"}`. For a global app, use `scope=\"global\"`. An SDK program opens it with `View.attach(...)`. An extension opens it with `vis.GlobalApp.open`. Set `is_persistent=False` to let it end at a gateway restart.",
   "vis.ui.badge": "For each badge, give a dict such as `{'id': 'beta', 'label': 'Beta'}`.",
-  "vis.ui.board": "Use `is_editable=True` to permit edits and `is_selectable=True` to permit selection.",
-  "vis.ui.board.column": "Use `is_done=True` to mark the issues in the column as done.",
   "vis.ui.button": "Read `clicks` in `view.state()`. Use `reveals=\"key\"` to show another app.",
   "vis.ui.canvas.edge": "Use `is_active=True` to animate the arrow.",
   "vis.ui.canvas.picture": "Use `fit=\"contain\"` to keep the whole picture visible.",
