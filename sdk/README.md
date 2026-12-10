@@ -52,3 +52,23 @@ on objects registered with `Extension.expose`. The worker rejects sync tools at 
 - [Decision models](https://vis.blockether.com/decision-models.html) — download
   Laya or GLiNER2.5, train both heads offline, publish FP32 and select a version.
 - [Documentation](https://vis.blockether.com) — browse all guides and reference pages.
+
+## Shell input and output
+
+With a client bound to a session, keep a pipe open with `is_stdin_open=True`.
+`type()` adds a newline by default. Use `is_enter=False` for raw text and
+`is_last=True` to close the pipe and send EOF.
+
+```python
+from blockether.vis import Shell
+
+shell = Shell("cat", stdin="hello ", is_stdin_open=True)
+shell.type("world", is_last=True)
+result = shell.wait()
+print(result.stdout)  # hello world
+```
+
+A finished result has `stdout`, `stderr`, and their omitted-character counts.
+`out` still holds the merged output. Use `shell.logs(stream="stderr")` to read
+just stderr; `stream="stdout"` reads just stdout. A terminal merges both into
+stdout, leaving stderr empty.

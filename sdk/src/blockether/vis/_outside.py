@@ -617,6 +617,7 @@ class _ShellStartOptions(TypedDict):
     op: NotRequired[None]
     stdin: NotRequired[str | dict[str, str] | None]
     is_tty: NotRequired[bool]
+    is_stdin_open: NotRequired[bool]
     args: NotRequired[list[str]]
     env: NotRequired[dict[str, JSONValue] | None]
     cwd: NotRequired[str | None]
@@ -758,7 +759,7 @@ def _shell_argv(shell: str, command: str, args: Sequence[str]) -> list[str]:
     return [shell, "-c", command + ' "$@"', os.path.basename(shell), *args]
 
 
-def _feed(writer: Any, data: bytes, close: bool) -> None:
+def _feed(writer: Any, data: bytes, close: bool) -> threading.Thread:
     """Write `data` to `writer` in a thread; close it after when asked, to give EOF."""
 
     def run() -> None:
@@ -774,7 +775,60 @@ def _feed(writer: Any, data: bytes, close: bool) -> None:
             except OSError:
                 pass
 
-    threading.Thread(target=run, daemon=True, name="vis-shell-stdin").start()
+    thread = threading.Thread(target=run, daemon=True, name="vis-shell-stdin")
+    thread.start()
+    return thread
+
+
+class _ShellInput:
+    def __init__(self, writer: Any, data: bytes | None, *, is_tty: bool) -> None:
+        self.writer = writer
+        self.is_tty = is_tty
+        self._lock = threading.Lock()
+        self._initial = _feed(writer, data, False) if data else None
+
+    def send(self, text: str, *, is_enter: bool, is_last: bool) -> None:
+        close = is_last and not self.is_tty
+        if is_enter and (text or not close):
+            text += "\n"
+        with self._lock:
+            if self._initial is not None:
+                self._initial.join()
+                self._initial = None
+            if text:
+                self.writer.write(text.encode("utf-8"))
+                self.writer.flush()
+            if close:
+                self.close()
+
+    def close(self) -> None:
+        self.writer.close()
+
+    @property
+    def closed(self) -> bool:
+        return self.writer.closed
+
+
+def _shell_log_path(output: Path, stream: str, *, is_tty: bool) -> Path:
+    if stream == "out" or (is_tty and stream == "stdout"):
+        return output
+    return output.with_suffix(f"{output.suffix}.{stream}")
+
+
+def _shell_log_bytes(output: Path, stream: str, *, is_tty: bool) -> bytes:
+    try:
+        return _shell_log_path(output, stream, is_tty=is_tty).read_bytes()
+    except FileNotFoundError:
+        return b""
+
+
+def _shell_stream_fields(output: Path, *, is_tty: bool) -> dict[str, JSONValue]:
+    fields: dict[str, JSONValue] = {}
+    for stream in ("stdout", "stderr"):
+        text, omitted = _result_text(_shell_log_bytes(output, stream, is_tty=is_tty))
+        fields[stream] = text
+        fields[f"{stream}_omitted_chars"] = omitted
+    return fields
 
 
 def _stdin_bytes(stdin: object) -> bytes | None:
@@ -798,14 +852,16 @@ def _spawn_shell(
     cwd: str | Path,
     env: Mapping[str, str] | None,
     sink: Any,
+    output: Path,
     data: bytes | None,
     is_tty: bool,
-) -> tuple[subprocess.Popen[bytes], Any, threading.Thread | None]:
+    is_stdin_open: bool,
+) -> tuple[subprocess.Popen[bytes], _ShellInput | None, list[threading.Thread]]:
     """Start `argv` with its output in `sink`. Return the process, its input writer
     and the thread that copies terminal output, which ends after the last byte.
 
     A terminal is a real pseudo terminal of 40 rows by 120 columns on POSIX. Without
-    one, stdin holds `data` and then ends, and the writer is None.
+    one, stdin ends after `data` unless `is_stdin_open` is true.
     """
     if is_tty and os.name == "posix":
         import fcntl
@@ -855,22 +911,50 @@ def _spawn_shell(
 
         copier = threading.Thread(target=copy, daemon=True, name="vis-shell-terminal")
         copier.start()
-        if data:
-            _feed(writer, data, False)
-        return process, writer, copier
-    piped = is_tty or bool(data)
+        return process, _ShellInput(writer, data, is_tty=True), [copier]
+    keep_open = is_tty or is_stdin_open
+    piped = keep_open or bool(data)
     process = subprocess.Popen(
         argv,
         cwd=cwd,
         env=env,
         stdin=subprocess.PIPE if piped else subprocess.DEVNULL,
-        stdout=sink,
-        stderr=subprocess.STDOUT,
+        stdout=sink if is_tty else subprocess.PIPE,
+        stderr=subprocess.STDOUT if is_tty else subprocess.PIPE,
         start_new_session=True,
     )
+    writer = None
     if process.stdin is not None:
-        _feed(process.stdin, data or b"", not is_tty)
-    return process, process.stdin if is_tty else None, None
+        if keep_open:
+            writer = _ShellInput(process.stdin, data, is_tty=is_tty)
+        else:
+            _feed(process.stdin, data or b"", True)
+    copiers = []
+    merge_lock = threading.Lock()
+
+    def copy_pipe(reader: Any, stream: str) -> None:
+        try:
+            with (
+                reader,
+                _shell_log_path(output, stream, is_tty=False).open("wb") as log,
+            ):
+                while chunk := reader.read1(65536):
+                    log.write(chunk)
+                    log.flush()
+                    with merge_lock:
+                        sink.write(chunk)
+                        sink.flush()
+        except (OSError, ValueError):
+            pass
+
+    for stream, reader in (("stdout", process.stdout), ("stderr", process.stderr)):
+        if reader is not None:
+            copier = threading.Thread(
+                target=copy_pipe, args=(reader, stream), daemon=True
+            )
+            copier.start()
+            copiers.append(copier)
+    return process, writer, copiers
 
 
 class _Run:
@@ -882,9 +966,12 @@ class _Run:
         stdin: bytes | None = None,
         is_tty: bool = False,
         args: Sequence[str] = (),
+        *,
+        is_stdin_open: bool = False,
     ) -> None:
         self.id = "sh-" + secrets.token_hex(4)
         self.command = command
+        self.is_tty = is_tty
         self.cwd = str(Path(cwd).expanduser()) if cwd else os.getcwd()
         self.started_at = time.time()
         home = os.environ.get("VIS_OUTSIDE_HOME")
@@ -899,7 +986,7 @@ class _Run:
         self._terminal: _ShellDone | _ShellCancelled | None = None
         self._sink = open(self.log_path, "wb")
         try:
-            self.process, self.input, self._copier = _spawn_shell(
+            self.process, self.input, self._copiers = _spawn_shell(
                 _shell_argv("/bin/bash", command, args),
                 cwd=self.cwd,
                 # A name mapped to None is unset for the child, as in the engine.
@@ -909,8 +996,10 @@ class _Run:
                     if value is not None
                 },
                 sink=self._sink,
+                output=Path(self.log_path),
                 data=stdin,
                 is_tty=is_tty,
+                is_stdin_open=is_stdin_open,
             )
         except BaseException:
             self._sink.close()
@@ -922,10 +1011,10 @@ class _Run:
             code = self.process.poll()
             if code is not None and self.finished_at is None:
                 self.finished_at = time.time()
-                if self._copier is not None:
+                for copier in self._copiers:
                     # The terminal may still hold the last output. A child that keeps
                     # the terminal open past the exit does not hold up the result.
-                    self._copier.join(timeout=1)
+                    copier.join(timeout=1)
                 self._sink.close()
                 if self.input is not None:
                     try:
@@ -977,7 +1066,10 @@ class _Run:
         result = _result(self, "run")
         raw = self.log()
         out, omitted = _result_text(raw)
-        return dict(result, out=out, out_omitted_chars=omitted, next_offset=len(raw))
+        streams = _shell_stream_fields(Path(self.log_path), is_tty=self.is_tty)
+        return dict(
+            result, out=out, out_omitted_chars=omitted, next_offset=len(raw), **streams
+        )
 
     def snapshot(self) -> dict[str, JSONValue]:
         # A cancelling thread must keep the group leader unreaped. Do not wait
@@ -1230,6 +1322,9 @@ def shell(opts: _ShellStartOptions | _ShellAttachOptions) -> _ShellDescriptor:
     command = start["command"]
     stdin = _stdin_bytes(start.get("stdin"))
     is_tty = start.get("is_tty", False)
+    is_stdin_open = start.get("is_stdin_open", False)
+    if type(is_stdin_open) is not bool:
+        raise Refused("bash `is_stdin_open` must be a bool.")
     words = start.get("args") or []
     if type(is_tty) is not bool:
         raise Refused("bash `is_tty` must be a bool.")
@@ -1250,7 +1345,7 @@ def shell(opts: _ShellStartOptions | _ShellAttachOptions) -> _ShellDescriptor:
                 note=f"Shell '{run_id}' is already running. Nothing was restarted.",
             )
             return _shell_descriptor(live, snapshot)
-        run = _Run(command, cwd, env, stdin, is_tty, words)
+        run = _Run(command, cwd, env, stdin, is_tty, words, is_stdin_open=is_stdin_open)
         if run_id:
             run.id = run_id
         _RUNS[run.id] = run
@@ -1284,7 +1379,10 @@ def shell_task(
         offset = _whole(_shell_option(opts, "offset", "start"), "offset")
         lines = _whole(_shell_option(opts, "lines", "n", "tail"), "lines")
         limit = _not_negative(_shell_option(opts, "limit", "bytes"), "limit")
-        raw = run.log()
+        stream = opts.get("stream", "out")
+        if stream not in ("out", "stdout", "stderr"):
+            raise Refused("Shell log stream must be out, stdout or stderr.")
+        raw = _shell_log_bytes(Path(run.log_path), stream, is_tty=run.is_tty)
         if "max_pages" in opts:
             out, start, end = _read_log_window(
                 raw, offset, limit, lines, opts["max_pages"]
@@ -1298,21 +1396,22 @@ def shell_task(
         text = opts.get("text", "")
         if not isinstance(text, str):
             raise Refused("bash `text` must be a string.")
-        if opts.get("is_enter", True):
-            text += "\n"
         if run.is_stopped or run.poll() is not None:
             raise Refused(
                 f"Shell process '{run.id}' has exited — nothing to send to. "
                 "Read its output with await sh.logs(offset=0)."
             )
-        if run.input is None:
+        if run.input is None or run.input.closed:
             raise Refused(
                 f"Shell process '{run.id}' has no terminal, and its stdin is closed. "
                 "To type into it, start the command with is_tty=True."
             )
         try:
-            run.input.write(text.encode("utf-8"))
-            run.input.flush()
+            run.input.send(
+                text,
+                is_enter=opts.get("is_enter", True),
+                is_last=opts.get("is_last", False),
+            )
         except (OSError, ValueError, AttributeError):
             pass
         return _result(run, "send")

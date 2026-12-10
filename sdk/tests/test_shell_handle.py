@@ -427,7 +427,7 @@ def test_shell_wait_timeout_does_not_stop_the_process(shell_backend):
         with pytest.raises(errors.VisTimeout):
             shell.wait(timeout=0.02)
         assert shell.poll() is None
-        shell.type("go\n")
+        shell.type("go\n", is_enter=False)
         assert shell.wait(timeout=5).out == "go\ndone"
     finally:
         if shell.poll() is None:
@@ -538,3 +538,38 @@ def test_a_log_page_reads_as_text(four_lines):
 def test_only_a_log_page_continues(four_lines):
     with pytest.raises(RuntimeError, match="shell log paging starts on a log page"):
         next(four_lines)
+
+
+def test_public_shell_keeps_stdin_and_separates_output(shell_backend):
+    shell = Shell(
+        'cat; printf "first\nsecond\n" >&2',
+        stdin="initial ",
+        is_stdin_open=True,
+    )
+    try:
+        shell.type("more", is_enter=False)
+        shell.type(" text")
+        shell.type("", is_last=True)
+        result = shell.wait(timeout=5)
+        assert result.stdout == "initial more text\n"
+        assert result.stderr == "first\nsecond\n"
+        assert result.stdout_omitted_chars == result.stderr_omitted_chars == 0
+        assert shell.logs(0, stream="stdout")["out"] == result.stdout
+        page = result.logs(0, lines=1, stream="stderr")
+        assert [part.out for part in page.pages()] == ["first\n", "second\n"]
+        assert page.all() == result.stderr
+    finally:
+        if shell.poll() is None:
+            shell.stop()
+
+
+def test_outside_shell_type_closes_a_pipe_started_without_initial_bytes():
+    shell = _shell_runtime.start("cat; printf error >&2", is_stdin_open=True)
+    try:
+        shell.type("raw", is_enter=False)
+        shell.type("", is_last=True)
+        result = _observed(shell, 5)
+        assert (result.stdout, result.stderr) == ("raw", "error")
+        assert shell.logs(0, stream="stderr").out == "error"
+    finally:
+        shell.cancel()

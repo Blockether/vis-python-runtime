@@ -53,7 +53,33 @@ def table() -> dict[str, Any]:
 def _table() -> dict[str, Any]:
     from blockether.vis import _contracts
 
-    return _contracts.schema("sdk")["x-vis-sdk"]
+    return _with_shell_log_stream(
+        _contracts.schema("sdk")["x-vis-sdk"], _contracts.schema("gateway")
+    )
+
+
+def _with_shell_log_stream(
+    table: dict[str, Any], gateway: dict[str, Any]
+) -> dict[str, Any]:
+    # The gateway declares the stream query before the SDK operation table does.
+    operations = []
+    for op in table["operations"]:
+        if op["id"] == "Shell.logs" and "stream" not in op["params"]:
+            path = op["route"].split(" ", 1)[1]
+            route = next(
+                route for route in gateway["x-vis-routes"] if route["path"] == path
+            )
+            if any(
+                param["name"] == "stream" and param["in"] == "query"
+                for param in route["operations"]["get"]["parameters"]
+            ):
+                op = {
+                    **op,
+                    "params": [*op["params"], "stream"],
+                    "query": [*op["query"], "stream"],
+                }
+        operations.append(op)
+    return {**table, "operations": operations}
 
 
 class Maker:

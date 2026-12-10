@@ -560,3 +560,46 @@ def test_real_async_cancel_and_close(tmp_path, monkeypatch) -> None:
                 await asyncio.sleep(0.05)
 
     asyncio.run(exercise())
+
+
+def test_async_shell_sends_pipe_flags_and_reads_a_stream() -> None:
+    def response(method, path, body):
+        if path == "/v1/sessions/one/shell":
+            assert json.loads(body)["is_stdin_open"] is True
+            return 200, {"id": "pipe", "session_id": "one", "status": "running"}
+        if path == "/v1/sessions/one/shell/pipe/input":
+            assert json.loads(body) == {"text": "", "is_enter": False, "is_last": True}
+            return 200, {"id": "pipe", "status": "running"}
+        if path == "/v1/sessions/one/shell/pipe/log?start=0&stream=stderr":
+            return 200, {
+                "id": "pipe",
+                "out": "error",
+                "offset": 0,
+                "next_offset": 5,
+                "is_eof": True,
+            }
+        if path.startswith("/v1/sessions/one/shell/pipe?"):
+            return 200, {
+                "id": "pipe",
+                "session_id": "one",
+                "status": "exited",
+                "exit": 0,
+                "out": "line\nerror",
+                "stdout": "line\n",
+                "stderr": "error",
+                "stdout_omitted_chars": 0,
+                "stderr_omitted_chars": 0,
+            }
+        return _respond(method, path, body)
+
+    async def exercise(url):
+        async with AsyncClient.gateway(url) as client, client.bind(session="one"):
+            shell = aio.Shell("cat", is_stdin_open=True)
+            await shell.type("", is_enter=False, is_last=True)
+            result = await shell.wait(timeout=2)
+            assert result.stdout == "line\n"
+            assert result.stderr == "error"
+            assert (await result.logs(0, stream="stderr"))["out"] == "error"
+
+    with endpoint(response) as (url, _):
+        asyncio.run(exercise(url))

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, NotRequired, Protocol, Self, TypedDict, cast, overload
 
-from ._shell_result import ShellLogs, ShellResult
+from ._shell_result import ShellLogOptions, ShellLogs, ShellResult
 from ._task_door import _observe_door
 from ._task_future import HostFuture
 from ._wire import JSONValue, _DoorRequest
@@ -124,7 +124,7 @@ class _ToolShellTask(HostFuture[ShellResult]):
             value = {"op": "shell", **value}
         return ShellResult(value, self._read_logs)
 
-    def _read_logs(self, spec: Mapping[str, int | None]) -> Mapping[str, JSONValue]:
+    def _read_logs(self, spec: ShellLogOptions) -> Mapping[str, JSONValue]:
         return self._op("logs", **spec)
 
     @property
@@ -132,16 +132,24 @@ class _ToolShellTask(HostFuture[ShellResult]):
         """Return the log reader of the process."""
         return self._vis_snapshot.logs
 
-    def type(self, text: str, is_enter: bool = True) -> Self:
-        """Send `text` to the input of a process that started with `is_tty=True`. Return this future.
+    def type(self, text: str, is_enter: bool = True, *, is_last: bool = False) -> Self:
+        """Send `text` to open stdin or to a terminal. Return this future.
 
         With `is_enter=True`, the default, Enter follows the text.
+        `is_last=True` closes piped stdin after the write.
         """
         if not isinstance(text, str):
             raise TypeError("bash `text` must be a string.")
         if not isinstance(is_enter, bool):
             raise TypeError("bash `is_enter` must be a bool.")
-        self._op("send", text=text, is_enter=is_enter)
+        if not isinstance(is_last, bool):
+            raise TypeError("bash `is_last` must be a bool.")
+        self._op(
+            "send",
+            text=text,
+            is_enter=is_enter,
+            **({"is_last": True} if is_last else {}),
+        )
         return self
 
     def _read_snapshot(self) -> ShellResult:

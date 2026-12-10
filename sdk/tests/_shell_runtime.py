@@ -17,7 +17,9 @@ def _shell_options(
         )
     attach = "op" in options
     allowed = (
-        {"op", "id"} if attach else {"cwd", "id", "env", "stdin", "is_tty", "args"}
+        {"op", "id"}
+        if attach
+        else {"cwd", "id", "env", "stdin", "is_tty", "is_stdin_open", "args"}
     )
     if jailed and not attach:
         allowed |= {"allow_read_write", "unix_connect"}

@@ -70,12 +70,13 @@ class _Process:
     lock: Any = field(default_factory=threading.Lock)
     input: Any = None
     log: Any = None
-    copier: threading.Thread | None = None
+    copiers: list[threading.Thread] = field(default_factory=list)
+    is_tty: bool = False
 
     def close_io(self) -> None:
         """Close the input and the log after the copy thread wrote the last output."""
-        if self.copier is not None:
-            self.copier.join(timeout=1)
+        for copier in self.copiers:
+            copier.join(timeout=1)
         for stream in (self.input, self.log):
             if stream is not None:
                 with suppress(OSError):
@@ -417,13 +418,15 @@ class LocalBackend:
             # The terminal copy thread writes after the start, so the log stays open.
             log = output.open("wb")
             try:
-                proc, writer, copier = _spawn_shell(
+                proc, writer, copiers = _spawn_shell(
                     argv,
                     cwd=cwd,
                     env=env,
                     sink=log,
+                    output=output,
                     data=_stdin_bytes(args["stdin"]),
                     is_tty=args["is_tty"],
+                    is_stdin_open=args["is_stdin_open"],
                 )
             except BaseException:
                 log.close()
@@ -439,7 +442,8 @@ class LocalBackend:
                 None if timeout is None else time.monotonic() + timeout,
                 input=writer,
                 log=log,
-                copier=copier,
+                copiers=copiers,
+                is_tty=args["is_tty"],
             )
             self._shells[shell_id] = record
             return self._shell_status(shell_id, record)
@@ -474,17 +478,19 @@ class LocalBackend:
             self._stop_local_process(record)
         if op == "Shell.type":
             pipe = record.input
-            if pipe is None:
+            if pipe is None or pipe.closed:
                 raise errors.VisError(
                     "this shell has no terminal, and its stdin is closed; "
-                    "start it with is_tty=True to type into it"
+                    "start with is_tty=True or is_stdin_open=True"
                 )
-            pipe.write(args["text"].encode())
-            pipe.flush()
+            pipe.send(args["text"], is_enter=args["is_enter"], is_last=args["is_last"])
         if op == "Shell.logs":
+            from blockether.vis._outside import _shell_log_bytes
             from blockether.vis._shell_windows import _read_log, _read_log_window
 
-            data = record.output.read_bytes()
+            data = _shell_log_bytes(
+                record.output, args["stream"] or "out", is_tty=record.is_tty
+            )
             spec = data, args["offset"], args["limit"], args["lines"]
             count = args["max_pages"]
             if count is None:
@@ -522,9 +528,14 @@ class LocalBackend:
         code = record.process.poll()
         if code is not None:
             record.close_io()
-        from blockether.vis._shell_windows import _terminal_text
+        from blockether.vis._outside import _result_text, _shell_stream_fields
 
-        out = _terminal_text(record.output.read_bytes().decode(errors="replace"))
+        out, omitted = _result_text(record.output.read_bytes())
+        streams = (
+            _shell_stream_fields(record.output, is_tty=record.is_tty)
+            if code is not None
+            else {}
+        )
         return {
             "id": shell_id,
             "session_id": record.session,
@@ -535,6 +546,8 @@ class LocalBackend:
             "pid": record.process.pid,
             "exit": code,
             "out": out,
+            "out_omitted_chars": omitted,
+            **streams,
             "timed_out": record.timed_out,
             "is_eof": code is not None,
         }

@@ -7,6 +7,7 @@ from blockether.vis._entities.shell import Mapping
 from blockether.vis._entities.shell import Sequence
 from blockether.vis._entities.shell import ShellLogPage
 from blockether.vis._entities.shell import ShellStatus
+from blockether.vis._entities.shell import ShellStream
 from blockether.vis._ops import Entity
 from blockether.vis._shell_result import AsyncShellResult
 from typing import Any
@@ -24,6 +25,7 @@ class Shell(Entity):
         env: Mapping[str, str | None] | None = ...,
         stdin: str | bytes | None = ...,
         is_tty: bool = ...,
+        is_stdin_open: bool = ...,
         args: Sequence[str] = ...,
         timeout: float | None = ...,
         id: str | None = ...,
@@ -45,10 +47,13 @@ class Shell(Entity):
         lines: int | None = ...,
         limit: int | None = ...,
         max_pages: int | Literal["all"] | None = ...,
+        stream: ShellStream | None = ...,
     ) -> ShellLogPage: ...
     @property
     def pid(self) -> int | None: ...
     async def poll(self) -> AsyncShellResult | None: ...
     async def stop(self) -> ShellStatus: ...
-    async def type(self, text: str) -> ShellStatus: ...
+    async def type(
+        self, text: str, *, is_enter: bool = ..., is_last: bool = ...
+    ) -> ShellStatus: ...
     async def wait(self, timeout: float | None = ...) -> AsyncShellResult: ...

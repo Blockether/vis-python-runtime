@@ -4,13 +4,24 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from types import NotImplementedType
-from typing import TYPE_CHECKING, Any, Never, cast
+from typing import TYPE_CHECKING, Any, Literal, Never, TypedDict, cast
 
 from ._vis_records import shape_text
 from ._wire import JSONValue
 
 if TYPE_CHECKING:
     from ._types_generated import ShellLogPage
+
+ShellStream = Literal["out", "stdout", "stderr"]
+
+
+class ShellLogOptions(TypedDict, total=False):
+    offset: int
+    lines: int
+    limit: int
+    max_pages: int | None
+    stream: ShellStream
+
 
 # The words of a log read that mean another word. The engine reads the same words.
 _SHELL_LOG_ALIASES = {
@@ -75,6 +86,8 @@ class ShellLogs:
         offset: int | None = None,
         lines: int | None = None,
         limit: int | None = None,
+        *,
+        stream: ShellStream | None = None,
         **aliases: int | None,
     ) -> ShellResult:
         """Read one log page.
@@ -83,8 +96,9 @@ class ShellLogs:
         a positive offset for a byte position, or a negative offset to read that
         number of lines from the end. `lines` sets the line window; a negative
         value reads toward the beginning. `limit` sets the byte limit.
+        `stream` selects merged output (`out`), `stdout` or `stderr`.
         """
-        return self._shell._vis_logs(offset, lines, limit, **aliases)
+        return self._shell._vis_logs(offset, lines, limit, stream=stream, **aliases)
 
     def __getattr__(self, name: str) -> Callable[..., object]:
         if name in _SHELL_LOG_TEXT_READS:
@@ -101,12 +115,16 @@ class ShellLogs:
 class ShellResult(dict[str, JSONValue]):
     """Shell fields and a log reader bound to the process that produced them."""
 
-    _vis_logs_spec: dict[str, Any] | None = None
+    _vis_logs_spec: ShellLogOptions | None = None
+    stdout: str
+    stderr: str
+    stdout_omitted_chars: int
+    stderr_omitted_chars: int
 
     def __init__(
         self,
         raw: Mapping[str, JSONValue],
-        read_logs: Callable[[Mapping[str, int | None]], Mapping[str, JSONValue]],
+        read_logs: Callable[[ShellLogOptions], Mapping[str, JSONValue]],
     ) -> None:
         super().__init__(raw)
         self._vis_read_logs = read_logs
@@ -174,12 +192,12 @@ class ShellResult(dict[str, JSONValue]):
         """
         return ShellLogs(self)
 
-    def _vis_log_page(self, spec: Mapping[str, int]) -> ShellResult:
+    def _vis_log_page(self, spec: ShellLogOptions) -> ShellResult:
         page = ShellResult(self._vis_read_logs(spec), self._vis_read_logs)
-        page._vis_logs_spec = dict(spec)
+        page._vis_logs_spec = spec.copy()
         return page
 
-    def _vis_log_spec(self) -> dict[str, int]:
+    def _vis_log_spec(self) -> ShellLogOptions:
         spec = self._vis_logs_spec
         if spec is None:
             raise RuntimeError(
@@ -193,6 +211,8 @@ class ShellResult(dict[str, JSONValue]):
         offset: int | None = None,
         lines: int | None = None,
         limit: int | None = None,
+        *,
+        stream: ShellStream | None = None,
         **aliases: int | None,
     ) -> ShellResult:
         # A NEGATIVE offset reads the last n LINES; a positive one is a byte cursor.
@@ -209,9 +229,13 @@ class ShellResult(dict[str, JSONValue]):
             if named[canonical] is not None:
                 raise TypeError(f"logs: {canonical} named twice, as '{key}' too.")
             named[canonical] = value
-        return self._vis_log_page(
-            {key: value for key, value in named.items() if value is not None}
+        spec = cast(
+            ShellLogOptions,
+            {key: value for key, value in named.items() if value is not None},
         )
+        if stream is not None:
+            spec["stream"] = stream
+        return self._vis_log_page(spec)
 
     def __next__(self) -> ShellResult:
         """Read the next page in the current paging direction. Start with a page from `logs()`.
@@ -231,7 +255,7 @@ class ShellResult(dict[str, JSONValue]):
             cursor = cast("int | None", self.get("next_offset"))
             if cursor is None or cursor in (self.get("offset"), spec.get("offset")):
                 raise StopIteration
-        return self._vis_log_page(dict(spec, offset=int(cursor)))
+        return self._vis_log_page({**spec, "offset": int(cursor)})
 
     def all(self, max_pages: int | None = None) -> str:
         """Read the log window in one host call, starting from this page's request.
@@ -282,6 +306,9 @@ class AsyncShellResult(ShellResult):
         *,
         lines: int | None = None,
         limit: int | None = None,
+        stream: ShellStream | None = None,
     ) -> ShellLogPage:
         """Read one page of the process log."""
-        return await self._read_async_logs(offset, lines=lines, limit=limit)
+        return await self._read_async_logs(
+            offset, lines=lines, limit=limit, stream=stream
+        )

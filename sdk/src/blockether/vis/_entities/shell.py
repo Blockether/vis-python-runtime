@@ -10,7 +10,13 @@ from typing import Any, Literal, TypedDict, cast
 import blockether.vis as _vis
 from blockether.vis._contracts import validate
 from blockether.vis._ops import Entity, Maker, operation
-from blockether.vis._shell_result import AsyncShellResult, ShellResult, _log_page_count
+from blockether.vis._shell_result import (
+    AsyncShellResult,
+    ShellLogOptions,
+    ShellResult,
+    ShellStream,
+    _log_page_count,
+)
 from blockether.vis._types_generated import ShellLogPage
 
 
@@ -31,7 +37,7 @@ def _shell_result(raw: Any, maker: Maker) -> ShellResult | None:
     if maker.flavor == "async":
         return AsyncShellResult(raw, shell.logs)
 
-    def read_logs(options: Mapping[str, int | None]) -> Mapping[str, Any]:
+    def read_logs(options: ShellLogOptions) -> Mapping[str, Any]:
         count: int | Literal["all"] | None = options.get("max_pages")
         if count is None and "max_pages" in options:
             count = "all"
@@ -42,6 +48,7 @@ def _shell_result(raw: Any, maker: Maker) -> ShellResult | None:
                 lines=options.get("lines"),
                 limit=options.get("limit"),
                 max_pages=count,
+                stream=options.get("stream"),
             ),
         )
 
@@ -65,6 +72,8 @@ def _validate_start(args: dict[str, Any]) -> None:
         raise ValueError("Shell stdin must be text, bytes or None")
     if type(args["is_tty"]) is not bool:
         raise ValueError("Shell is_tty must be a bool")
+    if type(args["is_stdin_open"]) is not bool:
+        raise ValueError("Shell is_stdin_open must be a bool")
     words = args["args"]
     if isinstance(words, (str, bytes, bytearray)) or not all(
         isinstance(word, str) for word in words
@@ -105,8 +114,18 @@ def _validate_logs(args: dict[str, Any]) -> None:
             raise ValueError(f"Shell log {name} must be a whole 64-bit integer")
     if args["limit"] is not None and args["limit"] < 0:
         raise ValueError("Shell log limit must not be negative")
+    if args["stream"] not in (None, "out", "stdout", "stderr"):
+        raise ValueError("Shell log stream must be out, stdout or stderr")
     if args["max_pages"] != "all":
         _log_page_count(args["max_pages"])
+
+
+def _validate_input(args: dict[str, Any]) -> None:
+    validate(
+        "gateway",
+        "sdk_shell_input",
+        {key: args[key] for key in ("text", "is_enter", "is_last")},
+    )
 
 
 class Shell(Entity):
@@ -122,6 +141,7 @@ class Shell(Entity):
         env: Mapping[str, str | None] | None = None,
         stdin: str | bytes | None = None,
         is_tty: bool = False,
+        is_stdin_open: bool = False,
         args: Sequence[str] = (),
         timeout: float | None = None,
         id: str | None = None,
@@ -131,8 +151,8 @@ class Shell(Entity):
         """Start the command and keep its process handle.
 
         ``stdin`` is text or bytes for the command; without a terminal, stdin ends
-        after them. ``is_tty=True`` runs the command on a real terminal, and
-        ``type`` writes to it. ``args`` are words after the command, as ``"$@"``.
+        after them unless ``is_stdin_open=True``. ``is_tty=True`` runs the
+        command on a real terminal. ``type`` writes to either open input. ``args`` are words after the command, as ``"$@"``.
         Use ``id`` to name a process for later attachment in the same session.
         Only a jailed extension call can add paths under its session scratch
         directory or its declared writable grants with ``allow_read_write``.
@@ -188,17 +208,25 @@ class Shell(Entity):
         lines: int | None = None,
         limit: int | None = None,
         max_pages: int | Literal["all"] | None = None,
+        stream: ShellStream | None = None,
     ) -> ShellLogPage:
         """Read a byte and line window. A negative offset reads from the end.
 
         Give a positive page count or ``"all"`` to get the window text in one call.
         The offsets and end flag then describe the last page.
+        Select merged output (``"out"``), ``"stdout"`` or ``"stderr"``.
         """
         ...
 
-    @operation("Shell.type", kind="method")
-    def type(self, text: str) -> ShellStatus:
-        """Send text to the process."""
+    @operation("Shell.type", kind="method", validate=_validate_input)
+    def type(
+        self, text: str, *, is_enter: bool = True, is_last: bool = False
+    ) -> ShellStatus:
+        """Send text, adding a newline by default.
+
+        ``is_last=True`` closes piped stdin after the write; empty text only
+        closes it. A terminal ignores ``is_last``.
+        """
         ...
 
     @operation("Shell.stop", kind="method")
