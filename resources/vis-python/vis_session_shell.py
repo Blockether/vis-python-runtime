@@ -16,8 +16,15 @@ def _seconds(value, *, required=False):
     return value
 
 
-# The block deadline and Stop can end this wait sooner.
-_FOREGROUND_WAIT = 30
+# A foreground command gets this long, then moves to the background, as in Codex.
+# wait= can ask for more, up to the cap. The block deadline and Stop end it sooner.
+_FOREGROUND_WAIT = 10
+_FOREGROUND_WAIT_CAP = 600
+
+
+def _foreground_wait(wait):
+    """Seconds a foreground bash waits before it returns a running handle."""
+    return _FOREGROUND_WAIT if wait is None else min(wait, _FOREGROUND_WAIT_CAP)
 _BACKGROUND_NOTE = 'Moved to the background. See session["shells"].'
 
 
@@ -105,8 +112,7 @@ def _bindings(namespace):
             return namespace["__vis_as_result__"](row)
         sh = shell_handle(row)
         if foreground:
-            budget = _FOREGROUND_WAIT if timeout is None else min(timeout, _FOREGROUND_WAIT)
-            if (await observe((sh,), budget))[0]:
+            if (await observe((sh,), _foreground_wait(timeout)))[0]:
                 return await final(sh)
             return moved(sh, row)
         if timeout and not (await observe((sh,), timeout))[0]:
@@ -116,15 +122,16 @@ def _bindings(namespace):
     def bind_bash(invoke):
         def bash(command=None, opts=None, *, id=None, cwd=None, op=None, env=None, stdin=None,
                  is_tty=None, args=None, wait=None, timeout=None, background=False, **kwargs):
-            """Use await bash(...) to run a confined command. Wait up to 30 seconds.
+            """Use await bash(...) to run a confined command. Wait up to 10 seconds.
 
             stdin=text or bytes feeds the command, then stdin ends. is_tty=True runs it on
             a real terminal, and await sh.type(text) writes to it. args=[...] adds words after
             the command, as "$@", without quoting them again.
 
             background=True returns a running handle at once: use await wait(sh, timeout=seconds),
-            then read sh.exit and sh.out. wait=seconds can shorten a foreground wait.
-            If the limit ends first, the call returns a running handle in session["shells"].
+            then read sh.exit and sh.out. wait=seconds sets the foreground wait, up to 600:
+            give a long build or test run wait=300. If the wait ends first, the command keeps
+            running and the call returns its handle in session["shells"]; nothing is killed.
             op='attach' with
             an id returns the handle of a live process."""
             if isinstance(command, dict) and opts is None:
