@@ -18,7 +18,7 @@ def _reference(task):
 
 def _registry(invoke, handles):
     def request(operation, rows):
-        value = invoke(operation, rows)
+        value = invoke._vis_sync(operation, rows)
         if isinstance(value, dict) and (fault := value.get("__vis_file_error__")):
             raise ValueError(fault["message"])
         return value
@@ -62,15 +62,15 @@ def wrap(namespace, row, invoke):
         return _registry(invoke, namespace["__vis_host_tasks__"])
     result = namespace.get("__vis_as_result__")
     if tool == "council.run":
-        async def run(tasks):
-            return result(invoke(_encode(tasks, namespace["SubagentTask"])))
+        def run(tasks):
+            return invoke(_encode(tasks, namespace["SubagentTask"])).map(result)
 
         run.__name__ = "_council_run"
         run.__doc__ = row["summary"]
         return run
     if tool == "council.changed":
         def changed(*, after=None):
-            return result(invoke(after=after))
+            return invoke(after=after).map(result)
 
         changed.__name__ = "_council_changed"
         changed.__doc__ = row["summary"]

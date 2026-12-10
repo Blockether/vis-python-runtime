@@ -23,7 +23,7 @@ class SessionSDK:
         call = _tools.get("session." + service)
         if call is None:
             raise errors.NotSupported("This session does not provide " + service + ".")
-        reply = call(*args, **kwargs)
+        reply = call._vis_sync(*args, **kwargs)
         fault = reply.get("__vis_file_error__") if isinstance(reply, dict) else None
         if fault is not None:
             cls = TypeError if fault["kind"] == "TypeError" else ValueError
@@ -42,7 +42,7 @@ class SessionSDK:
             or source.get("media_type") == _app_media_type()
         )
 
-    def _open_app(self, source, options):
+    def _open_app(self, source, options, *, invoke=None):
         from blockether.vis._attachments import _app_media_type
         from blockether.vis._entities.view import _strip_validators
         from blockether.vis._wire import to_wire
@@ -58,13 +58,19 @@ class SessionSDK:
                 if validators:
                     raise ValueError("An attached view in this session does not take validators.")
             app = {"op": "open", "view": to_wire(view)}
-        reply = self._invoke("attach", {"app": app}, options=options)["value"]
-        return {"placement": "attachment", "_flush_ms": flush_ms, **reply}
+        def opened(reply):
+            return {"placement": "attachment", "_flush_ms": flush_ms, **reply["value"]}
 
-    def attach(self, source, options):
+        if invoke is not None:
+            return invoke({"app": app}, options=options).map(opened)
+        return opened(self._invoke("attach", {"app": app}, options=options))
+
+    def attach(self, source, options, *, invoke):
         from blockether.vis import View
 
-        return View._from_wire(self._open_app(source, options), self.binding)
+        return self._open_app(source, options, invoke=invoke).map(
+            lambda wire: View._from_wire(wire, self.binding)
+        )
 
     def watch(self, view):
         handle = self._invoke(

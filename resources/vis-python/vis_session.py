@@ -110,7 +110,7 @@ def _signature(contract):
     return inspect.Signature(parameters)
 
 
-def _wrapper(row):
+def _wrapper(row, namespace):
     tool_id = row["tool"]
     public = row.get("public_contract")
     contract = row["contract"]
@@ -122,7 +122,7 @@ def _wrapper(row):
     optional = names.difference(required)
     variadic = any(p.get("kind") == "var_keyword" for p in parameters)
 
-    def call(*args, **kwargs):
+    def encode(*args, **kwargs):
         if _tools.get(tool_id) is not call:
             raise VisToolError("tool_not_bound: The tool is no longer bound.", {"code": "tool_not_bound"})
         if signature is not None:
@@ -137,7 +137,10 @@ def _wrapper(row):
             payload = dict(zip(required, args), **kwargs)
         if not tool_id.startswith("session."):
             payload = _tool_records(payload)
-        reply = json.loads(host_call(tool_id, json.dumps(payload, allow_nan=False)))
+        return json.dumps(payload, allow_nan=False)
+
+    def decode(raw):
+        reply = json.loads(raw)
         if "error" in reply:
             fault = reply["error"]
             raise VisToolError(f"{fault['code']}: {fault['message']}", fault)
@@ -148,6 +151,16 @@ def _wrapper(row):
             return materialize(value)
         return value
 
+    def call(*args, **kwargs):
+        return namespace["__vis_start_bound_call__"](
+            tool_id, encode(*args, **kwargs), ".".join(path) if len(path) > 1 else call.__name__, decode, host_call,
+        )
+
+    def sync(*args, **kwargs):
+        # The Python iterator and SDK protocols still require synchronous hooks.
+        return decode(host_call(tool_id, encode(*args, **kwargs)))
+
+    call._vis_sync = sync
     path = _binding_path(row)
     call.__name__ = path[-1]
     if signature is not None:
@@ -169,7 +182,10 @@ def _wrapper(row):
 
 
 def bind_tools(namespace, text):
-    __import__("vis_session_services").bind_tools(namespace, json.loads(text), _tools, _slots, _wrapper, _binding_path)
+    __import__("vis_session_services").bind_tools(
+        namespace, json.loads(text), _tools, _slots, lambda row: _wrapper(row, namespace), _binding_path,
+    )
+    namespace["__vis_package_tools__"] = True
     _protect_bindings(namespace)
 
 

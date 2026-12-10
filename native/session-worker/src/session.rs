@@ -512,7 +512,7 @@ fn shell_hint(is_bound: bool, is_windows: bool) -> String {
     };
     if is_bound {
         format!(
-            "`subprocess`, `os.system` and `os.popen` cannot start a process here. Use the sandbox `{verb}` verb. `{verb}(command)` waits up to 30 seconds. It returns the result if the process exits, or a running handle listed in `session[\"shells\"]`. `{verb}(command, background=True)` returns a running handle: then use `wait(sh, timeout=seconds)`."
+            "`subprocess`, `os.system` and `os.popen` cannot start a process here. Use the sandbox `{verb}` verb. `await {verb}(command)` waits up to 30 seconds. It returns the result if the process exits, or a running handle listed in `session[\"shells\"]`. `await {verb}(command, background=True)` returns a running handle: then use `await wait(sh, timeout=seconds)`."
         )
     } else {
         format!(
@@ -528,7 +528,7 @@ fn shell_hint_keeps_the_platform_verb_and_setting() {
         (false, "bash", "Bash commands"),
         (true, "powershell", "PowerShell commands"),
     ] {
-        assert!(shell_hint(true, is_windows).contains(&format!("`{verb}(command)`")));
+        assert!(shell_hint(true, is_windows).contains(&format!("`await {verb}(command)`")));
         let disabled = shell_hint(false, is_windows);
         assert!(disabled.starts_with("Shell commands are off"));
         assert!(disabled.contains(&format!("`{verb}` is not bound")));

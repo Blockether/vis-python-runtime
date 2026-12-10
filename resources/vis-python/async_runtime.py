@@ -432,14 +432,7 @@ class __vis_Already__:
 
 
 def __vis_awaitable__(v):
-    # Normalize the operand of `await` so awaiting a NON-awaitable just returns
-    # it instead of raising `TypeError: object X can't be used in 'await'
-    # expression`. The classic trap: `x = grep(...)` AUTO-SETTLES on assignment
-    # (so `x` already holds the real ForeignList result), then `await x` blows
-    # up. With this, the stray `await` is harmless — we simply don't care.
-    # Real awaitables (a deferred `__vis_Call__`, a `gather` `__vis_Gather__`,
-    # or anything with `__await__`) pass straight through so `await tool(...)` /
-    # `await gather(...)` keep being driven by `__vis_drive__` exactly as before.
+    # Real awaitables pass through; awaiting a plain value returns it unchanged.
     if isinstance(v, (__vis_Call__, __vis_Gather__)):
         return v
     if __vis_is_awaitable__(v):
@@ -810,7 +803,7 @@ class __VisResultStr__(str):
 
 def __vis_page_rpc__(request):
     route = globals().get("__vis_page_call__")
-    reply = __vis_task_rpc__("__vis_page_call__", request) if route is None else route(request)
+    reply = __vis_task_rpc__("__vis_page_call__", request) if route is None else route._vis_sync(request)
     if isinstance(reply, dict) and "__vis_file_error__" in reply:
         error = reply["__vis_file_error__"]
         cls = ValueError if error["kind"] == "ValueError" else RuntimeError
@@ -1285,7 +1278,10 @@ def __vis_library_awaitable__(aw):
 async def __vis_gather_async__(v):
     import asyncio as std_asyncio
 
-    library = {i for i, aw in enumerate(v.aws) if __vis_library_awaitable__(aw)}
+    if globals().get("__vis_package_tools__"):
+        library = set(range(len(v.aws)))
+    else:
+        library = {i for i, aw in enumerate(v.aws) if __vis_library_awaitable__(aw)}
     if not library:
         return __vis_settle_gather__(v)
 
@@ -1293,13 +1289,15 @@ async def __vis_gather_async__(v):
         try:
             if isinstance(aw, __vis_Gather__):
                 return await __vis_gather_async__(aw)
-            return await __vis_drive_async__(aw)
+            return await __vis_drive_async__(__vis_awaitable__(aw))
         except BaseException as exc:
             if not v.return_exceptions:
                 __vis_mark_slot__(exc, index)
             raise
 
     async def pool_slots():
+        if len(library) == len(v.aws):
+            return [None] * len(v.aws)
         # Keep original slot numbers and the host pool's failure/cancellation
         # contract. Library slots are values here, never dispatched to workers.
         return __vis_settle_gather__(
@@ -1756,6 +1754,10 @@ def __vis_clone_exception__(exc):
     # retained object. Raise a semantic copy while `_exception` remains frame-free.
     if isinstance(exc, __vis_ToolError__):
         return __vis_ToolError__(exc.__vis_orig__, str(exc))
+    from vis_runtime import VisToolError
+
+    if isinstance(exc, VisToolError):
+        return VisToolError(str(exc), exc.vis_data)
     try:
         return type(exc)(*getattr(exc, "args", (str(exc),)))
     except BaseException:
@@ -2302,17 +2304,68 @@ def __vis_restore_host_task__(ident, key, name):
     return task
 
 
+def __vis_start_bound_call__(tool, payload, name, decode, transport):
+    __vis_flush_writes__()
+    ident = transport("__vis_rpc_start__", __vis_json__.dumps({"tool": tool, "payload": payload}))
+    task = _RpcTask(ident, name, decode=decode, transport=transport)
+    pending = globals().get("__vis_unawaited_calls__")
+    if pending is not None:
+        frame = __import__("sys")._getframe(1)
+        while frame is not None and not __vis_is_user_file__(frame.f_code.co_filename):
+            frame = frame.f_back
+        task._pending = pending
+        pending[task] = (name, None if frame is None else frame.f_lineno)
+    return task
+
+
 class _RpcTask(HostTask):
     # The interpreter owns the transport future. Observe it locally; on the wire
     # there is one outstanding request and then its reply (or a cancel event).
-    def __init__(self, ident, name):
+    def __init__(self, ident, name, *, decode=None, transport=None):
         super().__init__(ident, name)
+        if transport is None:
+            from vis_runtime import host_call
+
+            transport = host_call
+        self._transport = transport
+        self._decode_reply = decode
+        self._reply_error = None
+        self._pending = None
         self._cancel_on_await = True
+
+    def map(self, fn):
+        decode = self._decode_reply
+        self._decode_reply = lambda raw: fn(decode(raw))
+        return self
+
+    def _observed(self):
+        if self._pending is not None:
+            if self._outcome is None:
+                self._pending[self] = None
+            else:
+                self._release()
+
+    def _release(self):
+        if self._pending is not None and self._pending.get(self) is None:
+            self._pending.pop(self, None)
+            self._pending = None
+
+    def _error(self):
+        return __vis_clone_exception__(self._reply_error) if self._reply_error is not None else super()._error()
 
     def _wire_reference(self):
         return None  # Not an explicit background handle for the gateway wait tool.
 
     def _settle_reply(self, raw):
+        if self._decode_reply is not None:
+            decode, self._decode_reply = self._decode_reply, None
+            try:
+                self._outcome = {"state": "completed", "value": decode(raw)}
+            except Exception as error:
+                self._reply_error = __vis_clean_exception__(error)
+                self._outcome = {"state": "failed"}
+            self._notify()
+            return
         try:
             outcome = __vis_task_value__(raw)
         except RuntimeError as error:
@@ -2324,36 +2377,38 @@ class _RpcTask(HostTask):
         self._notify()
 
     def _request(self, **options):
-        from vis_runtime import host_call
-
         if self._outcome is None:
             try:
-                raw = host_call("__vis_rpc_take__", self._id)
+                raw = self._transport("__vis_rpc_take__", self._id)
             except RuntimeError as error:
                 self._outcome = {"state": "failed", "error": str(error)}
                 self._notify()
             else:
                 if raw:
                     self._settle_reply(raw)
+            if self._outcome is not None:
+                self._release()
         return self._outcome or {"state": "running"}
 
     async def _wait(self, *, read, observe=False):
         import asyncio as std_asyncio
 
+        self._observed()
         while not self.done():
             await std_asyncio.sleep(0.01)
         return self._value() if read else self._outcome["state"]
 
     def cancel(self, msg=None):
-        from vis_runtime import host_call
-
+        self._observed()
         if self._outcome is not None:
             return False
-        raw = host_call("__vis_rpc_cancel__", self._id)
+        raw = self._transport("__vis_rpc_cancel__", self._id)
         if raw:
             self._settle_reply(raw)
+            self._release()
             return False
         self._outcome = {"state": "cancelled", "message": msg, "cancelling": 1}
+        self._release()
         self._notify()
         return True
 
@@ -2570,6 +2625,8 @@ async def __vis_wait_for__(aw, timeout):
             task.cancel()
             raise TimeoutError()
         return await std_asyncio.wait_for(__vis_drive_async__(task), timeout)
+    if isinstance(aw, _RpcTask):
+        aw._observed()
     if aw.done():
         return aw.result()
     if timeout is not None and timeout <= 0 and not aw._cancel_on_await:
@@ -4969,7 +5026,12 @@ def __vis_normalize_module__(tree, flags):
         bool(flags & __vis_future_mod__.annotations.compiler_flag)
     ).visit(tree)
 
-    # AUTO-SETTLE inline, exactly like the sync per-form path: wrap the value of
+    # Package tools return already-started RPCs. Leave their awaitables where
+    # Python puts them; the block tracks any calls it never awaits.
+    if globals().get("__vis_package_tools__"):
+        return __vis_ast__.fix_missing_locations(tree)
+
+    # Legacy embedder auto-settle, exactly like the sync per-form path: wrap the value of
     # every assignment / bare expression in `__vis_settle__(...)` so a bare
     # deferred tool call (`res = grep(...)`, or a lone `grep(...)`) RUNS in place
     # — later statements (and `print(res)`) then see the real value, not a
@@ -6742,6 +6804,15 @@ def __vis_compile_block__(src, __vis_file__, tree, *, record_imports=False):
     return __vis_code__, assigned, __vis_prot__
 
 
+def __vis_unawaited_note__(pending):
+    for call in pending.values():
+        if call is not None:
+            name, line = call
+            location = "" if line is None else f" at line {line}"
+            return f"{name}(...){location} was not awaited; write await {name}(...)"
+    return None
+
+
 def __vis_run_async__(src):
     g = globals()
     __vis_pin_runtime__(g)
@@ -6758,6 +6829,7 @@ def __vis_run_async__(src):
     )
     exec(__vis_code__, g)
     __vis_kept__ = {n: g[n] for n in __vis_prot__ if n in g}
+    pending = g["__vis_unawaited_calls__"] = {}
     try:
         async def run_block():
             __vis_install_concurrent_wait__()
@@ -6769,7 +6841,14 @@ def __vis_run_async__(src):
                 await std_asyncio.sleep(0)
             return await g["__vis_main__"]()
 
-        __vis_package_value__ = __vis_drive__(run_block())
+        try:
+            __vis_package_value__ = __vis_drive__(run_block())
+        except Exception as failure:
+            if note := __vis_unawaited_note__(pending):
+                raise RuntimeError(note) from failure
+            raise
+        if note := __vis_unawaited_note__(pending):
+            raise RuntimeError(note)
     except BaseException as __vis_err__:
         # Keep the original failure, and the block it failed in, for the host's
         # separate position lookup.
@@ -6780,6 +6859,12 @@ def __vis_run_async__(src):
             raise __vis_stop__ from None
         raise
     finally:
+        g.pop("__vis_unawaited_calls__", None)
+        for task in tuple(pending):
+            try:
+                task.cancel()
+            except Exception:
+                task._pending = None
         # The block is over: everything it wrote through a handle it still holds
         # is on disk now, success or failure alike.
         __vis_flush_writes__()
@@ -6839,7 +6924,7 @@ def __vis_print__(*__vis_a__, **__vis_kw__):
     # other arg pyifies exactly as before.
     __vis_a__ = tuple(
         __vis_settle__(__a__)
-        if isinstance(__a__, (__vis_Call__, __vis_Gather__))
+        if not globals().get("__vis_package_tools__") and isinstance(__a__, (__vis_Call__, __vis_Gather__))
         else __vis_pyify__(__a__)
         for __a__ in __vis_a__
     )

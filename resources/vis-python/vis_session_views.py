@@ -61,7 +61,7 @@ def call(sdk, operation, args):
         return app("close", {"ending": to_wire({k: v for k, v in args.items() if k != "self" and v is not None})})
 
 
-def wait_tasks(namespace, handles, timeout):
+def wait_tasks(handles, timeout):
     """Use the general wait door if the collection includes an app watch."""
     if not any(hasattr(handle, "_session_task_ref") for handle in handles):
         return None
@@ -71,21 +71,21 @@ def wait_tasks(namespace, handles, timeout):
     ):
         raise ValueError("Give a finite, nonnegative number of seconds.")
 
-    def observe():
-        from vis_session_sdk import SessionSDK
+    from vis_session import _tools
 
-        refs = []
-        for handle in handles:
-            if hasattr(handle, "_session_task_ref"):
-                refs.append(handle._session_task_ref())
-            elif hasattr(handle, "_ref"):
-                refs.append(handle._ref())
-            else:
-                raise TypeError("wait takes Tasks of this session.")
-        answer = SessionSDK._invoke(
-            "task_wait", refs, "first",
-            timeout_ms=None if timeout is None else ceil(timeout * 1000),
-        )
+    refs = []
+    for handle in handles:
+        if hasattr(handle, "_session_task_ref"):
+            refs.append(handle._session_task_ref())
+        elif hasattr(handle, "_ref"):
+            refs.append(handle._ref())
+        else:
+            raise TypeError("wait takes Tasks of this session.")
+
+    def observed(answer):
+        if (fault := answer.get("__vis_file_error__")) is not None:
+            cls = TypeError if fault["kind"] == "TypeError" else ValueError
+            raise cls(fault["message"])
         done = {handles[i] for i in answer["done"]}
         pending = {handles[i] for i in answer["pending"]}
         for handle in done:
@@ -96,7 +96,12 @@ def wait_tasks(namespace, handles, timeout):
                 handle._set_snapshot(handle.snapshot())
         return done, pending
 
-    return namespace["__vis_Call__"](observe, (), {}, "wait")
+    door = _tools.get("session.task_wait")
+    if door is None:
+        from blockether.vis.errors import NotSupported
+
+        raise NotSupported("This session does not provide task_wait.")
+    return door(refs, "first", timeout_ms=None if timeout is None else ceil(timeout * 1000)).map(observed)
 
 
 def watch_type(namespace):

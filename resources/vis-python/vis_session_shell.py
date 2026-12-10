@@ -22,7 +22,6 @@ _BACKGROUND_NOTE = 'Moved to the background. See session["shells"].'
 
 
 def _bindings(namespace):
-    deferred = namespace["__vis_Call__"]
     handles = WeakValueDictionary()
 
     class ShellTask(namespace["ShellTask"]):
@@ -37,7 +36,8 @@ def _bindings(namespace):
             self._set_snapshot({"__vis_display__": row["display"], "value": row["snapshot"]})
 
         def _shell_call(self, operation, options):
-            return namespace["_session_shell_operation"](self._ref(), operation, options)
+            door = namespace["_session_shell_operation"]
+            return door._vis_sync(self._ref(), operation, options)
 
         def _shell_op(self, name, args):
             if name == "_shell_logs":
@@ -70,6 +70,9 @@ def _bindings(namespace):
 
     def observe(shells, timeout):
         reply = namespace["_session_shell_wait"]([sh._ref() for sh in shells], timeout)
+        return reply.map(lambda value: observed(shells, value))
+
+    def observed(shells, reply):
         for index, info in zip(reply["done"], reply["finished"], strict=True):
             if info["snapshot"] is not None:
                 shells[index]._apply(info)
@@ -79,29 +82,47 @@ def _bindings(namespace):
         # A wait can see the exit without the last snapshot. Then read it once.
         return sh.snapshot() if sh._snapshot.get("status") == "running" else sh._snapshot
 
-    def open_shell(invoke, options, timeout, foreground=False):
-        row = invoke(options)
-        if not isinstance(row, dict) or "token" not in row:
-            return namespace["__vis_as_result__"](row)
+    def shell_handle(row):
         key = (row["id"], row["token"])
         sh = handles.get(key)
         if sh is None:
             sh = handles[key] = ShellTask(row)
         else:
             sh._apply(row)
-        if foreground:
-            budget = _FOREGROUND_WAIT if timeout is None else min(timeout, _FOREGROUND_WAIT)
-            if observe((sh,), budget)[0]:
-                return final(sh)
-            # The host already tracks the process. Do not spend another RPC on
-            # a snapshot after the wait budget ends.
-            snapshot = row["snapshot"]
-            note = " ".join(filter(None, (snapshot.get("note"), _BACKGROUND_NOTE)))
-            sh._apply({"display": row["display"] + "\n" + _BACKGROUND_NOTE,
-                       "snapshot": {**snapshot, "note": note}})
-        elif timeout and not observe((sh,), timeout)[0]:
-            sh._set_snapshot(sh.snapshot())
         return sh
+
+    def moved(sh, row):
+        snapshot = row["snapshot"]
+        note = " ".join(filter(None, (snapshot.get("note"), _BACKGROUND_NOTE)))
+        sh._apply({"display": row["display"] + "\n" + _BACKGROUND_NOTE,
+                   "snapshot": {**snapshot, "note": note}})
+        return sh
+
+    class ShellRequest:
+        def __init__(self, request, timeout, foreground):
+            self.request = request
+            self.timeout = timeout
+            self.foreground = foreground
+
+        def __await__(self):
+            return self.finish().__await__()
+
+        def close(self):
+            self.request.cancel()
+
+        async def finish(self):
+            row = await self.request
+            if not isinstance(row, dict) or "token" not in row:
+                return namespace["__vis_as_result__"](row)
+            sh = shell_handle(row)
+            if self.foreground:
+                budget = _FOREGROUND_WAIT if self.timeout is None else min(self.timeout, _FOREGROUND_WAIT)
+                if (await observe((sh,), budget))[0]:
+                    return final(sh)
+                return moved(sh, row)
+            if self.timeout and not (await observe((sh,), self.timeout))[0]:
+                sh._set_snapshot(sh.snapshot())
+            return sh
 
     def bind_bash(invoke):
         def bash(command=None, opts=None, *, id=None, cwd=None, op=None, env=None, stdin=None,
@@ -112,7 +133,7 @@ def _bindings(namespace):
             a real terminal, and sh.type(text) writes to it. args=[...] adds words after
             the command, as "$@", without quoting them again.
 
-            background=True returns a running handle at once: use wait(sh, timeout=seconds),
+            background=True returns a running handle at once: use await wait(sh, timeout=seconds),
             then read sh.exit and sh.out. wait=seconds can shorten a foreground wait.
             If the limit ends first, the call returns a running handle in session["shells"].
             op='attach' with
@@ -140,7 +161,7 @@ def _bindings(namespace):
             seconds = options.pop("wait", wait)
             foreground = not background and "op" not in options
             seconds = None if foreground and seconds is None else _seconds(seconds)
-            return deferred(open_shell, (invoke, options, seconds, foreground), {}, "shell")
+            return ShellRequest(invoke(options), seconds, foreground)
         # The model verb is `powershell` on native Windows. The service stays `session.shell`.
         bash.__name__ = "powershell" if os_name == "nt" else "bash"
         return bash
@@ -150,17 +171,17 @@ def _bindings(namespace):
         shells = tuple(shells) if isinstance(shells, (list, tuple, set, frozenset)) else (shells,)
         from vis_session_views import wait_tasks
 
-        if (task_wait := wait_tasks(namespace, shells, timeout)) is not None:
+        if (task_wait := wait_tasks(shells, timeout)) is not None:
             return task_wait
         # A foreground bash call gives a finished result. A wait on it ends at once.
         result = namespace["__VisShell__"]
         finished = [sh for sh in shells if isinstance(sh, result) and sh.done()]
         if finished:
             pending = {sh for sh in shells if not any(sh is f for f in finished)}
-            return deferred(lambda: (set(finished), pending), (), {}, "wait")
+            return namespace["__vis_Already__"]((set(finished), pending))
         if not shells or not all(isinstance(sh, ShellTask) for sh in shells):
             raise TypeError("wait takes a shell handle or a nonempty collection of shell handles.")
-        return deferred(observe, (shells, _seconds(timeout, required=True)), {}, "wait")
+        return observe(shells, _seconds(timeout, required=True))
 
     return bind_bash, wait
 

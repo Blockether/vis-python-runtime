@@ -26,7 +26,7 @@ def wrap(row, invoke):
     required = tuple(p["name"] for p in row["contract"]["parameters"] if p["required"])
     positions = (_READERS[tool],) if tool in _READERS else required
 
-    async def call(*args, **kwargs):
+    def call(*args, **kwargs):
         if len(args) > len(positions) or set(positions[:len(args)]).intersection(kwargs):
             raise TypeError(f"Invalid positional arguments for {tool}.")
         kwargs = dict(zip(positions, args), **kwargs)
@@ -61,7 +61,7 @@ class _Member:
     def __vis_doc_name__(self):
         return self._name
 
-    async def __call__(self, *args, **kwargs):
+    def __call__(self, *args, **kwargs):
         if len(args) > 1 or (args and not isinstance(args[0], dict)):
             raise TypeError(f"{self._name} takes keyword arguments or one dict of arguments.")
         arguments = {**(args[0] if args else {}), **kwargs}

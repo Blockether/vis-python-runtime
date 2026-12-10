@@ -60,18 +60,24 @@ def wrap(namespace, row, invoke):
     if row["tool"] == service:
         return invoke
 
-    def reply(*args, **kwargs):
-        value = invoke(*_wire(args), **_wire(kwargs))
+    def check(value):
         fault = value.get("__vis_file_error__") if isinstance(value, dict) else None
         if fault:
             raise getattr(builtins, fault["kind"], ValueError)(fault["message"])
         return value
 
+    def reply(*args, **kwargs):
+        return invoke(*_wire(args), **_wire(kwargs)).map(check)
+
+    def sync(*args, **kwargs):
+        return check(invoke._vis_sync(*_wire(args), **_wire(kwargs)))
+
+    reply._vis_sync = sync
     if (shell := vis_session_shell.wrap(namespace, service, reply)) is not None:
         return shell
 
     def page(*args, **kwargs):
-        return namespace["__vis_as_result__"](reply(*args, **kwargs))
+        return reply(*args, **kwargs).map(namespace["__vis_as_result__"])
 
     def read_session(session_id=None, **options):
         if isinstance(session_id, dict):
@@ -87,15 +93,17 @@ def wrap(namespace, row, invoke):
             if key in kwargs:
                 raise TypeError(f"ls got multiple values for {key}.")
             kwargs[key] = val
-        result = reply(paths=paths, options=kwargs)
-        return result if isinstance(result, list) else namespace["__vis_as_result__"](result)
+        return reply(paths=paths, options=kwargs).map(
+            lambda result: result if isinstance(result, list) else namespace["__vis_as_result__"](result)
+        )
 
     def show(path, start=1, end=None, *, limit=250):
         return page(fspath(path), start=_edit_value(start), end=_edit_value(end), limit=_edit_value(limit))
 
     def edit(path, old, new=None):
-        result = reply(fspath(path), _edit_value(old), new=_edit_value(new))
-        return namespace["__VisResultStr__"](result["value"])
+        return reply(fspath(path), _edit_value(old), new=_edit_value(new)).map(
+            lambda result: namespace["__VisResultStr__"](result["value"])
+        )
 
     def grep(*args, **kwargs):
         if len(args) > 1 or (args and not isinstance(args[0], dict)):
@@ -115,17 +123,19 @@ def wrap(namespace, row, invoke):
             raise TypeError("attach: audience named twice - pass one.")
         sdk = namespace.get("__vis_package_sdk__")
         if sdk is not None and sdk.is_app(source):
-            return sdk.attach(source, {**options, **aliases})
+            return sdk.attach(source, {**options, **aliases}, invoke=reply)
         encoded = _attachment_value(source)
         if isinstance(encoded, dict) and len(encoded["base64"]) > 1_048_576:
             raise ValueError("attach: the package wire limit was exceeded. Attach a file under the session root by path.")
-        result = reply(encoded, options={**options, **aliases})
-        if result["__vis_print__"] is not None:
-            print(result["__vis_print__"])
-        return result["value"]
+        def attached(result):
+            if result["__vis_print__"] is not None:
+                print(result["__vis_print__"])
+            return result["value"]
+
+        return reply(encoded, options={**options, **aliases}).map(attached)
 
     def list_attachments(name=None):
-        return [_attachment_row(row) for row in reply(filename=name)]
+        return reply(filename=name).map(lambda rows: [_attachment_row(row) for row in rows])
 
     def attachment(target, version=None):
         if isinstance(target, dict):
@@ -133,13 +143,15 @@ def wrap(namespace, row, invoke):
         return reply(target, version=version)
 
     def get_attachment(target, version=None):
-        return _attachment_row(attachment(target, version))
+        return attachment(target, version).map(_attachment_row)
 
     def read_attachment(target, version=None):
-        return base64.b64decode(attachment(target, version), validate=True)
+        return attachment(target, version).map(lambda data: base64.b64decode(data, validate=True))
 
     def show_attachment(target, version=None):
-        return dict(zip(("id", "filename", "media_type", "size"), attachment(target, version), strict=True))
+        return attachment(target, version).map(
+            lambda row: dict(zip(("id", "filename", "media_type", "size"), row, strict=True))
+        )
 
     def doc(facts, target, live=None):
         return reply(facts, target, live=live)

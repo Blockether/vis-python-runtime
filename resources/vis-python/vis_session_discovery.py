@@ -127,7 +127,9 @@ def bindings(namespace, doc, apropos):
 
     def find(pattern=""):
         pattern = "" if pattern is None else str(pattern)
-        reply = apropos(_facts(namespace, full_page=False), pattern)
+        return apropos(_facts(namespace, full_page=False), pattern).map(found)
+
+    def found(reply):
         items = []
         for row, text in zip(reply["value"], reply["row_displays"], strict=True):
             value = item(row["kind"], row["name"], row["body"])
