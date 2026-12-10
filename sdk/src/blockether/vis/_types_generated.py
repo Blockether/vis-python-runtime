@@ -2877,6 +2877,7 @@ class SessionPrompt(TypedDict):
     chars: int
     lines: int
     tokens: int
+    token_source: Literal["provider", "estimate"]
     digest: str
 
 
