@@ -97,7 +97,7 @@
     },
     "prompts": {
       "core": "Run Python in the session sandbox. Await Vis tool calls.",
-      "capabilities": "Vis configures the bindings for each session."
+      "capabilities": "{{#shell_on}}Run commands with `{{shell}}`; `subprocess` also works.{{/shell_on}}{{^shell_on}}Shell commands are off in this session; `subprocess`, `os.system` and `os.popen` raise.{{/shell_on}}"
     }
   },
   "protocols": {

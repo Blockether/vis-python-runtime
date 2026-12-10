@@ -379,6 +379,15 @@ except RuntimeError:
         result, _ = self.terminal(host, 4)
         self.assertIn("starting a process is refused", result["fault"]["message"])
 
+    def test_a_bound_shell_verb_allows_processes(self):
+        host = self.host()
+        configure = self.valid["configure"]
+        shell = {"path": ["bash"], "id": "shell", "params": []}
+        host.send(dict(configure, id=4, revision=2, tools=configure["tools"] + [shell]))
+        self.assertEqual(host.read(), {"id": 4, "value": {}})
+        self.evaluate(host, 5, 'import os; print(os.system("true"))', revision=2)
+        self.assertEqual(self.terminal(host, 5)[1], "0\n")
+
     def test_revision_collision_is_atomic_and_aliases_expire(self):
         host = self.host()
         self.evaluate(host, 3, "alias = demo.say; test_name = 7")

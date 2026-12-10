@@ -88,6 +88,7 @@ class Policy:
             [root, sys.base_prefix, sys.prefix, sys.executable], grants.get("read", [])
         )
         self.write = _roots([scratch], grants.get("write", []))
+        self.processes = False
         self.local = threading.local()
         self.threads = threading.RLock()
         self.raw_threads = 0
@@ -122,7 +123,7 @@ class Policy:
     def audit(self, event, args):
         if event.startswith("socket."):
             raise PermissionError("This runtime package has no network access.")
-        if event in _PROCESS:
+        if event in _PROCESS and not self.processes:
             raise RuntimeError(PROCESS_ERROR)
         if event.startswith(("ctypes.", "cffi.")):
             raise RuntimeError(NATIVE_ERROR)
