@@ -16,7 +16,9 @@ from test_agent_extension_lifecycle import gateway as gateway
 def recipe(tmp_path, monkeypatch):
     document = VIS / "resources/vis-docs/extension-design.md"
     source = re.search(
-        r"```python\n# code_quality.py\n(.*?)\n```", document.read_text(), re.S
+        r"```python\n# code_quality.py\n(.*?)\n```",
+        document.read_text(encoding="utf-8"),
+        re.S,
     )[1]
     entry = tmp_path / ".vis/extensions/code_quality.py"
     entry.parent.mkdir(parents=True)

@@ -26,7 +26,11 @@ def _recipe_source(name):
     docs = VIS / "resources/vis-docs"
     # A recipe lives on a Python SDK page or on a <topic>-api page.
     documents = sorted([*docs.glob("python-*.md"), *docs.glob("*-api.md")])
-    matches = [match for doc in documents if (match := pattern.search(doc.read_text()))]
+    matches = [
+        match
+        for doc in documents
+        if (match := pattern.search(doc.read_text(encoding="utf-8")))
+    ]
     assert matches, f"Missing executable example: {name}"
     return matches[0][1]
 
@@ -428,7 +432,9 @@ def live_project(tmp_path, monkeypatch):
     # Gateway credentials and its database must not be part of the inspected project.
     state = tmp_path / "gateway-state"
     (state / ".vis").mkdir(parents=True)
-    (state / ".vis/config.yml").write_text((config / "config.yml").read_text())
+    (state / ".vis/config.yml").write_text(
+        (config / "config.yml").read_text(encoding="utf-8")
+    )
     (work / "README.md").write_text(
         "A disposable project for testing Vis SDK calls. No files should change.\n"
     )

@@ -1063,6 +1063,8 @@ def test_raw_sdk_sends_none_query_as_omitted():
 
 
 def test_task_accepts_owner_ended_cancellation():
-    task = json.loads((CONTRACT / "fixtures/task-owner-ended.json").read_text())
+    task = json.loads(
+        (CONTRACT / "fixtures/task-owner-ended.json").read_text(encoding="utf-8")
+    )
     Draft202012Validator(_contracts.schema("task")).validate(task)
     assert task["cancel_reason"] == "owner_ended"

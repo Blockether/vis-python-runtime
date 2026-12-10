@@ -810,7 +810,9 @@ def test_monorepo_selectors_require_an_unambiguous_installed_folder(
             '"1.0.0"', '"1.1.0"'
         ),
     )
-    receipt = json.loads((target / "vis-greeter/1.1.0/receipt.json").read_text())
+    receipt = json.loads(
+        (target / "vis-greeter/1.1.0/receipt.json").read_text(encoding="utf-8")
+    )
     receipt.update(name="another-package", subdirectory=other_folder)
     (other / "receipt.json").write_text(json.dumps(receipt))
     (target / "another-package/current").symlink_to("1.1.0")
@@ -1699,7 +1701,7 @@ def test_frozen_sync_does_not_keep_a_snapshot_with_another_revision(releases, re
     _metadata, target, _commands = releases
     installed = package.sync(_pinned("1.0.0"), target, trust=True, frozen=True)[0]
     receipt = Path(installed["path"]) / "receipt.json"
-    data = json.loads(receipt.read_text())
+    data = json.loads(receipt.read_text(encoding="utf-8"))
     data["revision"] = revision
     receipt.write_text(json.dumps(data))
     assert package.sync(_pinned("9.9.9"), target, trust=True, frozen=True)[0][
@@ -1713,7 +1715,9 @@ def test_sync_fails_only_the_package_of_a_receipt_with_a_missing_field(releases,
     _metadata, target, _commands = releases
     installed = package.sync(_pinned("1.0.0"), target, trust=True, frozen=True)[0]
     receipt = Path(installed["path"]) / "receipt.json"
-    receipt.write_text(json.dumps({**json.loads(receipt.read_text()), field: None}))
+    receipt.write_text(
+        json.dumps({**json.loads(receipt.read_text(encoding="utf-8")), field: None})
+    )
     row = package.sync(_pinned("1.1.0"), target, trust=True, frozen=True)[0]
     assert row["status"] == "failed"
 
@@ -1802,7 +1806,7 @@ def test_sync_row_timing_stays_out_of_the_saved_record(releases):
     }
     installed = package.sync(configured, target, trust=True)[0]
     assert {"ms", "lock_wait_ms", "git_ms"} <= set(installed["timing"])
-    saved = package.json.loads((target / ".sync.json").read_text())
+    saved = package.json.loads((target / ".sync.json").read_text(encoding="utf-8"))
     assert "timing" not in saved["vis-greeter"]["result"]
     assert package.sync(configured, target, trust=True)[0]["status"] == "cached"
 
@@ -1959,7 +1963,9 @@ def test_sync_reuses_unchanged_packages_in_a_copied_project(releases, tmp_path):
     assert result["status"] == "cached"
     assert result["path"] == str(copy / "vis-greeter/1.0.0")
     assert commands == fetched
-    record = json.loads((copy / ".sync.json").read_text())["vis-greeter"]
+    record = json.loads((copy / ".sync.json").read_text(encoding="utf-8"))[
+        "vis-greeter"
+    ]
     assert record["target"] == str(copy / "vis-greeter/1.0.0")
     assert record["result"]["path"] == str(copy / "vis-greeter/1.0.0")
     assert package.sync({}, copy, trust=True, prune=True)[0]["status"] == "removed"
@@ -1979,7 +1985,9 @@ def test_sync_refusal_names_the_recovery_step(releases, tmp_path):
     shutil.copytree(target, copy, symlinks=True)
     receipt = copy / "vis-greeter/1.0.0/receipt.json"
     receipt.write_text(
-        json.dumps({**json.loads(receipt.read_text()), "revision": "0" * 40})
+        json.dumps(
+            {**json.loads(receipt.read_text(encoding="utf-8")), "revision": "0" * 40}
+        )
     )
     result = package.sync({"vis-greeter": spec}, copy, trust=True)[0]
     assert result["status"] == "failed"

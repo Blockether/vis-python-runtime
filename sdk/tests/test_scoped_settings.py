@@ -17,10 +17,8 @@ def declaration(**fields):
 
 
 def test_every_nonempty_scope_combination():
-    schema = (
-        CONTRACT / "schema/toggle.json"
-    )
-    scopes = json.loads(schema.read_text())["$defs"]["scope"]["enum"]
+    schema = CONTRACT / "schema/toggle.json"
+    scopes = json.loads(schema.read_text(encoding="utf-8"))["$defs"]["scope"]["enum"]
     for size in range(1, len(scopes) + 1):
         for allowed in combinations(scopes, size):
             spec, _ = declaration(

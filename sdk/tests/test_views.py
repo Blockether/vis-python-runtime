@@ -12,7 +12,9 @@ from blockether.vis.types import Event
 
 
 def fixtures():
-    return json.loads((_contracts._DATA / "fixtures/view.json").read_text())
+    return json.loads(
+        (_contracts._DATA / "fixtures/view.json").read_text(encoding="utf-8")
+    )
 
 
 def record(name, sample):

@@ -118,7 +118,7 @@ def test_cancelling_a_long_poll_closes_its_request_without_blocking_the_loop() -
                 while not stop.wait(0.02):
                     output.write(b" " * 32768)
                     output.flush()
-            except (BrokenPipeError, ConnectionResetError):
+            except ConnectionError:
                 disconnected.set()
 
         return 200, held, "application/json"
@@ -180,7 +180,7 @@ def test_closing_an_async_signal_iterator_closes_its_http_stream() -> None:
                 while not stop.wait(0.02):
                     output.write(b": ping\n\n")
                     output.flush()
-            except (BrokenPipeError, ConnectionResetError):
+            except ConnectionError:
                 disconnected.set()
 
         return 200, stream, "text/event-stream"
@@ -280,7 +280,7 @@ def test_async_view_callback_is_bound_and_stops_on_close() -> None:
                     while not stop.wait(0.02):
                         output.write(b": ping\n\n")
                         output.flush()
-                except (BrokenPipeError, ConnectionResetError):
+                except ConnectionError:
                     disconnected.set()
 
             return 200, stream, "text/event-stream"

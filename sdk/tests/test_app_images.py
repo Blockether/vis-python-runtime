@@ -108,7 +108,7 @@ def test_image_refuses_a_large_picture_and_bytes_of_another_type(tmp_path):
 
 
 FIXTURES = CONTRACT / "fixtures"
-PICTURES = json.loads((FIXTURES / "app-pictures.json").read_text())
+PICTURES = json.loads((FIXTURES / "app-pictures.json").read_text(encoding="utf-8"))
 # The words of each refused rule, as `read_picture` (and the engine) gives them.
 REASONS = {
     # The schema enum refuses it first where a view is checked as a whole.

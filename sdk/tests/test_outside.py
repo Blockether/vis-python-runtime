@@ -160,7 +160,12 @@ def test_state_survives_the_call_that_wrote_it(outside_home):
     _outside.state_put("deploy", {"env": "staging", "count": 2})
     assert _outside.state_get("deploy") == {"env": "staging", "count": 2}
     assert "deploy" in _outside.state_keys()
-    assert json.loads((outside_home / "state.json").read_text())["deploy"]["count"] == 2
+    assert (
+        json.loads((outside_home / "state.json").read_text(encoding="utf-8"))["deploy"][
+            "count"
+        ]
+        == 2
+    )
     _outside.state_del("deploy")
     assert "deploy" not in _outside.state_keys()
     assert _outside.state_get("deploy") is None

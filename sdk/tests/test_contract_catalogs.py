@@ -440,7 +440,9 @@ def test_an_activity_label_grows_with_the_schema(monkeypatch):
 
 
 def test_a_projection_reads_the_byte_bound_of_the_schema(monkeypatch):
-    fixture = json.loads((_contracts._DATA / "fixtures/activity.json").read_text())
+    fixture = json.loads(
+        (_contracts._DATA / "fixtures/activity.json").read_text(encoding="utf-8")
+    )
     fixture["rows"][0]["presentation"] = vis.ActivityPresentation(
         "Run", "ten bytes!"
     ).to_wire()

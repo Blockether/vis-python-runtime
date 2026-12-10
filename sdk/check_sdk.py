@@ -556,7 +556,9 @@ OLD_TEXT = re.compile(
 
 
 def text_checks(path: Path) -> Iterator[tuple[int, str]]:
-    for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+    for number, line in enumerate(
+        path.read_text(encoding="utf-8", errors="replace").splitlines(), 1
+    ):
         if match := OLD_TEXT.search(line):
             yield number, f"old SDK import {match.group(0)} in embedded source"
 

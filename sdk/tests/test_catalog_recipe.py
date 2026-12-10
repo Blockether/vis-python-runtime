@@ -15,7 +15,9 @@ from sdk_paths import VIS, call_example
 def recipe(monkeypatch):
     document = VIS / "resources/vis-docs/extension-design.md"
     source = re.search(
-        r"```python\n# counter.py\n(.*?)\n```", document.read_text(), re.S
+        r"```python\n# counter.py\n(.*?)\n```",
+        document.read_text(encoding="utf-8"),
+        re.S,
     )[1]
     module = ModuleType("counter_recipe")
     monkeypatch.setitem(sys.modules, module.__name__, module)

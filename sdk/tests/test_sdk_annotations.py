@@ -82,7 +82,7 @@ def test_class_annotations_do_not_name_a_member_of_the_class():
     source = Path(vis.__file__).parent
     shadowed = []
     for path in sorted(source.rglob("*.py")):
-        for cls in ast.walk(ast.parse(path.read_text())):
+        for cls in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if not isinstance(cls, ast.ClassDef):
                 continue
             members = {

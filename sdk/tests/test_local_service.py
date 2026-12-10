@@ -8,7 +8,6 @@ import subprocess
 import sys
 import textwrap
 import time
-from pathlib import Path
 
 import pytest
 from blockether.vis import Client, Session, errors
@@ -159,11 +158,14 @@ def test_gateway_stops_after_its_last_client_and_starts_again(gateway):
     # A forgotten gateway must not run forever: it stops when the last lease ends.
     command, home = gateway
     with Client.local(executable=command, home=home):
-        pid = json.loads((home / "gateway.json").read_text())["pid"]
+        pid = json.loads((home / "gateway.json").read_text(encoding="utf-8"))["pid"]
     _wait_exit(pid)
     assert not _alive(pid)
     with Client.local(executable=command, home=home):
-        assert json.loads((home / "gateway.json").read_text())["pid"] != pid
+        assert (
+            json.loads((home / "gateway.json").read_text(encoding="utf-8"))["pid"]
+            != pid
+        )
     assert len(_starts(home)) == 2
 
 
@@ -183,7 +185,7 @@ def test_gateway_keeps_push_state_and_logs_in_its_home(gateway, tmp_path):
     for executable in (command, [str(launcher)]):
         with Client.local(executable=executable, home=home):
             folder = home.resolve()
-            properties = json.loads((home / "properties").read_text())
+            properties = json.loads((home / "properties").read_text(encoding="utf-8"))
             assert f"-Dvis.push.home={folder / 'push'}" in properties
             assert f"-Dvis.logs.dir={folder / 'logs'}" in properties
         Client.local(home=home).shutdown()
@@ -194,7 +196,7 @@ def test_concurrent_ensure_starts_one_gateway(gateway):
     code = (
         "from pathlib import Path; from blockether.vis import Client; "
         f"client = Client.local(executable={command!r}, home={str(home)!r}); "
-        f"client.connect(); print((Path({str(home)!r}) / 'gateway.json').read_text())"
+        f"client.connect(); print((Path({str(home)!r}) / 'gateway.json').read_text(encoding='utf-8'))"
     )
     callers = [
         subprocess.Popen(
@@ -230,7 +232,7 @@ def test_a_stale_record_is_replaced_without_ending_its_process(gateway):
         client = Client.local(executable=command, home=home)
         with client:
             pass
-        record = json.loads((home / "gateway.json").read_text())
+        record = json.loads((home / "gateway.json").read_text(encoding="utf-8"))
         assert record["pid"] != stranger.pid
         assert record["url"] != "http://127.0.0.1:9"
         assert stranger.poll() is None
@@ -243,7 +245,7 @@ def test_shutdown_ends_the_gateway_and_closes_its_client(gateway):
     command, home = gateway
     other = Client.local(executable=command, home=home).connect()
     client = Client.local(executable=command, home=home).connect()
-    pid = json.loads((home / "gateway.json").read_text())["pid"]
+    pid = json.loads((home / "gateway.json").read_text(encoding="utf-8"))["pid"]
     # An explicit shutdown ends the gateway while clients still hold leases.
     with client:
         assert client.shutdown() is True
@@ -275,7 +277,7 @@ def test_real_local_service(tmp_path, monkeypatch):
             session = Session.get(session_id)
             assert session.read().id == session.id
             assert session.turns() == []
-            pid = json.loads((home / "gateway.json").read_text())["pid"]
+            pid = json.loads((home / "gateway.json").read_text(encoding="utf-8"))["pid"]
             started = time.monotonic()
             with Client.local(executable=argv, home=home):
                 assert time.monotonic() - started < 5

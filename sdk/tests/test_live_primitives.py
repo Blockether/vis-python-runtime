@@ -145,7 +145,7 @@ def test_shared_fixture_covers_every_primitive_and_spinner():
             nodes.append(node)
             collect(node.get("children", []))
 
-    collect(json.loads(fixture.read_text())["nodes"])
+    collect(json.loads(fixture.read_text(encoding="utf-8"))["nodes"])
     branches = definition("view", "component")["oneOf"]
     inputs = {
         branch["properties"]["type"]["const"]
@@ -167,7 +167,9 @@ def test_documented_review_example_accepts_a_real_operator_press(monkeypatch, ba
     document = VIS / "resources/vis-docs/live-views.md"
     example = next(
         block
-        for block in re.findall(r"```python\n(.*?)\n```", document.read_text(), re.S)
+        for block in re.findall(
+            r"```python\n(.*?)\n```", document.read_text(encoding="utf-8"), re.S
+        )
         if "Tests passed" in block and "View.open" in block
     )
 
@@ -337,7 +339,9 @@ def test_adjacent_unbatched_sets_share_one_request_without_crossing_other_ops(
 def _canvas_fixture():
     path = CONTRACT / "fixtures/live-primitives.json"
     return next(
-        node for node in json.loads(path.read_text())["nodes"] if node["id"] == "canvas"
+        node
+        for node in json.loads(path.read_text(encoding="utf-8"))["nodes"]
+        if node["id"] == "canvas"
     )
 
 
@@ -1140,7 +1144,9 @@ def test_ask_sends_one_component_tree():
         assert backend.nodes[1] == {"type": "card", "id": "c", "title": "Card"}
 
 
-ASK_CASES = json.loads((_contracts._DATA / "fixtures" / "view.json").read_text())
+ASK_CASES = json.loads(
+    (_contracts._DATA / "fixtures" / "view.json").read_text(encoding="utf-8")
+)
 
 
 @pytest.mark.parametrize("case", ASK_CASES["form_refusals"], ids=lambda f: f["name"])
@@ -1164,10 +1170,8 @@ def test_a_panel_view_pushes_events_to_its_open_callback(backend):
 
 
 def _fixture_timeline():
-    fixture = (
-        CONTRACT / "fixtures/live-primitives.json"
-    )
-    nodes = json.loads(fixture.read_text())["nodes"]
+    fixture = CONTRACT / "fixtures/live-primitives.json"
+    nodes = json.loads(fixture.read_text(encoding="utf-8"))["nodes"]
     return next(node for node in nodes if node["type"] == "timeline")
 
 
@@ -1334,9 +1338,7 @@ def test_a_datetime_input_holds_a_value_to_its_mode_and_bounds(monkeypatch, host
 
 
 LOG_CASES = json.loads(
-    (
-        CONTRACT / "fixtures/app-log.json"
-    ).read_text()
+    (CONTRACT / "fixtures/app-log.json").read_text(encoding="utf-8")
 )["cases"]
 
 

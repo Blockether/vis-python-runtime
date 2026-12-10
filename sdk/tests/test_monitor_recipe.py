@@ -17,7 +17,7 @@ from sdk_paths import VIS, call_example
 @pytest.fixture
 def recipe(monkeypatch):
     document = VIS / "resources/vis-docs/live-views.md"
-    source = document.read_text()
+    source = document.read_text(encoding="utf-8")
     module = ModuleType("monitor")
     monkeypatch.setitem(sys.modules, "monitor", module)
     code = re.search(r"```python\n# monitor.py\n(.*?)\n```", source, re.S)[1]

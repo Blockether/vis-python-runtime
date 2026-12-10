@@ -130,7 +130,7 @@ async def async_(council: aio.Council, session: aio.Session) -> None:
     errors = json.loads(run.stdout)["generalDiagnostics"]
     lines = [
         i
-        for i, row in enumerate(source.read_text().splitlines())
+        for i, row in enumerate(source.read_text(encoding="utf-8").splitlines())
         if row.endswith("# error")
     ]
     assert [(error["range"]["start"]["line"], error["rule"]) for error in errors] == [
@@ -435,7 +435,7 @@ def test_tool_records_have_the_same_shape_on_each_backend(transport, tmp_path):
     with endpoint(respond) as (url, _), Client.gateway(url) as client:
         with Agent(tmp_path, client=client, extensions=[ext]) as agent:
             agent.run("Read rows")
-    assert json.loads(accepted.read_text()) == receipt
+    assert json.loads(accepted.read_text(encoding="utf-8")) == receipt
 
 
 def test_cyclic_tool_input_is_rejected_before_calling_the_tool():

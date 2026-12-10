@@ -91,7 +91,7 @@ def endpoint(respond, *, handshake=False):
                 self.end_headers()
                 try:
                     value(self.wfile)
-                except (BrokenPipeError, ConnectionResetError):
+                except ConnectionError:
                     pass
                 self.close_connection = True
                 return
@@ -104,7 +104,7 @@ def endpoint(respond, *, handshake=False):
             self.end_headers()
             try:
                 self.wfile.write(data)
-            except (BrokenPipeError, ConnectionResetError):
+            except ConnectionError:
                 pass
 
         do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = handle_request
@@ -651,7 +651,9 @@ def test_activity_stream_decoder_matches_the_shared_fixture():
 
     from blockether.vis._backend._streams import _ActivityStreamDecoder
 
-    fixture = json.loads((CONTRACT / "fixtures/activity-stream.json").read_text())
+    fixture = json.loads(
+        (CONTRACT / "fixtures/activity-stream.json").read_text(encoding="utf-8")
+    )
     decoder = _ActivityStreamDecoder()
     assert [decoder(frame) for frame in fixture["frames"]] == fixture["events"]
 
@@ -672,7 +674,9 @@ def test_compact_activity_frames_arrive_as_whole_receipts():
     from blockether.vis.activity import ActivityProjection
 
     sid = "session-one"
-    whole = json.loads((_contracts._DATA / "fixtures/activity.json").read_text())
+    whole = json.loads(
+        (_contracts._DATA / "fixtures/activity.json").read_text(encoding="utf-8")
+    )
     done = {**whole["rows"][1], "state": "succeeded"}
     settled = {
         **whole,
@@ -2726,7 +2730,7 @@ def test_async_iteration_and_task_cancellation_close_the_stream():
                     time.sleep(0.02)
                     out.write(b": heartbeat\n\n")
                     out.flush()
-            except (BrokenPipeError, ConnectionResetError):
+            except ConnectionError:
                 broken_pipe.set()
 
         return 200, write, "text/event-stream"

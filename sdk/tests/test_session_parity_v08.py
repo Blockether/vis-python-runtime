@@ -27,7 +27,9 @@ from test_client import compatible, endpoint
 
 _SNAPSHOT = b"VISSNAP\0\xff\x04\x00"
 _SESSION_PATH = "/v1/sessions"
-_SCHEMA = json.loads((CONTRACT / "schema/gateway.json").read_text())["$defs"]
+_SCHEMA = json.loads((CONTRACT / "schema/gateway.json").read_text(encoding="utf-8"))[
+    "$defs"
+]
 _TURN = {
     "turn_id": "turn",
     "session_id": "one",

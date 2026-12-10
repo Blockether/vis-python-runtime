@@ -87,7 +87,9 @@ def test_method_activity_is_explicit_and_does_not_inherit_a_fake_state():
 
 @pytest.mark.parametrize(
     "sample",
-    json.loads((_contracts._DATA / "fixtures/activity-groups.json").read_text()),
+    json.loads(
+        (_contracts._DATA / "fixtures/activity-groups.json").read_text(encoding="utf-8")
+    ),
     ids=lambda sample: sample["name"],
 )
 def test_shared_operation_groups(sample):
@@ -152,7 +154,11 @@ def test_activity_receipt_rejects_invalid_handle_bounds_in_rows_and_presentation
 
 @pytest.mark.parametrize(
     "sample",
-    json.loads((_contracts._DATA / "fixtures/activity-arguments.json").read_text()),
+    json.loads(
+        (_contracts._DATA / "fixtures/activity-arguments.json").read_text(
+            encoding="utf-8"
+        )
+    ),
     ids=lambda sample: sample["name"],
 )
 def test_shared_argument_groups(sample):
@@ -173,7 +179,9 @@ def test_shared_argument_groups(sample):
 def test_activity_event_uses_the_shared_fixture_and_named_records():
     from blockether.vis.activity import ActivityProjection
 
-    fixture = json.loads((_contracts._DATA / "fixtures/activity.json").read_text())
+    fixture = json.loads(
+        (_contracts._DATA / "fixtures/activity.json").read_text(encoding="utf-8")
+    )
     projection = ActivityProjection.from_wire(fixture)
     assert projection.to_wire() == fixture
     frame = Event.from_wire(
@@ -219,7 +227,9 @@ def test_activity_rows_carry_every_field_of_the_row_schema():
 
     properties = _contracts.definition("activity", "row")["properties"]
     assert {field.name for field in fields(ActivityRow)} == set(properties)
-    fixture = json.loads((_contracts._DATA / "fixtures/activity.json").read_text())
+    fixture = json.loads(
+        (_contracts._DATA / "fixtures/activity.json").read_text(encoding="utf-8")
+    )
     row = dict(fixture["rows"][0], read_key="a" * 64)
     wire = dict(fixture, rows=[row, *fixture["rows"][1:]])
     projection = ActivityProjection.from_wire(wire)
@@ -229,7 +239,9 @@ def test_activity_rows_carry_every_field_of_the_row_schema():
 
 @pytest.mark.parametrize(
     "sample",
-    json.loads((_contracts._DATA / "fixtures/activity-cases.json").read_text()),
+    json.loads(
+        (_contracts._DATA / "fixtures/activity-cases.json").read_text(encoding="utf-8")
+    ),
     ids=lambda sample: sample["name"],
 )
 def test_shared_activity_admission(sample):
@@ -373,7 +385,9 @@ def test_custom_activity_async_and_wire_roundtrip(updates):
     )
     assert asyncio.run(tool["fn"]()) == 9
     assert [b["headline"] for b in updates] == ["start", "success"]
-    fixture = json.loads((_contracts._DATA / "fixtures/activity.json").read_text())
+    fixture = json.loads(
+        (_contracts._DATA / "fixtures/activity.json").read_text(encoding="utf-8")
+    )
     fixture["rows"][0]["presentation"] = updates[-1]
     projection = ActivityProjection.from_wire(fixture)
     assert projection.to_wire() == fixture
@@ -383,7 +397,9 @@ def test_custom_activity_async_and_wire_roundtrip(updates):
 
 
 def _history_projection(count, *, paged):
-    fixture = json.loads((_contracts._DATA / "fixtures/activity.json").read_text())
+    fixture = json.loads(
+        (_contracts._DATA / "fixtures/activity.json").read_text(encoding="utf-8")
+    )
     first = fixture["rows"][0]
     fixture["rows"] = [
         {

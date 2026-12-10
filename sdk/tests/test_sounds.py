@@ -10,7 +10,9 @@ from blockether.vis import Client, sounds
 from sdk_paths import CONTRACT
 from test_client import compatible, endpoint
 
-FIXTURE = json.loads((CONTRACT / "fixtures/setting-presets.json").read_text())
+FIXTURE = json.loads(
+    (CONTRACT / "fixtures/setting-presets.json").read_text(encoding="utf-8")
+)
 BUILTIN = tuple(b["id"] for b in FIXTURE["row"]["editor_options"]["builtin"])
 
 

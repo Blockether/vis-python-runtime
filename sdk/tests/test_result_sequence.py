@@ -124,7 +124,9 @@ def test_generated_docs_distinguish_same_named_records_with_different_behavior()
 
 def test_sequence_guide_example_executes_without_a_host(monkeypatch):
     repository = VIS
-    guide = (repository / "resources/vis-docs/extension-api.md").read_text()
+    guide = (repository / "resources/vis-docs/extension-api.md").read_text(
+        encoding="utf-8"
+    )
     section = guide.split("### Field-backed sequences", 1)[1]
     example = section.split("```python\n", 1)[1].split("```", 1)[0]
     module = ModuleType("sequence_guide")

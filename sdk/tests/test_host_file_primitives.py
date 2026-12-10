@@ -21,7 +21,7 @@ def load_shim(monkeypatch, call):
         "__vis_as_result__": lambda reply: reply["__vis_page__"]["text"],
         "__VisResultStr__": str,
     }
-    exec(compile(SHIM.read_text(), str(SHIM), "exec"), scope)
+    exec(compile(SHIM.read_text(encoding="utf-8"), str(SHIM), "exec"), scope)
     return scope
 
 

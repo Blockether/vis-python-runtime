@@ -425,16 +425,19 @@ def _main() -> None:
     existing.update(
         item.name
         for item in directory.glob("*.py")
-        if item.read_text().startswith(_HEADER)
+        if item.read_text(encoding="utf-8").startswith(_HEADER)
     )
     if args.check:
         stale = existing ^ expected.keys()
         stale.update(
             name
             for name in existing & expected.keys()
-            if (directory / name).read_text() != expected[name]
+            if (directory / name).read_text(encoding="utf-8") != expected[name]
         )
-        if not route_stub.is_file() or route_stub.read_text() != route_contents:
+        if (
+            not route_stub.is_file()
+            or route_stub.read_text(encoding="utf-8") != route_contents
+        ):
             stale.add(str(route_stub.relative_to(directory.parent)))
         if stale:
             raise SystemExit(f"Stale aio files: {', '.join(sorted(stale))}")
@@ -442,8 +445,8 @@ def _main() -> None:
     for name in existing - expected.keys():
         (directory / name).unlink()
     for name, contents in expected.items():
-        (directory / name).write_text(contents)
-    route_stub.write_text(route_contents)
+        (directory / name).write_text(contents, encoding="utf-8")
+    route_stub.write_text(route_contents, encoding="utf-8")
 
 
 if __name__ == "__main__":

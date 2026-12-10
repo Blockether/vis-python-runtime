@@ -15,7 +15,9 @@ from sdk_paths import VIS, call_example
 def recipe(monkeypatch):
     document = VIS / "resources/vis-docs/extension-design.md"
     source = re.search(
-        r"```python\n# ci_report.py\n(.*?)\n```", document.read_text(), re.S
+        r"```python\n# ci_report.py\n(.*?)\n```",
+        document.read_text(encoding="utf-8"),
+        re.S,
     )[1]
     module = ModuleType("ci_report_recipe")
     monkeypatch.setitem(sys.modules, module.__name__, module)
@@ -28,11 +30,11 @@ def test_recipe_registers_a_typed_read_without_changing_the_report(recipe, tmp_p
     assert registration["name"] == "ci-report-example"
     path = tmp_path / "report.json"
     source = '{"passed": 42, "failed": 1, "build": "example"}'
-    path.write_text(source)
+    path.write_text(source, encoding="utf-8")
     report = call_example(module.read_ci_report, str(path))
     assert isinstance(report, module.CIReport)
     assert (report.path, report.passed, report.failed) == (str(path), 42, 1)
-    assert path.read_text() == source
+    assert path.read_text(encoding="utf-8") == source
     with pytest.raises(FrozenInstanceError):
         report.failed = 0
 

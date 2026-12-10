@@ -14,7 +14,9 @@ from test_client import compatible, endpoint
 @pytest.mark.parametrize("asynchronous", [False, True])
 def test_runtime_catalog_and_session_selection(supports_selection, asynchronous):
     contract = CONTRACT
-    samples = json.loads((contract / "fixtures/gateway-answers.json").read_text())
+    samples = json.loads(
+        (contract / "fixtures/gateway-answers.json").read_text(encoding="utf-8")
+    )
     catalog = samples["answers"]["GET /v1/runtimes"]
     if supports_selection:
         catalog["runtimes"].append(

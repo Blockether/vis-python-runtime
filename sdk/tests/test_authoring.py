@@ -26,8 +26,8 @@ DOCS = REPOSITORY / "resources/vis-docs"
     ],
 )
 def test_example_snippets_match_the_tested_source(page, source, language):
-    snippet = (EXAMPLE / source).read_text().rstrip()
-    document = (DOCS / page).read_text()
+    snippet = (EXAMPLE / source).read_text(encoding="utf-8").rstrip()
+    document = (DOCS / page).read_text(encoding="utf-8")
     # The pinned manual can predate the async handler contract.
     assert (
         f"```{language}\n{snippet}\n```" in document
@@ -121,7 +121,7 @@ class Tools:
 def test_documented_package_entry_owns_its_end_only_activity(monkeypatch, page):
     domain_source = re.search(
         r"```python\n# einmal/src/einmal/__init__\.py\n(.*?)\n```",
-        (DOCS / "extension-development.md").read_text(),
+        (DOCS / "extension-development.md").read_text(encoding="utf-8"),
         re.S,
     )[1]
     domain = ModuleType("einmal")
@@ -129,7 +129,7 @@ def test_documented_package_entry_owns_its_end_only_activity(monkeypatch, page):
     exec(compile(domain_source, "einmal/__init__.py", "exec"), domain.__dict__)
     entry_source = re.search(
         r"```python\n# \.vis/extensions/einmal_tools\.py\n(.*?)\n```",
-        (DOCS / page).read_text(),
+        (DOCS / page).read_text(encoding="utf-8"),
         re.S,
     )[1]
     namespace = {}
@@ -147,7 +147,7 @@ def test_documented_package_entry_owns_its_end_only_activity(monkeypatch, page):
 
 
 def test_quickstart_runs_as_one_project_extension(monkeypatch):
-    document = (DOCS / "extending.md").read_text()
+    document = (DOCS / "extending.md").read_text(encoding="utf-8")
     match = re.search(
         r"```python\n# \.vis/extensions/greeting_tools\.py\n(.*?)\n```",
         document,
@@ -215,7 +215,7 @@ def test_greeter_derives_call_shape_with_a_semantic_only_docstring(monkeypatch):
 
 
 def test_documented_provider_loads_without_network_or_login(monkeypatch):
-    document = (DOCS / "provider-extensions.md").read_text()
+    document = (DOCS / "provider-extensions.md").read_text(encoding="utf-8")
     source = re.search(r"```python\n(.*?)\n```", document, re.S)[1]
     monkeypatch.delenv("EXAMPLE_API_KEY", raising=False)
     namespace = {}

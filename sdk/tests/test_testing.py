@@ -161,7 +161,7 @@ def test_live_view_documentation_renders_terminal_jobs(monkeypatch):
 
     document = VIS / "resources/vis-docs/live-views.md"
     example = re.search(
-        r"```python\n(.*?)\n```", document.read_text(), re.DOTALL
+        r"```python\n(.*?)\n```", document.read_text(encoding="utf-8"), re.DOTALL
     ).group(1)
     namespace = {}
     exec(compile(example, str(document), "exec"), namespace)
@@ -248,7 +248,9 @@ def test_live_view_documentation_handles_queued_and_growing_job_lists(
     import re
 
     document = VIS / "resources/vis-docs/live-views.md"
-    example = re.search(r"```python\n(.*?)\n```", document.read_text(), re.S)[1]
+    example = re.search(
+        r"```python\n(.*?)\n```", document.read_text(encoding="utf-8"), re.S
+    )[1]
     namespace = {}
     exec(compile(example, str(document), "exec"), namespace)
     now = [0.0]

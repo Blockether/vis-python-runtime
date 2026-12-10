@@ -9,6 +9,7 @@ import ipaddress
 import json
 import re
 import socket
+import sys
 import threading
 import time
 from _thread import LockType
@@ -518,6 +519,10 @@ class GatewayBackend(RouteBackend):
                 ):
                     with suppress(OSError):
                         sock.shutdown(socket.SHUT_RDWR)
+                    # Winsock can leave a pending select blocked after shutdown.
+                    if sys.platform == "win32":
+                        with suppress(OSError):
+                            sock.close()
 
             if own is not None:
                 own(interrupt)
