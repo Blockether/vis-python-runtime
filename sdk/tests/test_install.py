@@ -14,6 +14,7 @@ import sys
 import tarfile
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 from blockether.vis import Client, errors, machine
@@ -273,3 +274,21 @@ def test_sdk_tag(isolated, monkeypatch, version, direct_url, embedded, expected)
         assert requested == [
             f"https://github.com/Blockether/vis/releases/download/{expected}/SHA256SUMS"
         ]
+
+
+def test_the_sdk_imports_without_posix_locks():
+    # Windows has no fcntl: a top-level import there breaks `import blockether.vis`.
+    import ast
+
+    package = Path(importlib.resources.files("blockether.vis"))
+    unconditional = []
+    for source in sorted(package.rglob("*.py")):
+        for node in ast.parse(source.read_text(encoding="utf-8")).body:
+            names = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [node.module or ""]
+            if "fcntl" in names:
+                unconditional.append(str(source.relative_to(package)))
+    assert unconditional == []

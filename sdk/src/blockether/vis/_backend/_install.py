@@ -14,7 +14,6 @@ running gateway. Set `VIS_NO_AUTO_INSTALL=1` to turn off the automatic download.
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import importlib.metadata
 import importlib.resources
@@ -29,6 +28,7 @@ import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import IO
 from urllib.response import addinfourl
 
 from blockether.vis.errors import InstallError
@@ -239,13 +239,30 @@ def _download(tag: str, directory: Path) -> None:
         bundle.replace(directory)
 
 
+def _lock(file: IO[str]) -> None:
+    """Wait for an exclusive lock on an open file. The OS drops it when the process exits."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        while True:
+            try:
+                msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
+                return
+            except OSError:
+                continue  # LK_LOCK gives up after 10 seconds; keep waiting.
+    else:
+        import fcntl
+
+        fcntl.flock(file, fcntl.LOCK_EX)
+
+
 def _download_once(tag: str, *, force: bool = False) -> str:
     root = _cache_root()
     directory = root / tag
     root.mkdir(parents=True, exist_ok=True)
     with open(root / f"{tag}.lock", "w") as lock:
         # A second process waits here and then uses the finished download.
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        _lock(lock)
         if force or not _complete(directory, tag):
             print(f"vis-agent: downloading Vis {tag} into {directory}", file=sys.stderr)
             try:

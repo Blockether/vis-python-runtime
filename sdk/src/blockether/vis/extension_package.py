@@ -7,7 +7,6 @@ For building, distributing and installing packages, use the
 from __future__ import annotations
 
 import contextvars
-import fcntl
 import hashlib
 import json
 import os
@@ -43,6 +42,10 @@ except ImportError:  # The engine's Python can lack packaging; pip vendors a cop
     from pip._vendor.packaging.specifiers import SpecifierSet
     from pip._vendor.packaging.utils import canonicalize_name
     from pip._vendor.packaging.version import Version
+
+# Extension stores use POSIX locks. The SDK client must still import on Windows.
+if sys.platform != "win32":
+    import fcntl
 
 if TYPE_CHECKING:
     from ._types_generated import JSONValue
