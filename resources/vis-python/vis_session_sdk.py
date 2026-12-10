@@ -8,11 +8,13 @@ from pathlib import Path
 
 
 class SessionSDK:
+    async_watch_start = True
+
     def __init__(self, namespace):
         from blockether.vis._binding import Binding
 
         self.namespace = namespace
-        self.binding = Binding(self, "host")
+        self.binding = Binding(self, "async")
         self._watch_type = None
 
     @staticmethod
@@ -23,15 +25,14 @@ class SessionSDK:
         call = _tools.get("session." + service)
         if call is None:
             raise errors.NotSupported("This session does not provide " + service + ".")
-        reply = call._vis_sync(*args, **kwargs)
-        fault = reply.get("__vis_file_error__") if isinstance(reply, dict) else None
-        if fault is not None:
-            cls = TypeError if fault["kind"] == "TypeError" else ValueError
-            raise cls(fault["message"])
-        return reply
+        def checked(reply):
+            fault = reply.get("__vis_file_error__") if isinstance(reply, dict) else None
+            if fault is not None:
+                cls = TypeError if fault["kind"] == "TypeError" else ValueError
+                raise cls(fault["message"])
+            return reply
 
-    def contract_problems(self, name, definition, value):
-        return self._invoke("view_problems", name, definition, value)
+        return call(*args, **kwargs).map(checked)
 
     @staticmethod
     def is_app(source):
@@ -61,19 +62,18 @@ class SessionSDK:
         def opened(reply):
             return {"placement": "attachment", "_flush_ms": flush_ms, **reply["value"]}
 
-        if invoke is not None:
-            return invoke({"app": app}, options=options).map(opened)
-        return opened(self._invoke("attach", {"app": app}, options=options))
+        door = invoke or (lambda *args, **kwargs: self._invoke("attach", *args, **kwargs))
+        return door({"app": app}, options=options).map(opened)
 
     def attach(self, source, options, *, invoke):
-        from blockether.vis import View
+        from blockether.vis.aio import View
 
         return self._open_app(source, options, invoke=invoke).map(
             lambda wire: View._from_wire(wire, self.binding)
         )
 
     def watch(self, view):
-        handle = self._invoke(
+        request = self._invoke(
             "app_operation", view.id, "watch",
             options={"after": view._cursor, "after_seq": view._watch_seq},
         )
@@ -83,30 +83,27 @@ class SessionSDK:
             from vis_session_views import watch_type
 
             self._watch_type = watch_type(self.namespace)
-        return self._watch_type(view, handle)
-
-    def media_fields(self, *args, **kwargs):
-        from vis_session_views import media_fields
-
-        return media_fields(self, *args, **kwargs)
-
-    async def acall(self, operation, args, binding):
-        return self.call(operation, args, binding)
+        return request._named("view.changed").map(lambda handle: self._watch_type(view, handle))
 
     def call(self, operation, args, binding):
+        from blockether.vis import errors
+
+        raise errors.WrongClient("Use the async SDK (blockether.vis.aio) in a session block.")
+
+    async def acall(self, operation, args, binding):
         from blockether.vis import errors
 
         if operation == "hitl.ask":
             from vis_session_input import ask
 
-            return ask(self, args, binding)
+            return await ask(self, args, binding)
         if operation != "View.attach":
             from vis_session_views import call
 
-            return call(self, operation, args)
+            return await call(self, operation, args)
         if any(args.get(name) is not None for name in ("on_event", "on_reload", "session")):
             raise errors.NotSupported("View.attach only opens an app of this session without callbacks.")
-        return self._open_app(args["app"], {})
+        return await self._open_app(args["app"], {})
 
     def run(self, runner, source):
         from blockether.vis._binding import bind
@@ -144,7 +141,7 @@ def install(namespace, root):
     if not (Path(root) / "blockether" / "vis" / "__init__.py").is_file():
         return
     sys.path.insert(0, root)
-    from blockether import vis
+    from blockether.vis import aio as vis
     from vis_session import _slots, _protect_bindings
 
     namespace.update(vis=vis, __vis_package_sdk__=SessionSDK(namespace))

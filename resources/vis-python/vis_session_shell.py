@@ -10,7 +10,7 @@ def _seconds(value, *, required=False):
     if value is None and not required:
         return 0
     if value is None:
-        raise TypeError("wait needs a timeout for a shell handle: wait(sh, timeout=seconds)")
+        raise TypeError("wait needs a timeout for a shell handle: await wait(sh, timeout=seconds)")
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value < 0:
         raise ValueError("Give a finite, nonnegative number of seconds.")
     return value
@@ -37,36 +37,38 @@ def _bindings(namespace):
 
         def _shell_call(self, operation, options):
             door = namespace["_session_shell_operation"]
-            return door._vis_sync(self._ref(), operation, options)
+            return door(self._ref(), operation, options)._named("sh." + operation)
 
         def _shell_op(self, name, args):
             if name == "_shell_logs":
-                return namespace["__vis_as_result__"](self._shell_call("logs", {k: v for k, v in args.items() if k != "id"}))
+                return self._shell_call("logs", {k: v for k, v in args.items() if k != "id"}).map(namespace["__vis_as_result__"])
             if name == "_shell_type":
-                self._shell_call("send", args)
-                return None
+                return self._shell_call("send", args)._named("sh.type")
             raise ValueError("Unknown shell handle operation.")
 
         def snapshot(self):
-            row = self._shell_call("snapshot", {})
-            return self._snapshot_result({"__vis_display__": row["display"], "value": row["snapshot"]}, preserve_running=True)
+            return self._shell_call("snapshot", {}).map(lambda row: self._snapshot_result(
+                {"__vis_display__": row["display"], "value": row["snapshot"]}, preserve_running=True,
+            ))
 
         def cancel(self, msg=None):
-            """Stop this process. Return false if it already stopped."""
+            """Use await sh.cancel() to stop this process, or get false if it stopped."""
             return self._shell_call("cancel", {})
 
         def done(self):
-            return self.snapshot().status != "running"
+            return self.snapshot()._named("sh.done").map(lambda row: row.status != "running")
 
         def cancelled(self):
-            return self.snapshot().status == "stopped"
+            return self.snapshot()._named("sh.cancelled").map(lambda row: row.status == "stopped")
 
         def result(self):
-            row = self._shell_call("snapshot", {})
-            if row["snapshot"]["status"] == "running":
-                raise namespace["InvalidStateError"]("Result is not ready.")
-            self._apply(row)
-            return self._snapshot
+            def result(row):
+                if row["snapshot"]["status"] == "running":
+                    raise namespace["InvalidStateError"]("Result is not ready.")
+                self._apply(row)
+                return self._snapshot
+
+            return self._shell_call("snapshot", {})._named("sh.result").map(result)
 
     def observe(shells, timeout):
         reply = namespace["_session_shell_wait"]([sh._ref() for sh in shells], timeout)
@@ -78,9 +80,9 @@ def _bindings(namespace):
                 shells[index]._apply(info)
         return ({shells[i] for i in reply["done"]}, {shells[i] for i in reply["pending"]})
 
-    def final(sh):
+    async def final(sh):
         # A wait can see the exit without the last snapshot. Then read it once.
-        return sh.snapshot() if sh._snapshot.get("status") == "running" else sh._snapshot
+        return await sh.snapshot() if sh._snapshot.get("status") == "running" else sh._snapshot
 
     def shell_handle(row):
         key = (row["id"], row["token"])
@@ -98,39 +100,26 @@ def _bindings(namespace):
                    "snapshot": {**snapshot, "note": note}})
         return sh
 
-    class ShellRequest:
-        def __init__(self, request, timeout, foreground):
-            self.request = request
-            self.timeout = timeout
-            self.foreground = foreground
-
-        def __await__(self):
-            return self.finish().__await__()
-
-        def close(self):
-            self.request.cancel()
-
-        async def finish(self):
-            row = await self.request
-            if not isinstance(row, dict) or "token" not in row:
-                return namespace["__vis_as_result__"](row)
-            sh = shell_handle(row)
-            if self.foreground:
-                budget = _FOREGROUND_WAIT if self.timeout is None else min(self.timeout, _FOREGROUND_WAIT)
-                if (await observe((sh,), budget))[0]:
-                    return final(sh)
-                return moved(sh, row)
-            if self.timeout and not (await observe((sh,), self.timeout))[0]:
-                sh._set_snapshot(sh.snapshot())
-            return sh
+    async def finish(row, timeout, foreground):
+        if not isinstance(row, dict) or "token" not in row:
+            return namespace["__vis_as_result__"](row)
+        sh = shell_handle(row)
+        if foreground:
+            budget = _FOREGROUND_WAIT if timeout is None else min(timeout, _FOREGROUND_WAIT)
+            if (await observe((sh,), budget))[0]:
+                return await final(sh)
+            return moved(sh, row)
+        if timeout and not (await observe((sh,), timeout))[0]:
+            sh._snapshot = await sh.snapshot()
+        return sh
 
     def bind_bash(invoke):
         def bash(command=None, opts=None, *, id=None, cwd=None, op=None, env=None, stdin=None,
                  is_tty=None, args=None, wait=None, timeout=None, background=False, **kwargs):
-            """Run a confined shell command. Wait up to 30 seconds for its result.
+            """Use await bash(...) to run a confined command. Wait up to 30 seconds.
 
             stdin=text or bytes feeds the command, then stdin ends. is_tty=True runs it on
-            a real terminal, and sh.type(text) writes to it. args=[...] adds words after
+            a real terminal, and await sh.type(text) writes to it. args=[...] adds words after
             the command, as "$@", without quoting them again.
 
             background=True returns a running handle at once: use await wait(sh, timeout=seconds),
@@ -161,13 +150,13 @@ def _bindings(namespace):
             seconds = options.pop("wait", wait)
             foreground = not background and "op" not in options
             seconds = None if foreground and seconds is None else _seconds(seconds)
-            return ShellRequest(invoke(options), seconds, foreground)
+            return invoke(options).then(lambda row: finish(row, seconds, foreground))
         # The model verb is `powershell` on native Windows. The service stays `session.shell`.
         bash.__name__ = "powershell" if os_name == "nt" else "bash"
         return bash
 
     def wait(shells, timeout=None):
-        """Wait for the first shell to exit. Return (done, pending) sets."""
+        """Use await wait(sh, timeout=seconds). Return (done, pending) sets."""
         shells = tuple(shells) if isinstance(shells, (list, tuple, set, frozenset)) else (shells,)
         from vis_session_views import wait_tasks
 
@@ -181,7 +170,7 @@ def _bindings(namespace):
             return namespace["__vis_Already__"]((set(finished), pending))
         if not shells or not all(isinstance(sh, ShellTask) for sh in shells):
             raise TypeError("wait takes a shell handle or a nonempty collection of shell handles.")
-        return observe(shells, _seconds(timeout, required=True))
+        return observe(shells, _seconds(timeout, required=True))._named("wait")
 
     return bind_bash, wait
 

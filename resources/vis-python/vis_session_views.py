@@ -1,38 +1,11 @@
-"""Package SDK views use the session app, media and Task services."""
+"""Package SDK views use the session app and Task services."""
 
-import base64
 from math import ceil, isfinite
-from os import fspath
 from weakref import ref
 
 
 _PATCH = {"add", "drop", "flush", "log", "set_agent_note", "set_shortcuts", "update"}
 _STATE = {"state", "values", "submission", "submissions"}
-
-
-def media_fields(sdk, rule, source, kind=None, media_type=None, *, type_only=False):
-    from blockether.vis._ui_runtime import _source_rule
-
-    if isinstance(source, (bytes, bytearray, memoryview)):
-        max_bytes = (
-            _source_rule(rule)["probe_bytes"] if type_only
-            else 786432  # The worker protocol bounds the base64 field to 1 MiB.
-        )
-        if type_only:
-            source = source[:max_bytes]
-        if len(source) > max_bytes:
-            raise ValueError("The media source exceeds the session frame limit. Give a confined path.")
-        request = {"base64": base64.b64encode(source).decode("ascii")}
-    elif isinstance(source, str) and rule == "media" and source.startswith(("http://", "https://")):
-        request = {"url": source}
-    elif not type_only:
-        request = {"path": fspath(source)}
-    else:
-        raise TypeError(_source_rule(rule)["input_type"])
-    request.update({k: v for k, v in {"kind": kind, "media_type": media_type}.items() if v is not None})
-    if type_only:
-        request["type_only"] = True
-    return sdk._invoke("view_media", rule, request)["fields"]
 
 
 def call(sdk, operation, args):
@@ -49,7 +22,7 @@ def call(sdk, operation, args):
 
     if op in _STATE:
         source = {"app": {"op": "state", "view_id": view_id}}
-        return sdk._invoke("attach", source)["value"]
+        return sdk._invoke("attach", source).map(lambda row: row["value"])
     if op in _PATCH:
         if args.get("validators"):
             raise errors.NotSupported("An attached view in this session does not take validators.")
@@ -82,7 +55,7 @@ def wait_tasks(handles, timeout):
         else:
             raise TypeError("wait takes Tasks of this session.")
 
-    def observed(answer):
+    async def observed(answer):
         if (fault := answer.get("__vis_file_error__")) is not None:
             cls = TypeError if fault["kind"] == "TypeError" else ValueError
             raise cls(fault["message"])
@@ -91,9 +64,9 @@ def wait_tasks(handles, timeout):
         for handle in done:
             # Update both wrapper types with their current public state.
             if hasattr(handle, "_session_task_ref"):
-                handle.done()
+                await handle.done()
             else:
-                handle._set_snapshot(handle.snapshot())
+                handle._snapshot = await handle.snapshot()
         return done, pending
 
     door = _tools.get("session.task_wait")
@@ -101,7 +74,7 @@ def wait_tasks(handles, timeout):
         from blockether.vis.errors import NotSupported
 
         raise NotSupported("This session does not provide task_wait.")
-    return door(refs, "first", timeout_ms=None if timeout is None else ceil(timeout * 1000)).map(observed)
+    return door(refs, "first", timeout_ms=None if timeout is None else ceil(timeout * 1000))._named("wait").then(observed)
 
 
 def watch_type(namespace):
@@ -128,29 +101,31 @@ def watch_type(namespace):
 
             return SessionSDK._invoke(operation, *args, **kwargs)
 
-        def _request(self, **options):
-            if self._outcome is None:
-                answer = self._invoke("task_operation", self.handle, "snapshot")
-                if answer["state"] != "running":
-                    if "value" in answer:
-                        value = answer["value"]
-                        view = self.view()
-                        answer["value"] = view._watch_ready(value) if view is not None else value["readiness"]
-                    self._outcome = answer
-                    self._notify()
-                return answer
-            return self._outcome
+        def _request(self, name, **options):
+            return self._invoke("task_operation", self.handle, "snapshot")._named(name)
+
+        async def _observe(self, answer, *, read):
+            if self._outcome is not None:
+                return self._outcome
+            if answer["state"] != "running":
+                if "value" in answer:
+                    value = answer["value"]
+                    view = self.view()
+                    answer["value"] = view._watch_ready(value) if view is not None else value["readiness"]
+                self._outcome = answer
+                self._notify()
+            return answer
 
         async def _wait(self, *, read, observe=False):
-            while not self.done():
+            while not await self.done():
                 await asyncio.sleep(0.02)
             return self._value() if read else self._outcome["state"]
 
         def cancel(self, msg=None):
-            return self._invoke("task_operation", self.handle, "cancel")
+            return self._invoke("task_operation", self.handle, "cancel")._named("task.cancel")
 
         def cancelling(self):
-            return self._request().get("cancelling", 0)
+            return self._inspect("cancelling", lambda answer: answer.get("cancelling", 0))
 
         def uncancel(self):
             return 0

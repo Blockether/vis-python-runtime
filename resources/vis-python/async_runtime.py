@@ -571,34 +571,17 @@ class __VisResult__(__VisDict__):
 
 
 class __VisShellLogs__:
-    # The handle's log reader is callable as documented, but also tolerates the common
-    # `sh.logs[-120:]` guess by reading a page and slicing its text. It is deliberately
-    # private: `logs(...)` remains the only advertised shape.
     __slots__ = ("__vis_shell__",)
 
     def __init__(self, __vis_shell__):
         self.__vis_shell__ = __vis_shell__
 
     def __call__(self, offset=None, lines=None, limit=None, **aliases):
+        """Use await sh.logs(...) to read a log page."""
         return self.__vis_shell__.__vis_logs__(offset, lines, limit, **aliases)
 
-    def splitlines(self, keepends=False):
-        # Reading `sh.logs.splitlines()` means the current complete log, matching
-        # the string operation models naturally try while retaining `logs(...)` paging.
-        return self()["out"].splitlines(keepends)
-
-    def __getattr__(self, __vis_name__):
-        # The read-only string methods a log PAGE answers, on the reader itself:
-        # `sh.logs.find("error")` reads the current complete log, the way
-        # `sh.logs.splitlines()` above already does.
-        if __vis_name__ in __VisShell__.__vis_log_text_reads__:
-            return getattr(self()["out"], __vis_name__)
-        raise AttributeError(
-            "'%s' object has no attribute '%s'" % (type(self).__name__, __vis_name__)
-        )
-
-    def __getitem__(self, __vis_key__):
-        return self.__vis_shell__.__vis_logs__()[__vis_key__]
+    def __getitem__(self, key):
+        raise TypeError("Read a log page first: page = await sh.logs(...).")
 
 
 class __VisShell__(__VisResult__):
@@ -610,11 +593,11 @@ class __VisShell__(__VisResult__):
     def __vis_op__(self, name, args):
         route = self.__vis_shell_route__
         if route is not None:
-            return __vis_settle__(route(name, args))
+            return route(name, args)
         fn = globals().get(name)
         if fn is None:
             raise RuntimeError(globals()["__vis_process_surface__"]["off"])
-        return __vis_settle__(fn(args))
+        return fn(args)
 
     @property
     def stdout(self):
@@ -722,7 +705,7 @@ class __VisShell__(__VisResult__):
 
     def __vis_log_spec__(self):
         if "_vis_page" not in self.__dict__:
-            raise RuntimeError("Shell log paging starts on a log page; call sh.logs(0, lines=100) first.")
+            raise RuntimeError("Shell log paging starts on a log page; use await sh.logs(0, lines=100) first.")
         return self._vis_page
 
     def __vis_logs__(self, offset=None, lines=None, limit=None, **aliases):
@@ -732,8 +715,8 @@ class __VisShell__(__VisResult__):
         # `lines=10` is the LINE window: the last ten with no offset, the NEXT
         # ten from one (`sh.logs(next_offset, 10)`), and `lines=-10` the ten
         # ABOVE that offset — the window scrolls a long log both ways instead
-        # of only forward. Every answer captures this whole read, so `next(page)`
-        # continues it without retyping a cursor and `page.pages()` walks lazily.
+        # of only forward. Every answer captures this whole read, so `await anext(page, None)`
+        # continues it without retyping a cursor and `async for p in page.pages()` walks lazily.
         # A near-miss keyword folds onto the one it means rather than costing the read.
         named = {"offset": offset, "lines": lines, "limit": limit}
         for key, value in aliases.items():
@@ -753,6 +736,9 @@ class __VisShell__(__VisResult__):
         return self.__vis_log_page__(args)
 
     def __next__(self):
+        raise TypeError("Use await anext(page, None).")
+
+    def __anext__(self):
         return __vis_page_next__(self.__vis_log_spec__())
 
     def all(self, *args, **kwargs):
@@ -801,21 +787,29 @@ class __VisResultStr__(str):
         return []
 
 
-def __vis_page_rpc__(request):
+def __vis_page_rpc__(request, name):
     route = globals().get("__vis_page_call__")
-    reply = __vis_task_rpc__("__vis_page_call__", request) if route is None else route._vis_sync(request)
-    if isinstance(reply, dict) and "__vis_file_error__" in reply:
-        error = reply["__vis_file_error__"]
-        cls = ValueError if error["kind"] == "ValueError" else RuntimeError
-        raise cls(error["message"])
-    return reply
+    if route is not None:
+        return route(request)._named(name)
+
+    def checked(reply):
+        if isinstance(reply, dict) and (fault := reply.get("__vis_file_error__")):
+            cls = ValueError if fault["kind"] == "ValueError" else RuntimeError
+            raise cls(fault["message"])
+        return reply
+
+    return __vis_task_rpc__("__vis_page_call__", request)._named(name).map(checked)
+
+
+async def __vis_page_end__():
+    raise StopAsyncIteration
 
 
 def __vis_page_next__(row):
     request = row["next"]
     if request is None:
-        raise StopIteration
-    return __vis_as_result__(__vis_page_rpc__(request))
+        return __vis_page_end__()
+    return __vis_page_rpc__(request, "anext").map(__vis_as_result__)
 
 
 __vis_page_default__ = object()
@@ -827,13 +821,16 @@ def __vis_page_all__(row, max_pages=__vis_page_default__):
         raise RuntimeError("The host did not supply a window for this page.")
     if max_pages is not __vis_page_default__:
         request = {**request, "max_pages": max_pages}
-    return __vis_as_result__(__vis_page_rpc__(request))
+    return __vis_page_rpc__(request, "page.all").map(__vis_as_result__)
 
 
 class __VisTextPage__(__VisResultStr__):
     # Iteration still yields characters. Only the explicit page methods make RPCs.
 
     def __next__(self):
+        raise TypeError("Use await anext(page, None).")
+
+    def __anext__(self):
         return __vis_page_next__(self._vis_page)
 
     def pages(self, max_pages=None):
@@ -846,13 +843,14 @@ class __VisTextPage__(__VisResultStr__):
         return str, (str(self),)
 
 
-def __vis_page_sequence__(first, max_pages):
+async def __vis_page_sequence__(first, max_pages):
     row = first._vis_page
     request = {**row["all"], "door": "page_pages", "max_pages": max_pages}
-    rest = __vis_page_rpc__(request)
+    rest = await __vis_page_rpc__(request, "page.pages")
     if max_pages != 0:
         yield first
-    yield from map(__vis_as_result__, rest)
+    for page in rest:
+        yield __vis_as_result__(page)
 
 
 def __vis_page_result__(row):
@@ -959,8 +957,8 @@ async def __vis_wait_thread_task__(task):
     try:
         return await task._await_owned()
     except __vis_cancelled_type__():
-        if not task.done():
-            task.cancel()
+        if not await __vis_awaitable__(task.done()):
+            await __vis_awaitable__(task.cancel())
         raise
 
 
@@ -1797,7 +1795,7 @@ def __vis_task_rpc__(op, *args, **fields):
             return result
     from vis_runtime import host_call
 
-    return __vis_task_value__(host_call(op, __vis_task_payload__(args, fields)))
+    return __vis_start_bound_call__(op, __vis_task_payload__(args, fields), op, __vis_task_value__, host_call)
 
 
 __vis_host_tasks__ = __import__("weakref").WeakValueDictionary()
@@ -1829,34 +1827,46 @@ class _HostWaits:
         self._schedule()
         return token, waiter
 
-    def leave(self, task, token):
+    async def leave(self, task, token):
         self._active.pop(token, None)
-        self._leaves.append((task, {"token": token, "leave": True}))
+        if getattr(self._loop, "_vis_closing", False):
+            return
+        cleared = self._loop.create_future()
+        self._leaves.append((task, {"token": token, "leave": True}, cleared))
         self._schedule()
+        await cleared
 
     def _poll(self):
-        self._scheduled = False
+        self._loop.create_task(self._poll_async())
+
+    async def _poll_async(self):
         active = [(token, task, waiter, options) for token, (task, waiter, options)
                   in self._active.items() if not waiter.done()]
         leaves, self._leaves = self._leaves, []
         requests = [(task._id, options) for _, task, _, options in active]
-        requests.extend((task._id, options) for task, options in leaves)
-        if not requests:
-            return
+        requests.extend((task._id, options) for task, options, _ in leaves)
         try:
-            outcomes = __vis_task_rpc__("_task_await_batch", requests)
+            if not requests:
+                return
+            outcomes = await __vis_task_rpc__("_task_await_batch", requests)
             for (token, task, waiter, _), outcome in zip(active, outcomes[:len(active)], strict=True):
-                observed = task._observe(outcome, read=False)
+                observed = await task._observe(outcome, read=False)
                 if observed["state"] != "running":
                     self._active.pop(token, None)
-                    waiter.set_result(observed["state"])
+                    if not waiter.done():
+                        waiter.set_result(observed["state"])
         except Exception as error:
             for token, _, waiter, _ in active:
                 self._active.pop(token, None)
                 if not waiter.done():
                     waiter.set_exception(error)
-        if self._active or self._leaves:
-            self._schedule(delay=True)
+        finally:
+            for _, _, cleared in leaves:
+                if not cleared.done():
+                    cleared.set_result(None)
+            self._scheduled = False
+            if self._active or self._leaves:
+                self._schedule(delay=True)
 
 
 class HostTask(__vis_ToolHandle__):
@@ -1900,7 +1910,7 @@ class HostTask(__vis_ToolHandle__):
             loop = std_asyncio.get_running_loop()
             if (self._cancel_on_await and self._outcome is None
                     and not getattr(loop, "_vis_closing", False)):
-                self.cancel()
+                await __vis_awaitable__(self.cancel())
             raise
 
     async def _wait(self, *, read, observe=False):
@@ -1917,20 +1927,20 @@ class HostTask(__vis_ToolHandle__):
             state = await watcher
             if not observe and state == "detached":
                 return self
-            return self.result() if read else state
+            return await self.result() if read else state
         finally:
-            waits.leave(self, token)
+            await waits.leave(self, token)
 
-    def _request(self, **options):
-        return self._observe(__vis_task_rpc__("_task_await", self._id, options), read=options.get("read"))
+    def _request(self, name, **options):
+        return __vis_task_rpc__("_task_await", self._id, options)._named(name)
 
-    def _observe(self, outcome, *, read):
+    async def _observe(self, outcome, *, read):
         if self._outcome is not None:
             return self._outcome
         if outcome["state"] not in ("running", "detached"):
             # The view must apply close state even when its caller only waits.
             if self._view_watch and not read:
-                return self._request(read=True)
+                return await self._observe(await self._request("task.result", read=True), read=True)
             if self._view_watch and "value" not in outcome:
                 __vis_view_ready__(self._id, None)
             if read:
@@ -1939,7 +1949,7 @@ class HostTask(__vis_ToolHandle__):
                 if "snapshot" in outcome:
                     outcome["snapshot"] = self._decode(outcome["snapshot"])
                 self._outcome = outcome
-                __vis_task_rpc__("_task_ack", self._id)
+                await __vis_task_rpc__("_task_ack", self._id)
             self._notify()
         return outcome
 
@@ -1982,40 +1992,53 @@ class HostTask(__vis_ToolHandle__):
             return LookupError("This Task no longer belongs to the session")
         return None
 
+    def _inspect(self, name, check, *, read=False):
+        if self._outcome is not None:
+            return __vis_Already__(check(self._outcome))
+
+        async def inspect(outcome):
+            return check(await self._observe(outcome, read=read))
+
+        return self._request("task." + name, read=read).then(inspect)
+
     def done(self):
-        return self._outcome is not None or self._request()["state"] != "running"
+        return self._inspect("done", lambda outcome: outcome["state"] != "running")
 
     def cancelled(self):
-        if self._outcome is not None:
-            return self._outcome["state"] == "cancelled"
-        return self._request()["state"] == "cancelled"
+        return self._inspect("cancelled", lambda outcome: outcome["state"] == "cancelled")
 
     def result(self):
-        if self._outcome is None and self._request(read=True)["state"] == "running":
-            raise InvalidStateError("Result is not ready.")
-        return self._value()
+        def read(outcome):
+            if outcome["state"] in ("running", "detached"):
+                raise InvalidStateError("Result is not ready.")
+            return self._value()
+
+        return self._inspect("result", read, read=True)
 
     def exception(self):
-        if self._outcome is None and self._request(read=True)["state"] == "running":
-            raise InvalidStateError("Exception is not set.")
-        return self._error()
+        def read(outcome):
+            if outcome["state"] in ("running", "detached"):
+                raise InvalidStateError("Exception is not set.")
+            return self._error()
+
+        return self._inspect("exception", read, read=True)
 
     def cancel(self, msg=None):
         if self._outcome is not None and self._outcome["state"] == "missing":
-            return False
-        return __vis_task_rpc__("_task_cancel", self._id, msg)
+            return __vis_Already__(False)
+        return __vis_task_rpc__("_task_cancel", self._id, msg)._named("task.cancel")
 
     def cancelling(self):
         if self._outcome is not None:
-            return self._outcome.get("cancelling", 0)
-        return __vis_task_rpc__("_task_cancelling", self._id)
+            return __vis_Already__(self._outcome.get("cancelling", 0))
+        return __vis_task_rpc__("_task_cancelling", self._id)._named("task.cancelling")
 
     def uncancel(self):
         if self._outcome is not None:
             count = max(0, self._outcome.get("cancelling", 0) - 1)
             self._outcome["cancelling"] = count
-            return count
-        return __vis_task_rpc__("_task_uncancel", self._id)
+            return __vis_Already__(count)
+        return __vis_task_rpc__("_task_uncancel", self._id)._named("task.uncancel")
 
     def get_name(self):
         return self._host_name
@@ -2023,10 +2046,11 @@ class HostTask(__vis_ToolHandle__):
     def set_name(self, name):
         self._host_name = str(name)
         if self._outcome is None or self._outcome["state"] != "missing":
-            __vis_task_rpc__("_task_rename", self._id, self._host_name)
+            return __vis_task_rpc__("_task_rename", self._id, self._host_name)._named("task.set_name")
+        return __vis_Already__(None)
 
     def add_done_callback(self, fn, *, context=None):
-        if self.done():
+        if self._outcome is not None:
             self._schedule(fn, context)
         else:
             if context is None:
@@ -2066,74 +2090,16 @@ def __vis_install_concurrent_wait__():
     import concurrent.futures as futures
 
     current = futures.wait
-    # Each session of one process has its own HostTask class and host bridge, and the
-    # sessions share this module. So the wait of the session that runs the block replaces
-    # the wait of another session, and all of them call the same original function.
     if getattr(current, "__vis_host_task_type__", None) is HostTask:
         return
     original = getattr(current, "__vis_original_wait__", current)
 
     def wait(fs, timeout=None, return_when=futures.ALL_COMPLETED):
-        from concurrent.futures._base import DoneAndNotDoneFutures
+        tasks = set(fs)
+        if any(isinstance(task, HostTask) for task in tasks):
+            raise TypeError("For Vis tasks use await asyncio.wait(tasks, timeout=seconds).")
+        return original(tasks, timeout, return_when)
 
-        pending = set(fs)
-        if not any(isinstance(task, HostTask) for task in pending):
-            return original(pending, timeout, return_when)
-        if return_when not in (futures.ALL_COMPLETED, futures.FIRST_COMPLETED, futures.FIRST_EXCEPTION):
-            raise ValueError("Invalid return_when value")
-        deadline = None if timeout is None else __vis_time__.monotonic() + timeout
-        done = set()
-        # A wait that can block registers one token for each Task. The host then
-        # stops the clock of the block until the Task ends or this wait leaves.
-        # A poll (timeout 0) registers nothing.
-        blocking = timeout is None or timeout > 0
-        tokens = {}
-
-        def options(task):
-            if not blocking:
-                return {"observation": True}
-            if task not in tokens:
-                tokens[task] = next(__vis_wait_serial__)
-            return {"token": tokens[task], "observation": True}
-
-        try:
-            while pending:
-                host = [task for task in pending if isinstance(task, HostTask) and not isinstance(task, _RpcTask)]
-                rpc_done = {task for task in pending if isinstance(task, _RpcTask) and task.done()}
-                done.update(rpc_done)
-                local = {task for task in pending - set(host) if not isinstance(task, _RpcTask)}
-                requests = [(task._id, options(task)) for task in host if task._outcome is None]
-                outcomes = iter(__vis_task_rpc__("_task_await_batch", requests) if requests else ())
-                failed = False
-                for task in host:
-                    outcome = task._outcome
-                    if outcome is None:
-                        outcome = task._observe(next(outcomes), read=False)
-                    if outcome["state"] != "running":
-                        done.add(task)
-                        failed |= __vis_host_exception_state__(outcome["state"])
-                local_done = original(local, timeout=0).done
-                done.update(local_done)
-                pending.difference_update(done)
-                if not pending or (done and return_when == futures.FIRST_COMPLETED):
-                    break
-                if return_when == futures.FIRST_EXCEPTION and (
-                    failed or any(not task.cancelled() and task.exception() is not None for task in local_done | rpc_done)
-                ):
-                    break
-                delay = 0.02 if deadline is None else min(0.02, deadline - __vis_time__.monotonic())
-                if delay <= 0:
-                    break
-                __vis_time__.sleep(delay)
-        finally:
-            if tokens:
-                __vis_task_rpc__(
-                    "_task_await_batch",
-                    [(task._id, {"token": token, "leave": True}) for task, token in tokens.items()],
-                )
-        return DoneAndNotDoneFutures(done, pending)
-
-    wait.__vis_host_tasks__ = True
     wait.__vis_host_task_type__ = HostTask
     wait.__vis_original_wait__ = original
     futures.wait = wait
@@ -2163,18 +2129,21 @@ class SubagentTask(HostTask):
         return self._child_session_id
 
     def record(self):
-        """Read this attempt's record without consuming the result."""
+        """Use await task.record() to read the record without consuming the result."""
         if self._outcome is not None and "value" in self._outcome:
-            return self._outcome["value"]
-        fields = __vis_task_rpc__("_task_snapshot", self._id)
-        if fields is None:
-            raise LookupError("This subagent Task no longer belongs to the session")
-        return __vis_record__("SubagentRecord", fields)
+            return __vis_Already__(self._outcome["value"])
+
+        def record(fields):
+            if fields is None:
+                raise LookupError("This subagent Task no longer belongs to the session")
+            return __vis_record__("SubagentRecord", fields)
+
+        return __vis_task_rpc__("_task_snapshot", self._id)._named("task.record").map(record)
 
     def __getattr__(self, name):
         if name == "wait":
             raise AttributeError(
-                "Use await asyncio.wait([task], timeout=seconds), then task.record()."
+                "Use await asyncio.wait([task], timeout=seconds), then await task.record()."
             )
         return super().__getattr__(name)
 
@@ -2207,19 +2176,19 @@ class ShellTask(HostTask):
         self._set_snapshot(value)
         return self._snapshot
 
-    def _observe(self, outcome, *, read):
-        observed = super()._observe(outcome, read=read)
+    async def _observe(self, outcome, *, read):
+        observed = await super()._observe(outcome, read=read)
         if self._outcome is None and observed["state"] in ("done", "failed", "cancelled"):
             # A wait sees the end without reading the result. The fields must show it too.
             value = observed.get("snapshot")
             if not isinstance(value, dict):
-                value = self._shell_op("__vis_shell_snapshot__", {"task_id": self._id})
+                value = await self._shell_op("__vis_shell_snapshot__", {"task_id": self._id})
             self._set_snapshot(value)
         return observed
 
     def _shell_op(self, name, args):
-        value = __vis_task_rpc__(name, {**args, "id": self._snapshot["id"], "token": self._generation})
-        return __vis_as_result__(value) if name != "__vis_shell_snapshot__" else value
+        request = __vis_task_rpc__(name, {**args, "id": self._snapshot["id"], "token": self._generation})
+        return request.map(__vis_as_result__) if name != "__vis_shell_snapshot__" else request
 
     @property
     def task_id(self):
@@ -2238,28 +2207,26 @@ class ShellTask(HostTask):
             raise TypeError("bash `text` must be a string.")
         if not isinstance(is_enter, bool):
             raise TypeError("bash `is_enter` must be a bool.")
-        __vis_settle__(self._shell_op("_shell_type", {
-            "text": text, "is_enter": is_enter,
-        }))
-        return self
+        return self._shell_op("_shell_type", {"text": text, "is_enter": is_enter}).map(lambda _: self)
 
     def snapshot(self):
-        """Read the current process state without waiting for it to exit."""
+        """Use await sh.snapshot() to read process state without waiting for exit."""
         if self._outcome is not None:
-            return self._snapshot
-        value = self._shell_op("__vis_shell_snapshot__", {"task_id": self._id})
-        return self._snapshot_result(value, preserve_running=True)
+            return __vis_Already__(self._snapshot)
+        return self._shell_op("__vis_shell_snapshot__", {"task_id": self._id}).map(
+            lambda value: self._snapshot_result(value, preserve_running=True)
+        )
 
     def __await__(self):
         # An unbounded wait on a process that never exits stops the whole turn.
         raise TypeError(
-            "A shell handle is not awaitable. Use wait(sh, timeout=seconds), then read sh.exit and sh.out."
+            "A shell handle is not awaitable. Use await wait(sh, timeout=seconds), then read sh.exit and sh.out."
         )
 
     def __getattr__(self, name):
         if name == "wait":
             raise AttributeError(
-                "Use wait(sh, timeout=seconds), then read the fields of sh."
+                "Use await wait(sh, timeout=seconds), then read the fields of sh."
             )
         if name.startswith("_"):
             return super().__getattr__(name)
@@ -2298,13 +2265,14 @@ def __vis_task_handle__(row):
             task._cancel_on_await = False
         task._view_watch = row.get("readiness") == "view"
         __vis_host_tasks__[ident] = task
-    elif isinstance(task, ShellTask) and "token" in row and not task.done():
+    elif isinstance(task, ShellTask) and "token" in row and task._outcome is None:
         task._set_snapshot(row["snapshot"])
     return task
 
 
 def __vis_restore_host_task__(ident, key, name):
-    row = __vis_task_rpc__("_task_list", ident, key) if key else None
+    # The pickle loader is synchronous. Give its request a loop before the block starts.
+    row = __vis_drive__(__vis_task_rpc__("_task_list", ident, key)) if key else None
     if row is not None:
         return __vis_task_handle__(row)
     task = __vis_host_task_type__(HostTask)(ident, name)
@@ -2315,7 +2283,7 @@ def __vis_restore_host_task__(ident, key, name):
 def __vis_start_bound_call__(tool, payload, name, decode, transport):
     __vis_flush_writes__()
     ident = transport("__vis_rpc_start__", __vis_json__.dumps({"tool": tool, "payload": payload}))
-    task = _RpcTask(ident, name, decode=decode, transport=transport)
+    task = _RpcTask(ident, name, decode, transport)
     pending = globals().get("__vis_unawaited_calls__")
     if pending is not None:
         frame = __import__("sys")._getframe(1)
@@ -2326,15 +2294,28 @@ def __vis_start_bound_call__(tool, payload, name, decode, transport):
     return task
 
 
+class __vis_After__:
+    """Apply async postprocessing without delaying the first host request."""
+
+    def __init__(self, request, finish):
+        self.request = request
+        self.finish = finish
+
+    def __await__(self):
+        return self._run().__await__()
+
+    async def _run(self):
+        return await self.finish(await self.request)
+
+    def close(self):
+        self.request._cancel()
+
+
 class _RpcTask(HostTask):
     # The interpreter owns the transport future. Observe it locally; on the wire
     # there is one outstanding request and then its reply (or a cancel event).
-    def __init__(self, ident, name, *, decode=None, transport=None):
+    def __init__(self, ident, name, decode, transport):
         super().__init__(ident, name)
-        if transport is None:
-            from vis_runtime import host_call
-
-            transport = host_call
         self._transport = transport
         self._decode_reply = decode
         self._reply_error = None
@@ -2344,6 +2325,15 @@ class _RpcTask(HostTask):
     def map(self, fn):
         decode = self._decode_reply
         self._decode_reply = lambda raw: fn(decode(raw))
+        return self
+
+    def then(self, finish):
+        return __vis_After__(self, finish)
+
+    def _named(self, name):
+        self._host_name = name
+        if self._pending is not None and (call := self._pending.get(self)) is not None:
+            self._pending[self] = (name, call[1])
         return self
 
     def _observed(self):
@@ -2365,26 +2355,15 @@ class _RpcTask(HostTask):
         return None  # Not an explicit background handle for the gateway wait tool.
 
     def _settle_reply(self, raw):
-        if self._decode_reply is not None:
-            decode, self._decode_reply = self._decode_reply, None
-            try:
-                self._outcome = {"state": "completed", "value": decode(raw)}
-            except Exception as error:
-                self._reply_error = __vis_clean_exception__(error)
-                self._outcome = {"state": "failed"}
-            self._notify()
-            return
+        decode, self._decode_reply = self._decode_reply, None
         try:
-            outcome = __vis_task_value__(raw)
-        except RuntimeError as error:
-            outcome = {"state": "failed", "error": str(error),
-                       "error_data": getattr(error, "vis_data", None)}
-        if "value" in outcome:
-            outcome["value"] = __vis_as_result__(outcome["value"])
-        self._outcome = outcome
+            self._outcome = {"state": "completed", "value": decode(raw)}
+        except Exception as error:
+            self._reply_error = __vis_clean_exception__(error)
+            self._outcome = {"state": "failed"}
         self._notify()
 
-    def _request(self, **options):
+    def _poll_reply(self):
         if self._outcome is None:
             try:
                 raw = self._transport("__vis_rpc_take__", self._id)
@@ -2407,14 +2386,33 @@ class _RpcTask(HostTask):
         self._observed()
         if wait is None:
             # Older hosts have only the polling transport.
-            while not self.done():
+            while self._poll_reply()["state"] == "running":
                 await std_asyncio.sleep(0.01)
         else:
-            await wait(self._id, self.done)
-            self.done()
+            await wait(self._id, lambda: self._poll_reply()["state"] != "running")
+            self._poll_reply()
         return self._value() if read else self._outcome["state"]
 
-    def cancel(self, msg=None):
+    def done(self):
+        return self._outcome is not None
+
+    def cancelled(self):
+        return (self._outcome or {}).get("state") == "cancelled"
+
+    def result(self):
+        if self._outcome is None:
+            raise InvalidStateError("Result is not ready.")
+        return self._value()
+
+    def exception(self):
+        if self._outcome is None:
+            raise InvalidStateError("Exception is not set.")
+        return self._error()
+
+    async def cancel(self, msg=None):
+        return self._cancel(msg)
+
+    def _cancel(self, msg=None):
         self._observed()
         if self._outcome is not None:
             return False
@@ -2454,18 +2452,20 @@ def __vis_start_host_task__(name, args, kwargs):
     fields = {"tool_args": args, "kwargs": kwargs,
               "call_display": "(" + ", ".join(display) + ")"}
     if globals()["__vis_task_tools__"].get(name) == "rpc":
+        def result(raw):
+            outcome = __vis_task_value__(raw)
+            if outcome["state"] == "completed":
+                return __vis_as_result__(outcome.get("value"))
+            if outcome["state"] == "cancelled":
+                raise __vis_cancelled__(outcome.get("message"))
+            from vis_runtime import VisToolError
+
+            raise VisToolError(outcome.get("error", "Task did not complete"), outcome.get("error_data"))
+
         from vis_runtime import host_call
 
-        import json
-
-        payload = __vis_task_payload__((name,), fields)
-        ident = host_call("__vis_rpc_start__", json.dumps({"tool": "_task_invoke", "payload": payload}))
-        cls = __vis_host_task_types__.get(_RpcTask)
-        if cls is None:
-            cls = type("HostTask", (_RpcTask, __import__("asyncio").Task), {})
-            __vis_host_task_types__[_RpcTask] = cls
-        return cls(ident, name)
-    return __vis_task_handle__(__vis_task_rpc__("_task_start", name, **fields))
+        return __vis_start_bound_call__("_task_invoke", __vis_task_payload__((name,), fields), name, result, host_call)
+    return __vis_task_rpc__("_task_start", name, **fields)._named(name).map(__vis_task_handle__)
 
 
 class LocalTask:
@@ -2648,8 +2648,8 @@ async def __vis_wait_for__(aw, timeout):
         return await std_asyncio.wait_for(__vis_drive_async__(task), timeout)
     if isinstance(aw, _RpcTask):
         aw._observed()
-    if aw.done():
-        return aw.result()
+    if await __vis_awaitable__(aw.done()):
+        return await __vis_awaitable__(aw.result())
     if timeout is not None and timeout <= 0 and not aw._cancel_on_await:
         raise TimeoutError()
     deadline = std_asyncio.timeout(timeout)
@@ -2659,7 +2659,7 @@ async def __vis_wait_for__(aw, timeout):
     except TimeoutError as timeout_error:
         if not deadline.expired() or not aw._cancel_on_await:
             raise
-        aw.cancel()
+        await __vis_awaitable__(aw.cancel())
         try:
             return await aw._wait(read=True, observe=True)
         except __vis_cancelled_type__() as cancelled:
@@ -2721,17 +2721,8 @@ def __vis_shield__(aw):
     if not isinstance(aw, HostTask):
         return std_asyncio.shield(__vis_drive_async__(__vis_create_task__(aw)))
 
-    class Shield(std_asyncio.Future):
-        def result(self):
-            super().result()
-            return aw.result()
-
-        def __await__(self):
-            yield from super().__await__()
-            return self.result()
-
-    outer = Shield()
-    observer = std_asyncio.create_task(aw._wait(read=False, observe=True))
+    outer = std_asyncio.get_running_loop().create_future()
+    observer = std_asyncio.create_task(aw._wait(read=True, observe=True))
 
     def deliver(done):
         if outer.done():
@@ -2757,7 +2748,9 @@ def __vis_all_tasks__(loop=None):
 
     result = {t for t in std_asyncio.all_tasks(loop) if t not in __vis_runners__}
     if globals().get("__vis_task_registry__"):
-        result.update(__vis_task_handle__(row) for row in __vis_task_rpc__("_task_list"))
+        return __vis_task_rpc__("_task_list")._named("asyncio.all_tasks").map(
+            lambda rows: result | {__vis_task_handle__(row) for row in rows}
+        )
     return result
 
 
@@ -3844,7 +3837,7 @@ def __vis_set_dotted_tool__(nm, realfn):
     leaf = parts[-1]
     if isinstance(members.get(leaf), __vis_ToolNamespace__):
         raise ValueError("extension tool path collides with namespace: " + str(nm))
-    members[leaf] = __vis_deferred__(realfn, str(nm))
+    members[leaf] = __vis_publish_tool__(realfn, str(nm))
 
 
 def __vis_remove_dotted_tool__(nm):
@@ -6834,6 +6827,38 @@ def __vis_unawaited_note__(pending):
     return None
 
 
+def __vis_drop_unawaited_globals__(namespace, pending):
+    b = __vis_builtins__
+    missed = {b.id(task) for task, location in pending.items() if location is not None}
+    if not missed:
+        return
+
+    def contains_request(value):
+        seen = b.set()
+        stack = [value]
+        while stack:
+            item = stack.pop()
+            ident = b.id(item)
+            if ident in missed:
+                return True
+            if ident in seen:
+                continue
+            seen.add(ident)
+            kind = b.type(item)
+            if kind is __vis_After__:
+                stack.append(item.request)
+            elif kind in (b.list, b.tuple, b.set, b.frozenset):
+                stack.extend(item)
+            elif kind is b.dict:
+                stack.extend(item)
+                stack.extend(item.values())
+        return False
+
+    for name, value in b.tuple(namespace.items()):
+        if b.isinstance(name, b.str) and not name.startswith("__") and contains_request(value):
+            del namespace[name]
+
+
 def __vis_run_async__(src):
     g = globals()
     __vis_pin_runtime__(g)
@@ -6858,7 +6883,7 @@ def __vis_run_async__(src):
                 import asyncio as std_asyncio
 
                 for task in tuple(__vis_task_callbacks__.values()):
-                    task.done()
+                    await __vis_awaitable__(task.done())
                 await std_asyncio.sleep(0)
             return await g["__vis_main__"]()
 
@@ -6881,9 +6906,10 @@ def __vis_run_async__(src):
         raise
     finally:
         g.pop("__vis_unawaited_calls__", None)
+        __vis_drop_unawaited_globals__(g, pending)
         for task in tuple(pending):
             try:
-                task.cancel()
+                task._cancel()
             except Exception:
                 task._pending = None
         # The block is over: everything it wrote through a handle it still holds

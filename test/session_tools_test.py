@@ -7,6 +7,17 @@ from pathlib import Path
 GUEST = Path(__file__).resolve().parents[1] / "resources" / "vis-python"
 
 
+def _run_guest(program):
+    """Run isolated guest code with no package worker or real host."""
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]);\n" + program, str(GUEST)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_bound_tools_await_gather_cancel_and_report_missing_await():
     program = r"""
 import asyncio
@@ -66,7 +77,7 @@ except RuntimeError as err:
 else:
     raise AssertionError("Expected a tool error")
 task = asyncio.create_task(example.echo("cancel"))
-assert task.cancel()
+assert await task.cancel()
 try:
     await task
 except asyncio.CancelledError:
@@ -85,6 +96,7 @@ except RuntimeError as err:
 else:
     raise AssertionError("Expected missing-await error")
 assert not replies and calls[-1] == "__vis_rpc_cancel__"
+assert "requests" not in namespace
 try:
     run('value = grep(query="inline")["items"]')
 except RuntimeError as err:
@@ -92,14 +104,152 @@ except RuntimeError as err:
 else:
     raise AssertionError("Expected missing-await error on inline use")
 assert not replies and calls[-1] == "__vis_rpc_cancel__"
+try:
+    run('lost = grep(query="assigned")\nalias = lost')
+except RuntimeError as err:
+    assert str(err) == "grep(...) at line 1 was not awaited; write await grep(...)"
+else:
+    raise AssertionError("Expected missing-await error on assignment")
+assert "lost" not in namespace and "alias" not in namespace
+assert not replies and calls[-1] == "__vis_rpc_cancel__"
 """
-    result = subprocess.run(
-        [sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]);\n" + program, str(GUEST)],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
+    _run_guest(program)
+
+
+def test_page_shell_and_council_handles_use_async_transport():
+    _run_guest(r"""
+import asyncio
+import json
+from inspect import isawaitable
+
+import vis_runtime
+import vis_session
+
+calls = []
+replies = {}
+
+def page(text, more=False, *, shell=False):
+    return {"__vis_page__": {
+        "text": text, "next_offset": 1,
+        "next": {"door": "page_next", "token": "test"} if more else None,
+        "all": {"door": "page_all", "token": "test"},
+        "data": {"op": "_shell_logs", "id": "shell", "out": text} if shell else {},
+    }}
+
+running = {"id": "shell", "status": "running", "out": "", "exit": None}
+finished = {**running, "status": "exited", "out": "hello", "exit": 0}
+
+def row(snapshot):
+    return {"id": "shell", "name": "fixture", "token": "unique", "display": "", "snapshot": snapshot}
+
+def host_call(operation, payload):
+    if operation != "__vis_rpc_start__":
+        assert operation in ("__vis_rpc_take__", "__vis_rpc_cancel__"), operation
+        calls.append((operation, payload))
+        reply = replies.pop(payload)
+        return json.dumps(reply) if operation == "__vis_rpc_take__" else ""
+    request = json.loads(payload)
+    tool = request["tool"]
+    args = json.loads(request["payload"])
+    calls.append(("start", tool))
+    ident = str(len(calls))
+    if tool == "session.show":
+        value = page("one", True)
+    elif tool == "session.page":
+        request = args["request"]
+        door = request["door"]
+        if door == "page_next":
+            value = page("two")
+        elif door == "page_all":
+            assert request["max_pages"] == 2
+            value = page("both")
+        else:
+            assert door == "page_pages" and request["max_pages"] == 2
+            value = [page("two")]
+    elif tool == "session.shell":
+        value = row(running)
+    elif tool == "session.shell_operation":
+        verb = args["operation"]
+        value = {"logs": page("hello", shell=True), "snapshot": row(finished),
+                 "cancel": True, "send": None}[verb]
+    elif tool == "session.shell_wait":
+        assert args["timeout"] == 2
+        value = {"done": [0], "pending": [], "finished": [row(finished)]}
+    else:
+        assert tool == "session.council_task_operation", tool
+        assert args["requests"][0]["handle"] == {"id": "attempt", "token": "unique"}
+        verb = args["operation"]
+        if verb == "restore":
+            value = [attempt_row]
+        elif verb == "await":
+            value = [{"state": "succeeded", "value": "answer"} for request in args["requests"]]
+        else:
+            value = [{"status": "running"} if verb == "record" else True]
+    replies[ident] = {"value": value}
+    return ident
+
+vis_session.host_call = host_call
+namespace = {"isawaitable": isawaitable}
+vis_runtime.install(namespace)
+namespace["__vis_loop_factory__"] = asyncio.new_event_loop
+contracts = {
+    "show": ("path",), "page": ("request",), "shell": ("options",),
+    "shell_operation": ("handle", "operation", "options"), "shell_wait": ("handles", "timeout"),
+    "council_task_operation": ("operation", "requests"),
+}
+rows = [{"tool": "session." + name, "summary": name, "contract": {"parameters": [
+    *({"name": field, "required": True} for field in params), {"name": "kw", "kind": "var_keyword"},
+]}} for name, params in contracts.items()]
+vis_session.bind_tools(namespace, json.dumps([rows, []]))
+attempt_row = {"kind": "subagent", "id": "attempt", "name": "fixture", "child_id": "child",
+               "child_session_id": "child-session", "restore_key": "unique"}
+namespace["attempt"] = namespace["__vis_restore_host_task__"]("attempt", "unique", "fixture")
+assert not replies and calls[0] == ("start", "session.council_task_operation")
+calls.clear()
+run = namespace["__vis_run_async__"]
+run('''import asyncio
+page = await show("a.txt")
+try:
+    next(page)
+except TypeError as error:
+    assert "await anext(page, None)" in str(error)
+else:
+    raise AssertionError("next(page) must not read the host")
+all_pages = page.all(max_pages=2)
+next_page = anext(page, None)
+assert isawaitable(all_pages) and isawaitable(next_page)
+combined, following = await gather(all_pages, next_page)
+assert combined == "both" and following == "two" and await anext(following, None) is None
+assert [p async for p in page.pages(2)] == ["one", "two"]
+shell = globals().get("bash") or globals()["powershell"]
+sh = await shell("echo hello", background=True)
+assert await sh.type("abc") is sh
+logs, record = await gather(sh.logs(), attempt.record())
+assert logs.out == "hello" and record.status == "running"
+assert await anext(logs, None) is None
+assert await attempt.cancel()
+assert await asyncio.wait([attempt], timeout=2) == ({attempt}, set())
+assert await attempt.result() == "answer"
+assert await sh.cancel()
+assert (await sh.snapshot()).out == "hello"
+assert await sh.done()
+assert (await sh.result()).exit == 0
+assert await wait(sh, timeout=2) == ({sh}, set())
+
+''')
+assert not replies
+pages = [("start", "session.page")] * 2
+assert calls[2:4] == pages and all(op == "__vis_rpc_take__" for op, _ in calls[4:6]), calls
+last = len(calls)
+try:
+    run('lost = sh.logs()')
+except RuntimeError as err:
+    assert str(err) == "sh.logs(...) at line 1 was not awaited; write await sh.logs(...)"
+else:
+    raise AssertionError("Expected missing-await error on a handle method")
+assert "lost" not in namespace
+assert not replies and calls[last][0] == "start" and calls[-1][0] == "__vis_rpc_cancel__"
+""")
 
 
 def test_shipped_code_relocates_and_falls_back(tmp_path):

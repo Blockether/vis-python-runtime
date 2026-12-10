@@ -69,10 +69,6 @@ def wrap(namespace, row, invoke):
     def reply(*args, **kwargs):
         return invoke(*_wire(args), **_wire(kwargs)).map(check)
 
-    def sync(*args, **kwargs):
-        return check(invoke._vis_sync(*_wire(args), **_wire(kwargs)))
-
-    reply._vis_sync = sync
     if (shell := vis_session_shell.wrap(namespace, service, reply)) is not None:
         return shell
 

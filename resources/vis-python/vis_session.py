@@ -156,11 +156,6 @@ def _wrapper(row, namespace):
             tool_id, encode(*args, **kwargs), ".".join(path) if len(path) > 1 else call.__name__, decode, host_call,
         )
 
-    def sync(*args, **kwargs):
-        # The Python iterator and SDK protocols still require synchronous hooks.
-        return decode(host_call(tool_id, encode(*args, **kwargs)))
-
-    call._vis_sync = sync
     path = _binding_path(row)
     call.__name__ = path[-1]
     if signature is not None:

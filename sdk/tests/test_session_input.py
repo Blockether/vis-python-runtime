@@ -24,9 +24,8 @@ def session_sdk(monkeypatch):
     )
 
 
-@pytest.mark.parametrize("is_async", [False, True])
-def test_ask_uses_the_bound_session(monkeypatch, session_sdk, is_async):
-    def invoke(service, request):
+def test_ask_uses_the_bound_session(monkeypatch, session_sdk):
+    async def invoke(service, request):
         assert service == "ask_form"
         assert request["title"] == "Question"
         assert request["nodes"][0]["id"] == "value"
@@ -42,11 +41,7 @@ def test_ask_uses_the_bound_session(monkeypatch, session_sdk, is_async):
 
     def block(_source):
         field = {"type": "plaintext", "id": "value", "name": "value"}
-        answer = (
-            asyncio.run(aio.hitl.ask("Question", field, timeout=0.125))
-            if is_async
-            else vis.hitl.ask("Question", field, timeout=0.125)
-        )
+        answer = asyncio.run(aio.hitl.ask("Question", field, timeout=0.125))
         assert answer.is_submitted
         assert answer.reason == "submitted"
         assert answer.request_id == "ask-1"
@@ -55,10 +50,19 @@ def test_ask_uses_the_bound_session(monkeypatch, session_sdk, is_async):
     assert session_sdk.run(block, "") == {}
 
 
-@pytest.mark.parametrize("is_async", [False, True])
-def test_ask_refuses_nested_validators_before_contacting_the_host(
-    monkeypatch, session_sdk, is_async
-):
+def test_sync_ask_is_not_available_in_a_session(monkeypatch, session_sdk):
+    monkeypatch.setattr(
+        session_sdk, "_invoke", lambda *_: pytest.fail("Opened an input form")
+    )
+
+    def block(_source):
+        with pytest.raises(vis.errors.WrongClient, match="blockether.vis.aio"):
+            vis.hitl.ask("Question")
+
+    assert session_sdk.run(block, "") == {}
+
+
+def test_ask_refuses_nested_validators_before_contacting_the_host(monkeypatch, session_sdk):
     monkeypatch.setattr(
         session_sdk, "_invoke", lambda *_: pytest.fail("Opened an input form")
     )
@@ -71,9 +75,6 @@ def test_ask_refuses_nested_validators_before_contacting_the_host(
             ],
         }
         with pytest.raises(vis.errors.NotSupported, match="cannot run a validator"):
-            if is_async:
-                asyncio.run(aio.hitl.ask("Question", field))
-            else:
-                vis.hitl.ask("Question", field)
+            asyncio.run(aio.hitl.ask("Question", field))
 
     session_sdk.run(block, "")

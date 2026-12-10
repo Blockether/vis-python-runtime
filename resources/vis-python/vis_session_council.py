@@ -17,11 +17,13 @@ def _reference(task):
 
 
 def _registry(invoke, handles):
-    def request(operation, rows):
-        value = invoke._vis_sync(operation, rows)
+    def checked(value):
         if isinstance(value, dict) and (fault := value.get("__vis_file_error__")):
             raise ValueError(fault["message"])
         return value
+
+    def request(operation, rows):
+        return invoke(operation, rows).map(checked)
 
     def row(ident, argument):
         return {"handle": _reference(handles.get(ident)), "argument": argument}
@@ -29,17 +31,24 @@ def _registry(invoke, handles):
     def dispatch(operation, args):
         if operation == "_task_await_batch":
             rows = [row(ident, options) for ident, options in args[0]]
-            return [outcome for i in range(0, len(rows), 256)
-                    for outcome in request("await", rows[i:i + 256])]
+            async def rest(outcomes):
+                for i in range(256, len(rows), 256):
+                    outcomes.extend(await request("await", rows[i:i + 256]))
+                return outcomes
+
+            first = request("await", rows[:256])
+            return first if len(rows) <= 256 else first.then(rest)
         if operation == "_task_list":
             if not args:
                 return request("list", [])
             ident, token = args
-            return request("restore", [{"handle": {"id": ident, "token": token}}])[0]
+            return request("restore", [{"handle": {"id": ident, "token": token}}]).map(lambda rows: rows[0])
         if operation not in _OPERATIONS:
             return NotImplemented
         ident, *arguments = args
-        return request(_OPERATIONS[operation], [row(ident, arguments[0] if arguments else None)])[0]
+        return request(_OPERATIONS[operation], [row(ident, arguments[0] if arguments else None)]).map(
+            lambda results: results[0]
+        )
 
     dispatch.__name__ = "__vis_task_registry__"
     return dispatch

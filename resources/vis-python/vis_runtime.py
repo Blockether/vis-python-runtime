@@ -922,7 +922,7 @@ def _tool_records(value, path=()):
     return [_tool_records(item, path) for item in value]
 
 
-def _host_tool(name, session=None, *, namespace=None):
+def _host_tool(name, session=None, *, namespace=None, start=None):
     """The guest half of the host tool `name`: JSON out, JSON back.
 
     Arguments travel separately as `{"args": [...], "kwargs": {...}}`; the reply
@@ -935,8 +935,8 @@ def _host_tool(name, session=None, *, namespace=None):
     is one.
     """
 
-    def call(*args, **kwargs):
-        payload = json.dumps(
+    def encode(args, kwargs):
+        return json.dumps(
             {
                 "session": session,
                 "args": _tool_records(args),
@@ -947,10 +947,17 @@ def _host_tool(name, session=None, *, namespace=None):
                 typed_handles=namespace is None or bool(namespace.get("__vis_typed_handles__")),
             ),
         )
-        reply = json.loads(host_call(name, payload))
+    def decode(raw):
+        reply = json.loads(raw)
         if "error" in reply:
             raise VisToolError(reply["error"], reply.get("error_data"))
         return reply.get("value")
+
+    def call(*args, **kwargs):
+        payload = encode(args, kwargs)
+        if start is not None:
+            return start(name, payload, name, decode, host_call)
+        return decode(host_call(name, payload))
 
     call.__name__ = name
     return call
@@ -959,20 +966,18 @@ def _host_tool(name, session=None, *, namespace=None):
 def install_tool(namespace, name):
     """Bind the host tool `name` into `namespace`, answering the name bound.
 
-    A dotted name publishes one method through a guarded capability namespace;
-    the raw host function never becomes an ordinary session global. Flat and
-    dotted tools are deferred alike, and their protected name is the root a block
-    would otherwise shadow.
+    A dotted name publishes one method through a guarded capability namespace.
+    Flat and dotted calls both start an RPC and return an awaitable.
     """
-    deferred = namespace.get("__vis_deferred__")
-    if deferred is None:
+    start = namespace.get("__vis_start_bound_call__")
+    if start is None:
         raise RuntimeError("install(namespace) has to run before a tool is bound")
-    call = _host_tool(name, namespace.get("__vis_session__"), namespace=namespace)
+    call = _host_tool(name, namespace.get("__vis_session__"), namespace=namespace, start=start)
     if "." in name:
         namespace["__vis_set_dotted_tool__"](name, call)
         protected = name.split(".", 1)[0]
     else:
-        namespace[name] = deferred(call, name)
+        namespace[name] = namespace["__vis_publish_tool__"](call, name)
         protected = name
     namespace["__vis_protected_names__"] = sorted(
         set(namespace.get("__vis_protected_names__") or ()) | {protected}
@@ -983,10 +988,7 @@ def install_tool(namespace, name):
 def install_sync_tool(namespace, name):
     """Bind the host tool `name` into `namespace` as an ORDINARY function.
 
-    The sandbox's tools are deferred thunks: a block awaits them, gathers them
-    and settles whatever it left lying around. Trusted host-side Python has no
-    such runner — it calls a tool the way it calls any function and expects the
-    ANSWER, not a thunk — so this is the same boundary without the deferral.
+    For trusted host-side Python only. Model blocks use ``install_tool``.
     """
     if "__vis_session__" not in namespace:
         raise RuntimeError("install(namespace) has to run before a tool is bound")

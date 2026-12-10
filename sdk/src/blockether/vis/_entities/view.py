@@ -825,6 +825,8 @@ class View(Entity):
                 except errors.ViewClosed:
                     pass
                 watch = start(self)
+                if getattr(self._binding.backend, "async_watch_start", False):
+                    watch = await watch
             return await watch
         async with self._async_lock:
             try:
