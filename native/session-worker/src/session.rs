@@ -511,7 +511,7 @@ fn shell_hint(is_bound: bool, is_windows: bool) -> String {
         )
     } else {
         format!(
-            "Shell commands are off: `{verb}` is not bound and `subprocess` raises. Turn on '{setting}' in settings."
+            "Shell commands are off: `{verb}` is not bound; `subprocess`, `os.system` and `os.popen` raise. Turn on '{setting}' in settings."
         )
     }
 }
@@ -530,6 +530,7 @@ fn shell_hint_keeps_the_platform_verb_and_setting() {
         let disabled = shell_hint(false, is_windows);
         assert!(disabled.starts_with("Shell commands are off"));
         assert!(disabled.contains(&format!("`{verb}` is not bound")));
+        assert!(disabled.contains("`subprocess`, `os.system` and `os.popen` raise"));
         assert!(disabled.contains(&format!("Turn on '{setting}'")));
     }
 }
