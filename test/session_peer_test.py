@@ -586,8 +586,13 @@ except RuntimeError:
         self.evaluate(host, 5, native)
         result, _ = self.terminal(host, 5)
         self.assertIn("starting a process is refused", result["fault"]["message"])
+        self.evaluate(
+            host, 6, 'import asyncio; await asyncio.create_subprocess_shell("true")'
+        )
+        result, _ = self.terminal(host, 6)
+        self.assertIn("shell commands are off", result["fault"]["message"])
 
-    def test_subprocess_runs_as_a_session_shell_task(self):
+    def shell_host(self):
         host = self.host()
 
         def param(name):
@@ -613,8 +618,20 @@ except RuntimeError:
         configure = self.valid["configure"]
         host.send(dict(configure, id=4, revision=2, tools=configure["tools"] + shell))
         self.assertEqual(host.read(), {"id": 4, "value": {}})
+        return host
+
+    def test_subprocess_runs_as_a_session_shell_task(self):
+        host = self.shell_host()
         handle = {"id": "t1", "token": "k"}
-        done = {"status": "exited", "exit": 3, "out": "hello\n", "is_eof": True}
+        done = {
+            "status": "exited",
+            "exit": 3,
+            "pid": 123,
+            "out": "hello\nerror\n",
+            "stdout": "hello\n",
+            "stderr": "error\n",
+            "is_eof": True,
+        }
         self.evaluate(
             host,
             5,
@@ -627,11 +644,23 @@ except RuntimeError:
         self.assertEqual(start["tool"], "session.shell")
         command = "& 'echo' 'it s'" if os.name == "nt" else "echo 'it s'"
         self.assertEqual(
-            start["args"], {"options": {"command": command, "cwd": "w", "stdin": "in"}}
+            start["args"],
+            {"options": {"command": command, "cwd": "w", "is_stdin_open": True}},
         )
         host.send(
             {"id": start["id"], "value": dict(handle, snapshot={"status": "running"})}
         )
+        send = host.read()
+        self.assertEqual(send["tool"], "session.shell_operation")
+        self.assertEqual(
+            send["args"],
+            {
+                "handle": handle,
+                "operation": "send",
+                "options": {"text": "in", "is_enter": False, "is_last": True},
+            },
+        )
+        host.send({"id": send["id"], "value": {}})
         wait = host.read()
         self.assertEqual(wait["tool"], "session.shell_wait")
         self.assertEqual(wait["args"]["handles"], [handle])
@@ -639,14 +668,17 @@ except RuntimeError:
             {"id": wait["id"], "value": {"done": [0], "finished": [{"snapshot": done}]}}
         )
         result, output = self.terminal(host, 5)
-        self.assertEqual(output, "3 'hello\\n' ''\n", result)
+        self.assertEqual(output, "3 'hello\\n' 'error\\n'\n", result)
         self.evaluate(host, 6, "import os; print(os.system('true'))", revision=2)
         start = host.read()
         self.assertEqual(start["args"], {"options": {"command": "true"}})
         host.send(
             {
                 "id": start["id"],
-                "value": dict(handle, snapshot=dict(done, exit=0, out="hi\n")),
+                "value": dict(
+                    handle,
+                    snapshot=dict(done, exit=0, out="hi\n", stdout="hi\n", stderr=""),
+                ),
             }
         )
         result, output = self.terminal(host, 6)
@@ -677,6 +709,216 @@ except RuntimeError:
         )
         result, _ = self.terminal(host, 7)
         self.assertEqual(result["status"], "interrupted")
+
+    def test_subprocess_live_input_pid_and_logs(self):
+        host = self.shell_host()
+        handle = {"id": "t1", "token": "k"}
+        self.evaluate(
+            host,
+            5,
+            "import subprocess\n"
+            "p = subprocess.Popen('command', shell=True, stdin=subprocess.PIPE,\n"
+            "                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)\n"
+            "assert p.pid == 123 and p.poll() is None\n"
+            "assert p.stdin.write(b'first') == 5\n"
+            "p.stdin.close()\n"
+            "print(p.stdout.readline(), p.stderr.read(), p.wait())\n",
+            revision=2,
+        )
+        start = host.read()
+        self.assertEqual(
+            start["args"], {"options": {"command": "command", "is_stdin_open": True}}
+        )
+        host.send(
+            {
+                "id": start["id"],
+                "value": dict(handle, snapshot={"status": "running", "pid": 123}),
+            }
+        )
+        poll = host.read()
+        self.assertEqual(poll["args"], {"handles": [handle], "timeout": 0})
+        host.send({"id": poll["id"], "value": {"done": [], "finished": []}})
+        for text, last in [("first", False), ("", True)]:
+            send = host.read()
+            self.assertEqual(
+                send["args"],
+                {
+                    "handle": handle,
+                    "operation": "send",
+                    "options": {"text": text, "is_enter": False, "is_last": last},
+                },
+            )
+            host.send({"id": send["id"], "value": {}})
+        wait = host.read()
+        self.assertEqual(wait["tool"], "session.shell_wait")
+        done = {
+            "status": "exited",
+            "exit": 0,
+            "pid": 123,
+            "stdout": "prev",
+            "stderr": "prev",
+            "stdout_omitted_chars": 8,
+            "stderr_omitted_chars": 8,
+        }
+        host.send({"id": wait["id"], "value": {"finished": [{"snapshot": done}]}})
+        for stream, text in [("stdout", "output\nsecond\n"), ("stderr", "error\n")]:
+            logs = host.read()
+            self.assertEqual(
+                logs["args"],
+                {
+                    "handle": handle,
+                    "operation": "logs",
+                    "options": {"stream": stream, "offset": 0, "max_pages": 1_000_000},
+                },
+            )
+            host.send({"id": logs["id"], "value": text})
+        result, output = self.terminal(host, 5)
+        self.assertEqual(output, "b'output\\n' b'error\\n' 0\n", result)
+
+    def test_subprocess_sinks_and_os_popen(self):
+        host = self.shell_host()
+        handle = {"id": "t1", "token": "k"}
+        self.evaluate(
+            host,
+            5,
+            "import io, os, subprocess as s, sys\n"
+            "out, err = io.BytesIO(), io.StringIO()\n"
+            "assert s.call('redirect', stdout=out, stderr=err) == 0\n"
+            "assert out.getvalue() == b'output\\n' and err.getvalue() == 'error\\n'\n"
+            "inherited_out, inherited_err = sys.stdout, sys.stderr\n"
+            "sys.stdout, sys.stderr = io.StringIO(), io.StringIO()\n"
+            "try:\n"
+            "    s.call('inherit')\n"
+            "    assert sys.stdout.getvalue() == 'output\\n'\n"
+            "    assert sys.stderr.getvalue() == 'error\\n'\n"
+            "finally:\n"
+            "    sys.stdout, sys.stderr = inherited_out, inherited_err\n"
+            "p = s.run('merge', stdout=s.PIPE, stderr=s.STDOUT)\n"
+            "assert p.stdout == b'error\\noutput\\n' and p.stderr is None\n"
+            "s.run('discard', stdout=s.DEVNULL, stderr=s.DEVNULL)\n"
+            "with os.popen('read') as pipe:\n"
+            "    assert pipe.read() == 'output\\n'\n"
+            "with os.popen('write', 'w') as pipe:\n"
+            "    pipe.write('text')\n"
+            "print('ok')\n",
+            revision=2,
+        )
+        done = {
+            "status": "exited",
+            "exit": 0,
+            "pid": 123,
+            "out": "error\noutput\n",
+            "stdout": "output\n",
+            "stderr": "error\n",
+            "is_eof": True,
+        }
+        for command in ["redirect", "inherit", "merge", "discard", "read", "write"]:
+            start = host.read()
+            options = {"command": command}
+            if command == "write":
+                options["is_stdin_open"] = True
+            self.assertEqual(start["args"], {"options": options})
+            snap = done
+            if command == "read":
+                snap = dict(done, stderr="")
+            if command == "write":
+                snap = {"status": "running", "pid": 123}
+            host.send({"id": start["id"], "value": dict(handle, snapshot=snap)})
+        for text, last in [("text", False), ("", True)]:
+            send = host.read()
+            self.assertEqual(
+                send["args"]["options"],
+                {
+                    "text": text,
+                    "is_enter": False,
+                    "is_last": last,
+                },
+            )
+            host.send({"id": send["id"], "value": {}})
+        wait = host.read()
+        host.send(
+            {
+                "id": wait["id"],
+                "value": {"finished": [{"snapshot": dict(done, stdout="", stderr="")}]},
+            }
+        )
+        result, output = self.terminal(host, 5)
+        self.assertEqual(output, "ok\n", result)
+
+    def test_async_subprocess_streams_and_cancellation(self):
+        host = self.shell_host()
+        handle = {"id": "t1", "token": "k"}
+        self.evaluate(
+            host,
+            5,
+            "import asyncio as a\n"
+            "p = await a.create_subprocess_exec('echo', 'it s', stdin=a.subprocess.PIPE,\n"
+            "    stdout=a.subprocess.PIPE, stderr=a.subprocess.PIPE)\n"
+            "assert p.pid == 123 and p.returncode is None\n"
+            "p.stdin.write(b'part')\n"
+            "await p.stdin.drain()\n"
+            "assert await p.communicate(b'end') == (b'output\\n', b'error\\n')\n"
+            "assert p.returncode == await p.wait() == 0\n"
+            "p = await a.subprocess.create_subprocess_shell('kill me', stdout=a.subprocess.PIPE)\n"
+            "p.terminate()\n"
+            "assert await p.stdout.readline() == b'partial\\n'\n"
+            "assert await p.wait() == -9\n"
+            "print('async ok')\n",
+            revision=2,
+        )
+        for command in [
+            "& 'echo' 'it s'" if os.name == "nt" else "echo 'it s'",
+            "kill me",
+        ]:
+            start = host.read()
+            self.assertEqual(start["tool"], "session.shell")
+            self.assertEqual(start["args"]["options"]["command"], command)
+            host.send(
+                {
+                    "id": start["id"],
+                    "value": dict(handle, snapshot={"status": "running", "pid": 123}),
+                }
+            )
+            wait = host.read()
+            self.assertEqual(wait["tool"], "session.shell_wait")
+            if command == "kill me":
+                stop = host.read()
+                self.assertEqual(
+                    stop["args"],
+                    {"handle": handle, "operation": "cancel", "options": {}},
+                )
+                host.send({"id": stop["id"], "value": True})
+                done = {
+                    "status": "stopped",
+                    "exit": None,
+                    "stdout": "partial\n",
+                    "stderr": "",
+                }
+            else:
+                for text, last in [("part", False), ("end", True)]:
+                    send = host.read()
+                    self.assertEqual(
+                        send["args"],
+                        {
+                            "handle": handle,
+                            "operation": "send",
+                            "options": {
+                                "text": text,
+                                "is_enter": False,
+                                "is_last": last,
+                            },
+                        },
+                    )
+                    host.send({"id": send["id"], "value": {}})
+                done = {
+                    "status": "exited",
+                    "exit": 0,
+                    "stdout": "output\n",
+                    "stderr": "error\n",
+                }
+            host.send({"id": wait["id"], "value": {"finished": [{"snapshot": done}]}})
+        result, output = self.terminal(host, 5)
+        self.assertEqual(output, "async ok\n", result)
 
     def test_revision_collision_is_atomic_and_aliases_expire(self):
         host = self.host()

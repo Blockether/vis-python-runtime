@@ -706,7 +706,12 @@ class Peer:
         self.platform.policy.read = read
         self.platform.policy.write = write
         shell = any(tool["id"] == processes.SHELL for tool in frame["tools"])
-        processes.install(self.call_sync if shell else None)
+        processes.install(
+            self.call_sync if shell else None,
+            (lambda tool, args: self.invoke(self.revision, tool, args))
+            if shell
+            else None,
+        )
         self.revision = revision
         self.reply(frame, {})
 
