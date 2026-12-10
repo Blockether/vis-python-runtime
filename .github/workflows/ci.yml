@@ -40,9 +40,19 @@ jobs:
             echo "TMPDIR=$base/tmp"
             echo "JOB_BASE=$base"
           } >> "$GITHUB_ENV"
+      # The setup action cannot write /Users/runner on the local Mac. There uv
+      # installs the interpreter in the job home.
       - uses: actions/setup-python@v6
+        if: runner.environment != 'self-hosted'
         with:
           python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@v10.4.2
+        if: runner.environment == 'self-hosted'
+      - name: Put Python on PATH on the local Mac
+        if: runner.environment == 'self-hosted'
+        run: |
+          uv python install --quiet "${{ matrix.python }}"
+          dirname "$(uv python find --no-project "${{ matrix.python }}")" >> "$GITHUB_PATH"
       - name: Read the runtime contract pin
         id: contract
         shell: bash
@@ -67,7 +77,7 @@ jobs:
           python -m venv target/ci-venv
           venv=target/ci-venv/bin/python
           if [[ "$RUNNER_OS" == Windows ]]; then venv=target/ci-venv/Scripts/python.exe; fi
-          "$venv" -m pip install ./sdk pytest
+          "$venv" -m pip install ./sdk pytest pyright==1.1.414 ruff
           "$venv" -I build-package.py ${{ matrix.platform }} "$VIS_PYTHON_SESSION_PACKAGE"
           "$venv" scripts/check-runtime-manifest.py "$VIS_PYTHON_SESSION_PACKAGE" "$VIS_CONTRACT_DIR/schema"
           sdk_tests=(sdk/tests)

@@ -141,10 +141,8 @@ class PrepareTest(unittest.TestCase):
             "${python}", "-I", "-S", "-B", "${runtime_dir}/vis-python/session_peer.py",
             "${control_socket}", "${scratch_dir}",
         ])
-        self.assertEqual(manifest["platforms"], {
-            platform: {"unavailable": ["session"]}
-            for platform in ("windows-arm64", "windows-x64")
-        })
+        # Every platform runs the session peer, Windows over Winsock.
+        self.assertNotIn("platforms", manifest)
         result = subprocess.run(
             [*ARGV, "cli", "-c", "import sys; print(sys.executable)"],
             capture_output=True, check=True, text=True, timeout=30,

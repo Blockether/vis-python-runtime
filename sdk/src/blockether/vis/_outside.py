@@ -1303,7 +1303,7 @@ def shell_task(
         if run.is_stopped or run.poll() is not None:
             raise Refused(
                 f"Shell process '{run.id}' has exited — nothing to send to. "
-                "Read its output with sh.logs(offset=0)."
+                "Read its output with await sh.logs(offset=0)."
             )
         if run.input is None:
             raise Refused(
