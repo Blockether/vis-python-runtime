@@ -11,7 +11,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 from blockether.vis import Extension, _contracts, activity, testing
 from blockether.vis.types import Catalog
-from sdk_paths import VIS
+from sdk_paths import VIS, call_example
 
 
 @pytest.fixture
@@ -291,10 +291,8 @@ def test_registration_exposes_only_typed_wrapper_with_activity_states(
     assert tool["activity"]["show_start"] is True
     assert _contracts.validate("activity", "declaration", tool["activity"])
     with recipe.backend.bind(session_id="build-monitor"):
-        assert (
-            entry.watch([recipe.module.Build("staging", "42")])["outcome"]
-            == "completed"
-        )
+        result = call_example(entry.watch, [recipe.module.Build("staging", "42")])
+        assert result["outcome"] == "completed"
     for phase, result, error, expected in [
         ("start", None, None, "Watching the selected build set"),
         (

@@ -8,7 +8,7 @@ from typing import Annotated
 import pytest
 from blockether.vis import Extension, _contracts
 from blockether.vis.types import Catalog, Items
-from sdk_paths import VIS
+from sdk_paths import VIS, call_example
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,4 +140,4 @@ def test_sequence_guide_example_executes_without_a_host(monkeypatch):
         vars(module),
     )
     assert Catalog(module.ext).spec("stock").returns.sequence_field == "parts"
-    assert module.stock().parts == ["gear", "shaft"]
+    assert call_example(module.stock).parts == ["gear", "shaft"]

@@ -137,7 +137,7 @@ def test_documented_package_entry_owns_its_end_only_activity(monkeypatch, page):
     (tool,) = namespace["ext"]._compile()._spec()["symbols"]
     assert tool["activity"]["show_start"] is False
     assert tool["activity"]["label"] == "Check integration status"
-    result = tool["fn"]()
+    result = call_example(tool["fn"])
     assert result == "ready"
     assert namespace["status_activity"](phase="success", result=result).to_wire() == {
         "headline": "Check integration status",
