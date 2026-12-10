@@ -244,9 +244,7 @@ def test_a_tool_takes_each_tag_of_the_schema(monkeypatch):
         invalid._compile()._spec()
 
 
-def test_a_log_takes_each_tone_of_the_schema(monkeypatch):
-    _more(monkeypatch, _contracts.definition("view", "tone"), "muted")
-
+def test_log_tone_is_sent_to_the_host_for_validation():
     class OutputBackend(testing.LocalBackend):
         def call(self, op, args, binding):
             if op == "View.flush":
@@ -257,12 +255,10 @@ def test_a_log_takes_each_tone_of_the_schema(monkeypatch):
     with OutputBackend() as backend, backend.bind(session_id="s"):
         view = View.open("Log", ui.output("log"))
         log = view.node("log")
-        log.write("line", tone="muted")
+        log.write("line", tone="nope")
         assert backend.patch == [
-            {"lines": ["line"], "tone": "muted", "op": "append", "node_id": "log"}
+            {"lines": ["line"], "tone": "nope", "op": "append", "node_id": "log"}
         ]
-        with pytest.raises(ValueError, match="running, warn.*muted"):
-            log.write("line", tone="nope")
 
 
 def test_a_provider_value_takes_each_name_of_the_schemas(monkeypatch):
