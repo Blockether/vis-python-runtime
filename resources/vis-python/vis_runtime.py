@@ -651,28 +651,10 @@ def exec_module(namespace, slot, source, filename, *, flags=0, attributes=None):
 def par(thunks):
     """Run `thunks` at the same time, answering their values IN ORDER.
 
-    `gather` hands the runtime a list of zero-argument thunks and expects a list
-    back; how they RUN is the embedder's, and the embedder is the C boundary.
-    `_vis_host.par` dispatches on ONE pool of worker threads owned by the
-    PROCESS, whose size, per-call quota and the hard cap on live threads are
-    policy the host sets and no block can raise. A pool here would be a module
-    global a session could resize or walk past, and a pool per session would
-    multiply threads by sessions for nothing, because one interpreter has one
-    GIL however many sessions share it.
-
-    Threads are still the whole mechanism: a thunk waiting on a socket, a
-    subprocess or a host call has released the GIL, which is what a sandbox
-    block's concurrency is made of. A gather INSIDE a gather child runs
-    sequentially, because the outer children are holding the pool.
-
-    A failing thunk does not stop its siblings: every thunk runs, and only once
-    all of them have settled is the FIRST failure by position raised, so nothing
-    a call started is still running when it raises. An interrupt - a
-    BaseException that is not an Exception - is the exception: thunks that have
-    not started never do, the running ones are waited for, and it is raised
-    ahead of any ordinary failure. The host's interrupt of the block waiting
-    here also raises in every thunk still running, so they unwind with it
-    instead of finishing first, and `par` raises it once.
+    The session child owns one bounded pool. Nested work on its pool threads
+    runs in order on that thread instead of waiting for another pool slot.
+    A failure is raised in input order after sibling work settles. Cancelling
+    the waiting block also cancels pool work that the block started.
     """
     import _vis_host
 
@@ -842,7 +824,7 @@ def host_call(name, payload):
     """Call the host callable `name` with `payload`, answering its reply text.
 
     The one door back out of the sandbox. Text crosses in both directions
-    because the C ABI carries bytes and nothing else; what the text MEANS is
+    so the private transport does not change it; what the text MEANS is
     agreed between this module and the host, never by the boundary. A host that
     failed arrives as `RuntimeError` carrying the host's own message.
     """
@@ -1018,18 +1000,9 @@ def install_sync_tool(namespace, name):
 def set_stdin(text):
     """Point the interpreter's ``sys.stdin`` at `text`, or restore the real one.
 
-    A guest that calls ``input()`` reads descriptor 0, and in an embedded
-    interpreter that descriptor belongs to the HOST — a terminal nobody is
-    typing into, or a pipe nobody writes. The read never returns, and because
-    every session's Python runs on the one runtime thread, one such block
-    freezes the whole process. Measured, not theorised.
-
-    So the host states what the guest's stdin IS. `text` is what it reads
-    before EOF: ``""`` is a stream that is simply empty, which turns a stray
-    ``input()`` into ``EOFError`` instead of a hang. ``None`` restores the
-    process's own stdin, for the one caller that genuinely owns it — the
-    human running the CLI. The stream is a real ``TextIOWrapper``, so
-    ``sys.stdin.buffer`` reads bytes exactly as it does in ``python3``.
+    The session child already points fd 0 at the null device. `text` replaces
+    Python's stream with the specified bytes, using a real `TextIOWrapper`.
+    `None` restores the process stream.
     """
     if text is None:
         sys.stdin = sys.__stdin__
@@ -1075,9 +1048,7 @@ def _json_default(value):
 def to_json(value):
     """Render a Python value as JSON — the one data wire back to the host.
 
-    The C ABI carries strings and the boundary already speaks JSON the other
-    way (`host_call`), so ONE dialect crosses in both directions and the host
-    reads it with the JSON reader it already has. `None`/booleans/numbers/
+    Host calls speak the same JSON in both directions. `None`/booleans/numbers/
     strings, arrays for sequences and sets, objects for dicts. Anything JSON
     cannot carry — an object, a function, a raster handle, a NaN — crosses as
     its `str`, because a test asserting on one asserts on what a human sees.
@@ -1471,12 +1442,12 @@ def close_session(name):
 
 
 def run_block_json(source, namespace):
-    """`run_block` rendered as JSON. What the C ABI calls."""
+    """`run_block` rendered as JSON. Used by the session worker."""
     return to_json(run_block(source, namespace))
 
 
 def run_json(source, namespace):
-    """`run` the source and render the value as JSON. What the C ABI calls."""
+    """`run` the source and render the value as JSON. Used by the session worker."""
     # Plain run returns a value, not an output envelope. Its writes use the
     # process streams even when it runs inside a block's host callback.
     previous = getattr(_output, "call", None)

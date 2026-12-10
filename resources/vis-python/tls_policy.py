@@ -1,4 +1,4 @@
-"""Process-start TLS compatibility policy for embedded Python.
+"""Process-start TLS compatibility policy for the Python worker.
 
 VIS_PYTHON_TLS_STRICT defaults to true. False removes only VERIFY_X509_STRICT
 from assignments to ssl.SSLContext.verify_flags, including stdlib and library
@@ -6,8 +6,7 @@ factories. Certificate trust, hostname checking and every other flag are unchang
 This is not a security boundary: callers still own their SSL contexts. Libraries
 using another TLS implementation and external processes are unaffected.
 
-A host that starts the interpreter in its own process cannot set the environment
-first. It calls configure() after startup instead, before guest code makes contexts.
+The session worker calls configure() before guest code makes contexts.
 """
 
 import os

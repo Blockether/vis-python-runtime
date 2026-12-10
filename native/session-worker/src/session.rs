@@ -5,13 +5,11 @@ use crate::transfer::Transfer;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::ffi::{CStr, c_char, c_int};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
-use std::{fs, panic, ptr, thread, time::Duration};
+use std::{fs, time::Duration};
 
 const OUTPUT: &str = "__vis_package_output__";
 // The guest joins small writes, so a block uses few frames. The host reads at most
@@ -27,7 +25,6 @@ const SHIMS: &[&str] = &[
     "read_attachment",
     "show_attachment",
 ];
-static HOST: OnceLock<Arc<Session>> = OnceLock::new();
 
 pub fn value(body: Value) -> Value {
     json!({"value": body})
@@ -53,7 +50,6 @@ fn cancelled() -> Value {
 
 struct Block {
     id: String,
-    thread: String,
     bytes: usize,
     frames: usize,
     truncated: bool,
@@ -74,32 +70,27 @@ pub struct Session {
     scratch: PathBuf,
     transfer: Transfer,
     bridge: OnceLock<Bridge>,
-    stack_sample: OnceLock<fs::File>,
+    python: PathBuf,
     lifecycle: Mutex<Lifecycle>,
     eval_entry: Mutex<()>,
     pub peer: Arc<Peer>,
 }
 
 impl Session {
-    pub fn start(root: PathBuf, scratch: PathBuf, peer: Arc<Peer>) -> Result<Arc<Self>> {
-        let session = Arc::new(Self {
+    pub fn start(root: PathBuf, scratch: PathBuf, python: PathBuf, peer: Arc<Peer>) -> Arc<Self> {
+        Arc::new(Self {
             root,
             transfer: Transfer::new(&scratch),
             scratch,
+            python,
             bridge: OnceLock::new(),
-            stack_sample: OnceLock::new(),
             lifecycle: Mutex::default(),
             eval_entry: Mutex::default(),
             peer,
-        });
-        ensure!(
-            HOST.set(Arc::clone(&session)).is_ok(),
-            "A session already exists."
-        );
-        Ok(session)
+        })
     }
 
-    fn hello(&self, message: &Value) -> Result<Value> {
+    fn hello(self: &Arc<Self>, message: &Value) -> Result<Value> {
         if self.bridge.get().is_some()
             || message["protocol_version"] != 1
             || message["role"] != "session"
@@ -109,20 +100,25 @@ impl Session {
                 "Expected one hello for session protocol 1.",
             ));
         }
-        let bridge = Bridge::load(&self.root.join("native"))?;
-        // CPython keeps native callbacks for the life of the process, even if
-        // initialization stops before hello completes.
+        let session = Arc::downgrade(self);
+        let host = Arc::new(
+            move |caller: &str, block: &str, tool: &str, payload: &str| {
+                session
+                    .upgrade()
+                    .context("There is no active session.")?
+                    .host_call(caller, block, tool, payload)
+            },
+        );
+        let bridge = Bridge::spawn(&self.python, &self.root, host)?;
         ensure!(
             self.bridge.set(bridge).is_ok(),
             "The interpreter already started."
         );
-        let stacks = self.bridge.get().unwrap().initialize(
-            &self.root,
-            &self.scratch,
-            &message["limits"],
-            host_callback,
-        )?;
-        let mut capabilities = vec![
+        self.bridge
+            .get()
+            .unwrap()
+            .initialize(&self.root, &self.scratch, &message["limits"])?;
+        let capabilities = [
             "check_source",
             "format_source",
             "session_context",
@@ -131,13 +127,8 @@ impl Session {
             "migrate_state",
             "chunked_session",
             "eval_park",
+            "stack_diagnostics",
         ];
-        if let Some(stacks) = stacks {
-            self.stack_sample
-                .set(stacks)
-                .expect("Configure stacks once.");
-            capabilities.push("stack_diagnostics");
-        }
         Ok(value(
             json!({"protocol_version": 1, "capabilities": capabilities}),
         ))
@@ -157,15 +148,21 @@ impl Session {
 
     pub fn dump_stacks(&self) -> Value {
         value(
-            self.stack_sample
+            self.bridge
                 .get()
-                .zip(self.bridge.get())
-                .and_then(|(file, bridge)| bridge.dump_stacks(file).ok())
+                .and_then(|bridge| bridge.dump_stacks().ok())
                 .unwrap_or_else(|| json!({"status": "unavailable"})),
         )
     }
 
-    pub fn answer(&self, message: &Value) -> Result<Value> {
+    pub fn close(&self) {
+        self.peer.close();
+        if let Some(bridge) = self.bridge.get() {
+            bridge.close();
+        }
+    }
+
+    pub fn answer(self: &Arc<Self>, message: &Value) -> Result<Value> {
         let op = message["op"].as_str().unwrap_or_default();
         let bridge = self.bridge.get();
         match op {
@@ -245,15 +242,14 @@ impl Session {
             self.lifecycle.lock().unwrap().queued.remove(id);
             return Ok(invalid_eval());
         };
+        let entry = self.eval_entry.lock().unwrap();
         {
-            let _entry = self.eval_entry.lock().unwrap();
             let mut state = self.lifecycle.lock().unwrap();
             if state.queued.remove(id) == Some(true) {
                 return Ok(cancelled());
             }
             state.active = Some(Block {
                 id: id.into(),
-                thread: bridge.thread()?,
                 bytes: OUTPUT_BYTES,
                 frames: OUTPUT_FRAMES,
                 truncated: false,
@@ -261,7 +257,7 @@ impl Session {
                 park: None,
             });
         }
-        let result = bridge.eval(id, &source);
+        let result = bridge.eval(id, &source, entry);
         let block = self.lifecycle.lock().unwrap().active.take().unwrap();
         if block.cancelled {
             return Ok(cancelled());
@@ -296,29 +292,16 @@ impl Session {
         let Some(id) = message["call"].as_str() else {
             return Ok(empty());
         };
-        for attempt in 0..20 {
-            {
-                // Do not start another eval on this thread during interrupt. Release
-                // lifecycle first: a guest callback can need it while holding the GIL.
-                let _entry = self.eval_entry.lock().unwrap();
-                let thread = {
-                    let mut state = self.lifecycle.lock().unwrap();
-                    let Some(block) = state.active.as_mut().filter(|block| block.id == id) else {
-                        if attempt == 0
-                            && let Some(queued) = state.queued.get_mut(id)
-                        {
-                            *queued = true;
-                        }
-                        break;
-                    };
-                    block.cancelled = true;
-                    block.thread.clone()
-                };
-                if self.bridge.get().unwrap().interrupt(&thread)? {
-                    break;
-                }
+        let _entry = self.eval_entry.lock().unwrap();
+        let mut state = self.lifecycle.lock().unwrap();
+        if let Some(block) = state.active.as_mut().filter(|block| block.id == id) {
+            if !block.cancelled {
+                block.cancelled = true;
+                drop(state);
+                self.bridge.get().unwrap().interrupt(id)?;
             }
-            thread::sleep(Duration::from_millis(2));
+        } else if let Some(queued) = state.queued.get_mut(id) {
+            *queued = true;
         }
         Ok(empty())
     }
@@ -645,64 +628,6 @@ fn restore(bridge: &Bridge, message: &Value) -> Value {
     )
 }
 
-thread_local! {
-    // C may call again with the same arguments and a larger buffer. Keep the
-    // reply, not the work. A null output tells us the retry was cancelled.
-    static RETRY: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-unsafe extern "C" fn host_callback(
-    session: *const c_char,
-    block: *const c_char,
-    tool: *const c_char,
-    payload: *const c_char,
-    out: *mut c_char,
-    cap: c_int,
-) -> c_int {
-    if out.is_null() {
-        RETRY.take();
-        return 0;
-    }
-    // C gives four valid, zero-terminated strings and a writable output buffer.
-    let result = panic::catch_unwind(|| {
-        if let Some(text) = RETRY.take() {
-            return Ok(text);
-        }
-        let read = |s| unsafe { CStr::from_ptr(s) }.to_str();
-        HOST.get()
-            .context("There is no active session.")?
-            .host_call(read(session)?, read(block)?, read(tool)?, read(payload)?)
-    });
-    let (text, error) = match result {
-        Ok(Ok(text)) => (text, false),
-        Ok(Err(failure)) => (failure.to_string(), true),
-        Err(_) => ("The host call failed.".into(), true),
-    };
-    if cap < 1 {
-        return -1;
-    }
-    if text.len() < cap as usize {
-        unsafe {
-            ptr::copy_nonoverlapping(text.as_ptr(), out.cast(), text.len());
-            *out.add(text.len()) = 0;
-        }
-    } else {
-        unsafe {
-            *out = 0;
-        }
-    }
-    if error {
-        return -1;
-    }
-    let Ok(bytes) = c_int::try_from(text.len()) else {
-        return -1;
-    };
-    if bytes >= cap {
-        RETRY.set(Some(text));
-    }
-    bytes
-}
-
 /// The message of a failed block: the error, then the line where it stopped.
 /// The model reads only this text, so the line tells it which call failed.
 fn guest_error(result: &Value) -> Option<String> {
@@ -790,7 +715,6 @@ mod park_tests {
         Lifecycle {
             active: Some(Block {
                 id: id.into(),
-                thread: String::new(),
                 bytes: 0,
                 frames: 0,
                 truncated: false,

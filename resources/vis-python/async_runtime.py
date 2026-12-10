@@ -1396,7 +1396,7 @@ def __vis_quiet_interrupts__(loop):
 
 def __vis_loop_factory__():
     # A POSIX pipe wakes the selector without creating any socket. Network-off
-    # sessions still need timers and thread-safe callbacks; the C network policy
+    # sessions still need timers and thread-safe callbacks; the network policy
     # remains unchanged, including its refusal of anonymous Unix sockets.
     import asyncio as std_asyncio
     import os
@@ -1537,7 +1537,15 @@ def __vis_drive__(coro):
     try:
         std_asyncio.events._set_running_loop(None)
         with BlockRunner(loop_factory=__vis_loop_factory__) as runner:
-            return runner.run(__vis_run_block_coro__(coro))
+            host = __vis_sys__.modules.get("_vis_host")
+            set_loop = getattr(host, "set_loop", None)
+            if set_loop is not None:
+                set_loop(runner.get_loop())
+            try:
+                return runner.run(__vis_run_block_coro__(coro))
+            finally:
+                if set_loop is not None:
+                    set_loop(previous)
     finally:
         std_asyncio.events._set_running_loop(previous)
         if previous_task is not None:
