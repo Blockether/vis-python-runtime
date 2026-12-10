@@ -1,0 +1,747 @@
+"""Direct session v2 peer. Control never uses guest stdin or stdout."""
+
+import asyncio
+import json
+import math
+import os
+import re
+import select
+import socket
+import sys
+import threading
+import time
+from collections import deque
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    import session_bindings as bindings
+    import session_eval as evaluation
+    import session_state as state
+    from session_platform import Loop, Platform, connect
+finally:
+    del sys.path[0]
+
+LIMITS = {
+    "frame_bytes": 20 << 20,
+    "depth": 64,
+    "source_inline_bytes": 64 << 10,
+    "source_bytes": 4 << 20,
+    "args_bytes": 1 << 20,
+    "tool_result_bytes": 1 << 20,
+    "pending_invokes": 16,
+    "invokes_per_eval": 4096,
+    "metadata_bytes": 64 << 10,
+    "display_bytes": 64 << 10,
+    "state_bytes": 256 << 20,
+    "output_bytes": 8 << 20,
+    "output_events": 2048,
+    "output_event_bytes": 16 << 10,
+    "pending_output_bytes": 2 << 20,
+    "inbound_work_bytes": 32 << 20,
+}
+PEER_LIMITS = LIMITS | {"frame_bytes": 2 << 20, "inbound_work_bytes": 8 << 20}
+MAX_ID = (1 << 53) - 1
+MAX_CONTROL = 20 << 20
+FIELDS = {
+    "hello": {"protocol_version", "role", "limits", "features"},
+    "configure": {"revision", "context", "tools"},
+    "eval": {"revision", "source"},
+    "interrupt": {"eval", "reason"},
+    "capture": {"sink"},
+    "restore": {"source", "codec"},
+    "shutdown": set(),
+}
+EXIT = os._exit
+_HEX = re.compile(r"[0-9a-f]{64}").fullmatch
+
+
+def require(condition):
+    if not condition:
+        raise ValueError("Invalid session frame.")
+
+
+def shape(obj, required, optional=()):
+    require(type(obj) is dict and required <= obj.keys() <= (required | set(optional)))
+
+
+def number(value, lower, upper):
+    require(type(value) is int and lower <= value <= upper)
+
+
+def string(value, maximum, minimum=1):
+    require(type(value) is str and minimum <= len(value.encode("utf-8")) <= maximum)
+
+
+def unique(pairs):
+    obj = {}
+    for key, value in pairs:
+        require(key not in obj)
+        obj[key] = value
+    return obj
+
+
+def finite(text):
+    value = float(text)
+    require(math.isfinite(value))
+    return value
+
+
+def encode(value):
+    return json.dumps(
+        value, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    ).encode("utf-8")
+
+
+def depth(value, maximum, max_string=None):
+    if type(value) is dict:
+        require(maximum > 0)
+        for k, item in value.items():
+            require(type(k) is str)
+            if max_string is not None:
+                require(len(k) <= max_string)
+            k.encode("utf-8")
+            depth(item, maximum - 1, max_string)
+    elif type(value) in (list, tuple):
+        require(maximum > 0)
+        for item in value:
+            depth(item, maximum - 1, max_string)
+    elif type(value) is str:
+        if max_string is not None:
+            require(len(value) <= max_string)
+        value.encode("utf-8")
+    else:
+        require(value is None or type(value) in (bool, float, int))
+
+
+def check_args(args, limits):
+    maximum = limits["args_bytes"]
+    depth(args, limits["depth"] - 1, maximum)
+    encoder = json.JSONEncoder(
+        ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    )
+    for chunk in encoder.iterencode(args):
+        maximum -= len(chunk.encode("utf-8"))
+        require(maximum >= 0)
+
+
+def blob(obj, maximum):
+    shape(obj, {"token", "bytes", "sha256"})
+    require(_HEX(obj["token"]) and _HEX(obj["sha256"]))
+    number(obj["bytes"], 0, maximum)
+
+
+def validate(frame, limits):
+    require(type(frame) is dict)
+    number(frame["id"], 1, MAX_ID)
+    op = frame.get("op")
+    if op is None:
+        if "error" in frame:
+            shape(frame, {"id", "error"})
+            err = frame["error"]
+            shape(err, {"code", "message"}, {"data"})
+            string(err["code"], 128)
+            string(err["message"], limits["metadata_bytes"])
+        else:
+            shape(frame, {"id", "value"})
+        return
+    shape(frame, FIELDS[op] | {"id", "op"}, {"name"} if op == "eval" else ())
+    if op == "hello":
+        number(frame["protocol_version"], 2, 2)
+        require(frame["role"] == "session")
+        shape(frame["limits"], LIMITS.keys())
+        for key, limit in LIMITS.items():
+            number(frame["limits"][key], 1, limit)
+        features = frame["features"]
+        require(type(features) is list)
+        require(len(features) <= 32)
+        for feature in features:
+            require(re.fullmatch(r"[a-z][a-z0-9-]{0,39}", feature) is not None)
+        require(len(features) == len(set(features)))
+    elif op == "configure":
+        number(frame["revision"], 1, MAX_ID)
+        require(type(frame["context"]) is dict and type(frame["tools"]) is list)
+        require(len(encode(frame)) <= limits["metadata_bytes"])
+        for tool in frame["tools"]:
+            shape(tool, {"id", "path", "params"}, {"doc"})
+            string(tool["id"], 128)
+            require(
+                type(tool["path"]) is list
+                and tool["path"]
+                and type(tool["params"]) is list
+            )
+            for part in tool["path"]:
+                string(part, 128)
+            if "doc" in tool:
+                string(tool["doc"], 65536, 0)
+            for param in tool["params"]:
+                shape(param, {"name", "kind", "required"})
+                string(param["name"], 128)
+                require(
+                    param["kind"] in bindings.KINDS and type(param["required"]) is bool
+                )
+    elif op == "eval":
+        number(frame["revision"], 1, MAX_ID)
+        if "name" in frame:
+            string(frame["name"], 1024)
+        source = frame["source"]
+        require(type(source) is dict and len(source) == 1)
+        if "text" in source:
+            string(
+                source["text"],
+                min(limits["source_inline_bytes"], limits["source_bytes"]),
+                0,
+            )
+        else:
+            blob(source["blob"], limits["source_bytes"])
+    elif op == "interrupt":
+        number(frame["eval"], 1, MAX_ID)
+        require(frame["reason"] in ("deadline", "stop", "user"))
+    elif op == "capture":
+        sink = frame["sink"]
+        shape(sink, {"token", "max_bytes"})
+        require(_HEX(sink["token"]))
+        number(sink["max_bytes"], 1, limits["state_bytes"])
+    elif op == "restore":
+        blob(frame["source"], limits["state_bytes"])
+        shape(frame["codec"], {"id", "version"})
+        string(frame["codec"]["id"], 128)
+        number(frame["codec"]["version"], 1, MAX_ID)
+
+
+class Wire:
+    def __init__(self, sock):
+        self.sock = sock
+        self.limits = PEER_LIMITS
+        self.changed = threading.Condition()
+        self.incoming, self.control, self.ordered = deque(), deque(), deque()
+        self.inbytes = self.ctrlbytes = self.outbytes = 0
+        self.attached = None
+        self.request_id = 0
+        self.ticket = None
+        self.interrupted = False
+        self.shutdown = False
+
+    def start(self):
+        for run in (self.read, self.write):
+            threading.Thread(
+                target=run, daemon=True, name=f"vis-{run.__name__}"
+            ).start()
+
+    def read(self):
+        try:
+            with self.sock.makefile("rb") as reader:
+                while line := reader.readline(self.limits["frame_bytes"] + 1):
+                    limits = self.limits
+                    require(line.endswith(b"\n") and len(line) <= limits["frame_bytes"])
+                    frame = json.loads(
+                        line.decode("utf-8"),
+                        object_pairs_hook=unique,
+                        parse_constant=finite,
+                        parse_float=finite,
+                    )
+                    depth(frame, limits["depth"])
+                    validate(frame, limits)
+                    op = frame.get("op")
+                    if op is not None:
+                        require(frame["id"] > self.request_id)
+                        require((op == "hello") == (self.request_id == 0))
+                        self.request_id = frame["id"]
+                    with self.changed:
+                        if op == "interrupt":
+                            self.interrupt(frame)
+                            continue
+                        if op == "eval" and self.ticket is None:
+                            self.ticket = frame["id"]
+                        self.inbytes += len(line)
+                        require(
+                            len(self.incoming) < 128
+                            and self.inbytes <= limits["inbound_work_bytes"]
+                        )
+                        wake = not self.incoming and self.attached
+                        self.incoming.append((frame, len(line)))
+                        if wake:
+                            loop, drain, _ = wake
+                            loop.call_soon_threadsafe(drain)
+                        self.changed.notify_all()
+        except Exception as error:
+            print(
+                f"Session control reader: {type(error).__name__}", file=sys.__stderr__
+            )
+            EXIT(1)
+        EXIT(0)
+
+    def get(self, *, wait=True):
+        with self.changed:
+            if wait:
+                self.changed.wait_for(lambda: self.incoming)
+            if not self.incoming:
+                return None
+            frame, size = self.incoming.popleft()
+            self.inbytes -= size
+            return frame
+
+    def interrupt(self, frame):
+        # Called on the reader under the condition lock, even during CPU stalls.
+        accepted = frame["eval"] == self.ticket
+        self.send(
+            {"id": frame["id"], "value": "accepted" if accepted else "already_done"}
+        )
+        if accepted and not self.interrupted:
+            self.interrupted = True
+            if self.attached:
+                loop, _, cancel = self.attached
+                loop.call_soon_threadsafe(cancel)
+
+    def attach(self, loop, drain, cancel):
+        with self.changed:
+            self.attached = (loop, drain, cancel)
+            if self.incoming:
+                loop.call_soon(drain)
+            if self.interrupted:
+                cancel()
+
+    def retire(self, ident):
+        with self.changed:
+            if self.ticket != ident:
+                return False
+            interrupted = self.interrupted
+            self.attached = self.ticket = None
+            self.interrupted = False
+            return interrupted
+
+    def send(self, frame, *, output=False, fence=False):
+        depth(frame, self.limits["depth"])
+        payload = encode(frame) + b"\n"
+        n = len(payload)
+        with self.changed:
+            if output:
+                if (
+                    n > self.limits["frame_bytes"]
+                    or self.outbytes + n > self.limits["pending_output_bytes"]
+                ):
+                    return False
+                self.outbytes += n
+            else:
+                if n > self.limits["frame_bytes"] or self.ctrlbytes + n > MAX_CONTROL:
+                    EXIT(1)
+                self.ctrlbytes += n
+            channel = self.ordered if output or fence else self.control
+            channel.append((payload, output))
+            self.changed.notify_all()
+        return True
+
+    def write(self):
+        try:
+            while True:
+                with self.changed:
+                    self.changed.wait_for(
+                        lambda: self.control or self.ordered or self.shutdown
+                    )
+                    if not (channel := self.control or self.ordered):
+                        EXIT(0)
+                    data, output = channel.popleft()
+                self.write_frame(data)
+                with self.changed:
+                    if output:
+                        self.outbytes -= len(data)
+                    else:
+                        self.ctrlbytes -= len(data)
+        except Exception:
+            EXIT(1)
+
+    def write_frame(self, data):
+        deadline = time.monotonic() + 4
+        remaining = memoryview(data)
+        while remaining:
+            try:
+                sent = self.sock.send(remaining, socket.MSG_DONTWAIT)
+                if not sent:
+                    raise OSError("Closed control writer.")
+                remaining = remaining[sent:]
+            except BlockingIOError:
+                if not select.select(
+                    [], [self.sock], [], max(0, deadline - time.monotonic())
+                )[1]:
+                    raise TimeoutError("Control writer stalled.")
+            if remaining and time.monotonic() >= deadline:
+                raise TimeoutError("Control writer stalled.")
+
+    def finish(self):
+        with self.changed:
+            self.shutdown = True
+            self.changed.notify_all()
+            self.changed.wait_for(lambda: False)
+
+
+class Fault(RuntimeError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+class Call:
+    def __init__(self, loop):
+        self.result = bindings.InvokeFuture(loop)
+        self.cancel_sent = False
+        self.cancel_pending = False
+        self.finished = False
+
+    def settle(self):
+        if self.finished and not self.cancel_pending:
+            self.result.drained.set_result(None)
+
+
+class Active:
+    def __init__(self, ident, loop, wire):
+        self.ident = ident
+        self.loop = loop
+        self.output = evaluation.Output(ident, wire.limits, wire.send)
+        self.task = None
+        self.calls = {}
+        self.requests = {}
+        self.invokes = 0
+        self.interrupted = False
+        self.closing = False
+
+
+class Peer:
+    def __init__(self, wire, platform):
+        self.wire = wire
+        self.platform = platform
+        self.hello = False
+        self.active = None
+        self.revision = self.sent = 0
+        self.namespace = {"__name__": "__vis_session__"}
+        self.injected = dict(self.namespace)
+        self.fresh = True
+        self.owner = threading.get_ident()
+
+    def reply(self, frame, value, *, fence=False):
+        self.wire.send({"id": frame["id"], "value": value}, fence=fence)
+
+    def reject(self, frame, code, error):
+        message = (
+            evaluation.text_prefix(str(error), self.wire.limits["metadata_bytes"])
+            or "Request failed."
+        )
+        self.wire.send({"id": frame["id"], "error": {"code": code, "message": message}})
+
+    def request(self, op, pending, **fields):
+        if self.sent == MAX_ID:
+            EXIT(1)
+        self.sent += 1
+        self.active.requests[self.sent] = (op, pending)
+        self.wire.send({"id": self.sent, "op": op, "eval": self.active.ident, **fields})
+        return self.sent
+
+    def invoke(self, revision, tool, args):
+        active, limits = self.active, self.wire.limits
+        if (
+            threading.get_ident() != self.owner
+            or active is None
+            or active.closing
+            or active.interrupted
+        ):
+            raise Fault("state", "There is no active eval for this call.")
+        if revision != self.revision:
+            raise Fault("revision", "This binding is stale; use the current binding.")
+        if (
+            len(active.calls) >= limits["pending_invokes"]
+            or active.invokes >= limits["invokes_per_eval"]
+        ):
+            raise Fault("limit", "Too many invokes in this eval.")
+        try:
+            check_args(args, limits)
+        except (ValueError, TypeError, RecursionError) as error:
+            raise Fault(
+                "invalid-args", "Invoke arguments must be bounded JSON."
+            ) from error
+        call = Call(active.loop)
+        ident = self.request("invoke", call, revision=revision, tool=tool, args=args)
+        active.invokes += 1
+        active.calls[ident] = call
+        call.result.add_done_callback(
+            lambda future: (
+                self.cancel_call(active, ident, call) if future.cancelled() else None
+            )
+        )
+        return call.result
+
+    def cancel_call(self, active, ident, call):
+        if self.active is active and ident in active.calls and not call.cancel_sent:
+            call.cancel_sent = call.cancel_pending = True
+            self.request("invoke_cancel", call, call=ident)
+
+    def completion(self, frame):
+        active = self.active
+        if active is None:
+            EXIT(1)
+        op, call = active.requests.pop(frame["id"])
+        active.progress.set()
+        value = frame.get("value")
+        if op == "invoke_cancel":
+            require(value in ("accepted", "already_done"))
+            call.cancel_pending = False
+            call.settle()
+            return
+        key, limit = (
+            ("error", "metadata_bytes")
+            if "error" in frame
+            else ("value", "tool_result_bytes")
+        )
+        require(len(encode(frame[key])) <= self.wire.limits[limit])
+        del active.calls[frame["id"]]
+        if not call.result.done():
+            if "error" in frame:
+                error = frame["error"]
+                call.result.set_exception(Fault(error["code"], error["message"]))
+            else:
+                call.result.set_result(value)
+        call.finished = True
+        call.settle()
+
+    def cancel_eval(self, active):
+        active.interrupted = True
+        active.task.cancel()
+
+    def drain_wire(self):
+        try:
+            while (frame := self.wire.get(wait=False)) is not None:
+                if "op" not in frame:
+                    self.completion(frame)
+                else:
+                    self.reject(frame, "state", "The peer is not idle.")
+        except Exception:
+            EXIT(1)
+
+    async def user_code(self, source, name):
+        # If the reader registered cancel before this check, do not start code.
+        with self.wire.changed:
+            if self.wire.interrupted:
+                self.active.interrupted = True
+                return {"status": "interrupted"}
+        filename = f"<vis-eval-{self.active.ident}:{name}>"
+        try:
+            await evaluation.execute(source, filename, self.namespace)
+        except asyncio.CancelledError:
+            return {"status": "interrupted"}
+        except BaseException as error:
+            fault = evaluation.fault(
+                error, source, filename, name, self.wire.limits["metadata_bytes"]
+            )
+            return {"status": "error", "fault": fault}
+        return {"status": "ok"}
+
+    async def cleanup(self, active):
+        active.closing = True
+        if len(asyncio.all_tasks()) > 1 or active.calls:
+            if not active.interrupted:
+                active.output.write(
+                    "stderr", "[vis] Unfinished eval work was cancelled.\n"
+                )
+        for ident, call in tuple(active.calls.items()):
+            call.result.cancel()
+            self.cancel_call(active, ident, call)
+        await evaluation.drain_tasks()
+        await active.loop.shutdown_asyncgens()
+        await evaluation.drain_tasks()
+        # Wait for both the original terminal and its cancel ack before proof.
+        async with asyncio.timeout(1):
+            while active.requests:
+                await active.progress.wait()
+                active.progress.clear()
+
+    def evaluate(self, frame):
+        if self.wire.ticket != frame["id"]:
+            self.reject(frame, "state", "Another eval was already admitted.")
+            return
+        if not self.revision or frame["revision"] != self.revision:
+            self.wire.retire(frame["id"])
+            self.reject(frame, "revision", "Configure the requested revision first.")
+            return
+        self.fresh = False
+        source = frame["source"]
+        if "blob" in source:
+            try:
+                text = self.platform.receive(source["blob"]).decode("utf-8", "strict")
+            except (OSError, ValueError) as error:
+                self.wire.retire(frame["id"])
+                self.reject(frame, "blob", error)
+                return
+        else:
+            text = source["text"]
+        loop = Loop()
+        active = self.active = Active(frame["id"], loop, self.wire)
+        active.progress = asyncio.Event()
+        threads_before = set(threading.enumerate())
+        policy = self.platform.policy
+        policy.scan_boundary(True)
+        name = frame.get("name", "<vis>")
+        reusable = False
+        try:
+            with evaluation.redirect(active.output):
+                active.task = loop.create_task(self.user_code(text, name))
+                self.wire.attach(
+                    loop, self.drain_wire, lambda: self.cancel_eval(active)
+                )
+                try:
+                    result = loop.run_until_complete(active.task)
+                except asyncio.CancelledError:
+                    result = {"status": "interrupted"}
+                if active.interrupted:
+                    result = {"status": "interrupted"}
+                loop.set_task_factory(None)
+                loop.run_until_complete(self.cleanup(active))
+            with policy.threads:
+                reusable = (
+                    set(threading.enumerate()) <= threads_before
+                    and policy.raw_threads == 0
+                    and not asyncio.all_tasks(loop)
+                )
+        except BaseException:
+            result = {
+                "status": "error",
+                "fault": {
+                    "code": "runtime-lost",
+                    "message": "Eval cleanup could not be proved.",
+                },
+            }
+        finally:
+            if self.wire.retire(frame["id"]):
+                result = {"status": "interrupted"}
+            active.output.detach()
+            policy.scan_boundary(False)
+            loop.close()
+            self.active = None
+        self.reply(
+            frame,
+            dict(
+                result,
+                reusable=reusable,
+                last_seq=active.output.seq,
+                truncated=active.output.truncated,
+            ),
+            fence=True,
+        )
+        if not reusable:
+            self.wire.finish()
+
+    def configure(self, frame):
+        revision = frame["revision"]
+        if revision <= self.revision:
+            self.reject(frame, "revision", "Configure revisions must increase.")
+            return
+        try:
+            retained = {
+                k for k, v in self.injected.items() if self.namespace.get(k) is v
+            }
+            existing = self.namespace.keys() - retained
+            names = bindings.build(frame["tools"], revision, self.invoke, existing)
+            read, write = self.platform.grants(frame["context"])
+        except (ValueError, KeyError, TypeError) as error:
+            self.reject(frame, "configure", error)
+            return
+        for key in retained - {"__name__"}:
+            self.namespace.pop(key, None)
+        self.injected = dict(
+            names,
+            __name__="__vis_session__",
+            gather=bindings.gather,
+            vis_context=frame["context"],
+        )
+        self.namespace.update(self.injected)
+        self.platform.policy.read = read
+        self.platform.policy.write = write
+        self.revision = revision
+        self.reply(frame, {})
+
+    def transfer(self, frame):
+        restore = frame["op"] == "restore"
+        if not self.revision or restore and not self.fresh:
+            self.reject(
+                frame,
+                "state",
+                "Restore needs a fresh configured peer; capture needs configure.",
+            )
+            return
+        try:
+            if restore:
+                self.fresh = False
+                if frame["codec"] != state.CODEC:
+                    raise ValueError("The state codec does not match this peer.")
+                data = self.platform.receive(frame["source"])
+                self.namespace.update(state.restore(data, self.injected))
+                self.reply(frame, {})
+            else:
+                omissions = []
+                sink = frame["sink"]
+                chunks = state.capture(
+                    self.namespace,
+                    self.injected,
+                    sink["max_bytes"],
+                    omissions,
+                    self.wire.limits["metadata_bytes"],
+                )
+                self.platform.send(sink, chunks)
+                self.reply(frame, {"omissions": omissions})
+        except (ValueError, TypeError, RecursionError, OSError) as error:
+            self.reject(frame, "codec" if restore else "blob", error)
+            if restore:
+                self.wire.finish()
+
+    def run(self):
+        self.wire.start()
+        while True:
+            frame = self.wire.get()
+            op = frame.get("op")
+            if not self.hello:
+                if op != "hello":
+                    EXIT(1)
+                self.wire.limits = {
+                    key: min(offer, PEER_LIMITS[key])
+                    for key, offer in frame["limits"].items()
+                }
+                self.reply(
+                    frame,
+                    {
+                        "protocol_version": 2,
+                        "role": "session",
+                        "features": [],
+                        "codec": state.CODEC,
+                        "limits": self.wire.limits,
+                    },
+                )
+                self.hello = True
+            elif op == "configure":
+                self.configure(frame)
+            elif op == "eval":
+                self.evaluate(frame)
+            elif op in ("capture", "restore"):
+                self.transfer(frame)
+            elif op == "shutdown":
+                self.reply(frame, {})
+                self.wire.finish()
+            else:
+                EXIT(1)
+
+
+def main():
+    if (
+        os.name == "nt"
+        or sys.implementation.name != "cpython"
+        or sys.version_info < (3, 12)
+        or "t" in sys.abiflags
+    ):
+        raise RuntimeError("The v2 session needs a GIL-enabled Python 3.12+ on Unix.")
+    path, scratch = sys.argv[1:]
+    sock = connect(path)
+    sock.settimeout(None)
+    if hasattr(socket, "SO_NOSIGPIPE"):
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_NOSIGPIPE, 1)
+    platform = Platform(path, scratch, str(Path(__file__).resolve().parent))
+    Peer(Wire(sock), platform).run()
+
+
+if __name__ == "__main__":
+    main()

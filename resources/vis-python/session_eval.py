@@ -1,0 +1,178 @@
+"""Native top-level await and print-first output for one eval."""
+
+import ast
+import asyncio
+import contextlib
+import io
+import inspect
+import re
+import threading
+import traceback
+
+
+def text_prefix(text, limit):
+    # Slice before encoding so large guest writes do not allocate another copy.
+    raw = text[:limit].encode("utf-8", "replace")
+    return raw[:limit].decode("utf-8", "ignore")
+
+
+class Output:
+    def __init__(self, ident, limits, send):
+        self.ident = ident
+        self.limits = limits
+        self.send = send
+        self.seq = 0
+        self.bytes = 0
+        self.truncated = False
+        self.attached = True
+        self.lock = threading.Lock()
+
+    def detach(self):
+        with self.lock:
+            self.attached = False
+
+    def write(self, stream, text):
+        with self.lock:
+            return self._write(stream, text)
+
+    def _write(self, stream, text):
+        if not self.attached or self.truncated:
+            return len(text)
+        offset = 0
+        while offset < len(text):
+            size = min(
+                self.limits["output_event_bytes"],
+                self.limits["output_bytes"] - self.bytes,
+            )
+            if self.seq >= self.limits["output_events"] or size <= 0:
+                break
+            chunk = text_prefix(text[offset : offset + size], size)
+            if not chunk or not self.send(
+                {
+                    "event": "output",
+                    "eval": self.ident,
+                    "seq": self.seq + 1,
+                    "stream": stream,
+                    "text": chunk,
+                },
+                output=True,
+            ):
+                break
+            offset += len(chunk)
+            self.seq += 1
+            self.bytes += len(chunk.encode())
+        self.truncated = offset < len(text)
+        return len(text)
+
+
+class Stream(io.TextIOBase):
+    encoding = "utf-8"
+    errors = "replace"
+
+    def __init__(self, output, name):
+        self.output = output
+        self.name = name
+
+    def write(self, text):
+        if not isinstance(text, str):
+            raise TypeError("Output must be text.")
+        return self.output.write(self.name, str.__str__(text))
+
+    def writable(self):
+        return True
+
+
+def span(source, first, last, start, end, *, characters=False):
+    if not (first and last and 1 <= first <= last and start >= 0 and end >= 0):
+        return None
+    # Count CRLF widths, but not Unicode separators outside Python's grammar.
+    offsets = {}
+    cursor = byte_offset = 0
+    breaks = re.finditer(r"\r\n|\r|\n", source)
+    for number in range(1, last + 1):
+        newline = next(breaks, None)
+        line_end = newline.start() if newline else len(source)
+        raw = source[cursor:line_end]
+        if number in (first, last):
+            for key, line, col in (("start", first, start), ("end", last, end)):
+                if line == number:
+                    size = (
+                        len(raw[:col].encode())
+                        if characters
+                        else min(col, len(raw.encode()))
+                    )
+                    offsets[key] = byte_offset + size
+        if number == last:
+            offsets["end"] = max(offsets["start"], offsets["end"])
+            return offsets
+        if newline is None:
+            return None
+        byte_offset += len(raw.encode()) + len(newline.group())
+        cursor = newline.end()
+
+
+def fault(error, source, filename, name, maximum):
+    code = getattr(error, "code", None)
+    if type(code) is not str or not code or text_prefix(code, 128) != code:
+        code = "syntax" if isinstance(error, SyntaxError) else "python"
+    detail = error.msg if isinstance(error, SyntaxError) else str(error)
+    result = {
+        "code": code,
+        "message": text_prefix(f"{type(error).__name__}: {detail}", maximum) or "Error",
+    }
+    loc = None
+    if isinstance(error, SyntaxError) and error.filename == filename:
+        loc = span(
+            source,
+            error.lineno,
+            error.end_lineno,
+            (error.offset or 0) - 1,
+            (error.end_offset or 0) - 1,
+            characters=True,
+        )
+    else:
+        for frame in traceback.extract_tb(error.__traceback__):
+            if (
+                frame.filename == filename
+                and frame.colno is not None
+                and frame.end_colno is not None
+            ):
+                loc = span(
+                    source, frame.lineno, frame.end_lineno, frame.colno, frame.end_colno
+                )
+    if loc is not None:
+        result["span"] = loc
+        result["frames"] = [{"name": name, "span": loc}]
+    return result
+
+
+async def execute(source, filename, namespace):
+    code = compile(
+        source,
+        filename,
+        "exec",
+        flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT,
+        dont_inherit=True,
+    )
+    value = eval(code, namespace)
+    if inspect.iscoroutine(value):
+        await value
+
+
+@contextlib.contextmanager
+def redirect(output):
+    with (
+        contextlib.redirect_stdout(Stream(output, "stdout")),
+        contextlib.redirect_stderr(Stream(output, "stderr")),
+    ):
+        yield
+
+
+async def drain_tasks():
+    current = asyncio.current_task()
+    detached = asyncio.all_tasks() - {current}
+    while detached:
+        for task in detached:
+            task.cancel()
+        await asyncio.gather(*detached, return_exceptions=True)
+        detached = asyncio.all_tasks() - {current}

@@ -14,15 +14,24 @@ def copy(source, target):
     shutil.copyfile(source, target)
 
 
-def stage(target, guest_sources):
-    session = ROOT / "package/session"
-    target.mkdir(parents=True, exist_ok=True)
-    manifest = json.loads((session / "vis-runtime.json").read_text(encoding="utf-8"))
+def write_manifest(target, manifest):
     manifest["version"] = (ROOT / "VIS_PYTHON_VERSION").read_text().strip()
     (target / "vis-runtime.json").write_text(
         json.dumps(manifest, ensure_ascii=False) + "\n", encoding="utf-8"
     )
-    for source in sorted(session.glob("*.py")):
+
+
+def stage(target, guest_sources):
+    session = ROOT / "package/session"
+    target.mkdir(parents=True, exist_ok=True)
+    write_manifest(target, json.loads((session / "vis-runtime.json").read_text(encoding="utf-8")))
+    stage_extension(target, guest_sources)
+    if guest_sources:
+        stage_guest_sources(target)
+
+
+def stage_extension(target, guest_sources=False):
+    for source in sorted((ROOT / "package/session").glob("*.py")):
         copy(source, target / source.name)
 
     if not guest_sources:
@@ -49,8 +58,28 @@ def stage(target, guest_sources):
     (target / "sdk-files.txt").write_text(
         "".join(name.as_posix() + "\n" for name in sorted(files)), encoding="utf-8"
     )
-    if guest_sources:
-        stage_guest_sources(target)
+
+
+def stage_v2(target, extension):
+    target.mkdir(parents=True, exist_ok=True)
+    manifest = json.loads((ROOT / "package/session/vis-runtime-v2.json").read_text(encoding="utf-8"))
+    if extension:
+        stage_extension(target / "extension")
+    else:
+        manifest["protocols"].pop("extension")
+        manifest["roles"].remove("extension")
+        for key in ("discovery", "cli"):
+            manifest.pop(key)
+        for key in ("extension", "package"):
+            manifest["commands"].pop(key)
+        manifest["sandbox"]["boot_read"].remove("extension")
+        for key in ("extension", "prepare"):
+            manifest["sandbox"]["network"].pop(key)
+    write_manifest(target, manifest)
+    resources = ROOT / "resources/vis-python"
+    for name in ("session_peer", "session_eval", "session_bindings", "session_state",
+                 "session_platform", "vis_child_policy"):
+        copy(resources / f"{name}.py", target / "vis-python" / f"{name}.py")
 
 
 def stage_guest_sources(target):
@@ -75,5 +104,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", type=Path)
     parser.add_argument("--guest-sources", action="store_true")
+    parser.add_argument("--session-v2", action="store_true")
+    parser.add_argument("--session-v2-only", action="store_true")
     args = parser.parse_args()
-    stage(args.target, args.guest_sources)
+    if args.session_v2 or args.session_v2_only:
+        stage_v2(args.target, extension=args.session_v2)
+    else:
+        stage(args.target, args.guest_sources)

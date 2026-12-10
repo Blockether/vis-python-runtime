@@ -1,0 +1,106 @@
+{
+  "descriptor_version": 3,
+  "id": "python",
+  "version": "0.5.93",
+  "display_name": "Python",
+  "language": "python",
+  "interpreter": {
+    "token": "python",
+    "min_version": "3.12"
+  },
+  "roles": [
+    "session",
+    "extension"
+  ],
+  "discovery": {
+    "include": [
+      "*.py"
+    ],
+    "exclude": [
+      "test_*.py",
+      "*_test.py"
+    ],
+    "directory_entries": [
+      "extension.py",
+      "current/extension.py"
+    ]
+  },
+  "commands": {
+    "package": [
+      "${python}",
+      "-I",
+      "-B",
+      "${runtime_dir}/extension/vis_extension_peer.py"
+    ],
+    "extension": [
+      "${python}",
+      "-I",
+      "-B",
+      "${runtime_dir}/extension/vis_extension_peer.py",
+      "worker",
+      "${control_socket}"
+    ],
+    "session": [
+      "${python}",
+      "-I",
+      "-S",
+      "-B",
+      "${runtime_dir}/vis-python/session_peer.py",
+      "${control_socket}",
+      "${scratch_dir}"
+    ]
+  },
+  "platforms": {
+    "windows-arm64": {
+      "unavailable": [
+        "session"
+      ]
+    },
+    "windows-x64": {
+      "unavailable": [
+        "session"
+      ]
+    }
+  },
+  "cli": {
+    "operation": "cli",
+    "help": "Run a Python command. Review the terminal and working directory grants before use.",
+    "grants": {
+      "stdin": true,
+      "cwd": "read_write"
+    }
+  },
+  "sandbox": {
+    "boot_read": [
+      "vis-python",
+      "extension"
+    ],
+    "allocations": [
+      "scratch"
+    ],
+    "network": {
+      "session": "none",
+      "extension": "none",
+      "prepare": "proxy"
+    }
+  },
+  "session": {
+    "tool": {
+      "name": "py3",
+      "source_parameter": "code",
+      "description": "Run Python in the session sandbox. Await calls to Vis tools. Output comes from print or writes to stdout and stderr, not the last expression."
+    },
+    "state": {
+      "format_id": "vis-python-data",
+      "format_version": 1
+    },
+    "prompts": {
+      "core": "Run Python in the session sandbox. Await Vis tool calls.",
+      "capabilities": "Vis configures the bindings for each session."
+    }
+  },
+  "protocols": {
+    "session": 2,
+    "extension": 1
+  }
+}

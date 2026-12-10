@@ -77,6 +77,37 @@ jobs:
             sdk_tests=(sdk/tests/test_{client,async_client,contracts,extension_bindings,ui_builder_table}.py)
           fi
           "$venv" -m pytest -q "${sdk_tests[@]}" test/package_prepare_test.py test/session_tools_test.py
+      - name: Check out the session v2 conformance fixtures
+        if: runner.os != 'Windows'
+        uses: actions/checkout@v6
+        with:
+          repository: Blockether/vis
+          ref: bc91922e09310068474297e5c3a0342ee3c7ba19
+          path: target/session-v2-inputs
+          sparse-checkout: |
+            contract/fixtures/runtime-session-v2
+            contract/schema
+          persist-credentials: false
+      - name: Test the direct session peer and staged descriptor
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          VIS_CONTRACT_DIR: target/session-v2-inputs/contract
+        run: |
+          python -B -m unittest discover -s test -p session_v2_test.py
+          python -B build-package.py --session-v2 ${{ matrix.platform }} target/session-v2-package
+          target/ci-venv/bin/python scripts/check-runtime-manifest.py target/session-v2-package "$VIS_CONTRACT_DIR/schema"
+          VIS_PYTHON_SESSION_PACKAGE=target/session-v2-package/extension \
+            target/ci-venv/bin/python -m pytest -q test/package_prepare_test.py -k "not staged_cli"
+      - name: Archive the tested v2 candidate
+        if: runner.os != 'Windows' && matrix.python == '3.14' && github.event_name == 'push'
+        run: tar -czf target/session-v2-${{ matrix.platform }}.tar.gz -C target/session-v2-package .
+      - uses: actions/upload-artifact@v6
+        if: runner.os != 'Windows' && matrix.python == '3.14' && github.event_name == 'push'
+        with:
+          name: session-v2-${{ matrix.platform }}
+          path: target/session-v2-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
       - name: Test release planning
         if: matrix.platform == 'linux-x64' && matrix.python == '3.14'
         run: scripts/test-plan-release.sh

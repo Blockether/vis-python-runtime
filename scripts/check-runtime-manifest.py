@@ -18,7 +18,7 @@ def load(path):
 
 
 root = Path(sys.argv[1])
-schema_dir = root / "sdk/blockether/vis/_data/schema"
+schema_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else root / "sdk/blockether/vis/_data/schema"
 schemas = [load(schema_dir / name) for name in ("runtime-package.json", "common.json")]
 registry = Registry().with_resources(
     (schema["$id"], Resource.from_contents(schema)) for schema in schemas
