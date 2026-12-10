@@ -32,7 +32,10 @@ def stage_extension(target):
         Path("sdk/blockether/vis") / source.relative_to(sdk): source
         for source in sdk.rglob("*")
         if source.is_file()
-        and (source.suffix == ".py" or source.name == "_extension_services.json")
+        and (
+            source.suffix == ".py"
+            or source.name in {"_builders.json", "_extension_services.json"}
+        )
     }
     schemas = ROOT / "package/schema"
     if not (schemas / "gateway.json").is_file():

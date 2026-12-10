@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from functools import cache
@@ -13,6 +14,14 @@ from typing import Any, Never
 import blockether.vis as _vis
 from blockether.vis import _binding, _contracts
 from blockether.vis._ui_types import CanvasValue
+
+
+@cache
+def builder_data() -> dict[str, Any]:
+    """Read the SDK's builder rows and source plans."""
+    return json.loads(
+        Path(__file__).with_name("_builders.json").read_text(encoding="utf-8")
+    )
 
 
 def _source_rule(rule: str) -> dict[str, Any]:
@@ -63,7 +72,7 @@ def probe_media(rule: str, data: Any) -> str | None:
 def _source_plan(
     name: str, inputs: dict[str, Any], operations: dict[str, Callable[..., Any]]
 ) -> Any:
-    """Read an ordered plan from the view contract."""
+    """Run an ordered SDK source plan."""
 
     def value(term: Any, fields: dict[str, Any]) -> Any:
         if isinstance(term, str) and term.startswith("$"):
@@ -93,7 +102,7 @@ def _source_plan(
                 fields[key] = result
         return result
 
-    return run(_contracts.schema("view")["x-vis-source-plans"][name], inputs)
+    return run(builder_data()["source_plans"][name], inputs)
 
 
 def _kind(media_type: str | None) -> str | None:

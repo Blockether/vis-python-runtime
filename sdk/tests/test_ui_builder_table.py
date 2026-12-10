@@ -1,4 +1,4 @@
-"""The builders in the view schema match the Python SDK."""
+"""The SDK builders match the view schema."""
 
 import base64
 import inspect
@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, get_type_hints
 
 import pytest
-from blockether.vis import _contracts, _ui_generated, ui
+from blockether.vis import _contracts, _ui_generated, _ui_runtime, ui
 
 # A one-pixel image with a real header.
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="
@@ -26,12 +26,7 @@ ITEMS = {
 
 
 def _rows():
-    schema = _contracts.schema("view")["$defs"]
-    owners = [*schema.values(), *schema["component"]["oneOf"]]
-    return sorted(
-        (row for owner in owners for row in owner.get("x-vis-builder", [])),
-        key=lambda row: row["name"],
-    )
+    return _ui_runtime.builder_data()["builders"]
 
 
 def _python_notes() -> dict[str, str]:
@@ -183,5 +178,17 @@ def test_python_builder_matches_view_schema(row):
     actual = build(*args, **kwargs)
     assert isinstance(actual, dict)
     assert {key: actual[key] for key in expected} == expected
+    if "type" in row:
+        shape = _contracts.component_variant(row["type"])
+        assert shape is not None
+        properties = shape[1]["properties"]
+        assert properties["type"]["const"] == row["type"]
+    else:
+        shape = _contracts.rule("view", row["shape"])
+        properties = shape.get("properties")
+    if properties is not None:
+        assert actual.keys() <= properties.keys()
+    else:
+        _contracts.validate("view", row["shape"], dict(actual))
     if "copy_id" in row:
         assert "id" not in actual
