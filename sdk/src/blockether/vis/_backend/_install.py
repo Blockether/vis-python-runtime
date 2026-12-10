@@ -5,9 +5,9 @@ installed Vis only when that build is the same release as the SDK. Otherwise it
 downloads the release once into `$VIS_HOME/sdk/<tag>`. `install()` makes that
 download now, for example while you build a container image.
 
-The download is the engine bundle of one platform: the `vis-agent` launcher, the
-native engine and its Python runtime. It has no terminal client, web app or desktop
-app. The SDK checks the archive against the release `SHA256SUMS` and the build stamp
+The download is the engine bundle of one platform. It includes the `vis-agent`
+launcher and native engine, but no terminal client, web app or desktop app. The SDK
+checks the archive against the release `SHA256SUMS` and the build stamp
 against the release tag. It does not change shell profiles, the installed track or a
 running gateway. Set `VIS_NO_AUTO_INSTALL=1` to turn off the automatic download.
 """
@@ -173,7 +173,6 @@ def _complete(directory: Path, tag: str) -> bool:
         _executable(directory / _COMMAND)
         and _executable(directory / _NATIVE)
         and (directory / _PINNED).is_file()
-        and (directory / "vis-agent-python" / "python").is_dir()
         and _stamp_matches(directory / f"{_NATIVE}.build", tag)
     )
 
@@ -213,9 +212,6 @@ def _check_bundle(directory: Path, tag: str) -> None:
     missing = [
         name for name in (_COMMAND, _NATIVE) if not _executable(directory / name)
     ]
-    python = directory / "vis-agent-python"
-    if not (python / "python").is_dir() or not list(python.glob("libvispython.*")):
-        missing.append("vis-agent-python")
     if missing:
         raise InstallError(f"the Vis {tag} bundle has no {', '.join(missing)}")
     if not _stamp_matches(directory / f"{_NATIVE}.build", tag):

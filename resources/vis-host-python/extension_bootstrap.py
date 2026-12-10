@@ -2,11 +2,9 @@
 
 # ── The host's handle on this extension's Python callables ───────────────────
 #
-# A callable cannot cross to Clojure: what crosses is JSON text. So every
-# callable the registration carries is SEALED here — kept in this module under
-# an id, and replaced in the payload by `{"__vis_callable__": id}` — and the
-# host invokes it later by that id. The seal is recursive because a spec nests
-# callables inside dicts and lists (a provider's `auth_fn`, a symbol's `fn`).
+# The host and worker exchange JSON, not callables. Keep each callable here
+# under an id and send `{"__vis_callable__": id}`. The host calls it by that id.
+# This also covers callables nested in dicts and lists.
 
 import asyncio as _vis_asyncio
 import inspect as _vis_inspect
@@ -137,10 +135,8 @@ def __vis_app_hook__(app):
 def __vis_unseal_host__(value):
     """Answer `value` with every host-callback marker replaced by the host tool.
 
-    The mirror of `__vis_seal__`: a Clojure fn cannot cross either, so the host
-    binds it as an ordinary tool in this session and sends the name it bound.
-    That name is a global here, which is what makes `printer('...')` — a
-    provider's `auth(printer)` — an ordinary call for the extension author.
+    The host binds a callback as a tool in this session and sends its name.
+    That name is a global here, so a provider can call `printer('...')`.
     """
     if isinstance(value, dict):
         if len(value) == 1 and "__vis_callback__" in value:
@@ -205,11 +201,8 @@ def __vis_bound_call__(cid, args_json, kwargs_json):
 def __vis_member__(op):
     """Answer `op` with every Python callable in its arguments SEALED.
 
-    A callable cannot cross to Clojure — JSON text crosses — so an argument
-    that is one is kept here under an id and sent as its marker, exactly as a
-    registration's callables are. `vis.views.ask` hands the host a validator this
-    way, and the host calls it back by that id while the extension is parked
-    inside the very call that passed it.
+    Like registration, this sends callable ids in JSON. `vis.views.ask` sends
+    a validator this way. The host calls it by id while the extension waits.
     """
 
     def call(*args):

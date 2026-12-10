@@ -1,4 +1,7 @@
-"""Run one session on the system interpreter; the OS jail is the boundary."""
+"""Run one session on the system interpreter.
+
+The audit hook gives diagnostics. It is not a security boundary; the OS jail is.
+"""
 
 import sys
 

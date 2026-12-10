@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -38,9 +39,27 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+fn probe_python(name: &OsStr) -> Option<PathBuf> {
+    let out = Command::new(name)
+        .args([
+            "-I",
+            "-S",
+            "-c",
+            "import sys; assert sys.version_info >= (3, 12); print(sys.executable)",
+        ])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8(out.stdout).unwrap().trim().into())
+}
+
 fn python() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("VIS_TEST_PYTHON") {
-        return Some(path.into());
+        return Some(probe_python(&path).unwrap_or_else(|| {
+            panic!("VIS_TEST_PYTHON={path:?} did not run Python 3.12 or later.")
+        }));
     }
     [
         "python3.14",
@@ -50,21 +69,7 @@ fn python() -> Option<PathBuf> {
         "python",
     ]
     .into_iter()
-    .find_map(|name| {
-        let out = Command::new(name)
-            .args([
-                "-I",
-                "-S",
-                "-c",
-                "import sys; assert sys.version_info >= (3, 12); print(sys.executable)",
-            ])
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        out.status
-            .success()
-            .then(|| String::from_utf8(out.stdout).unwrap().trim().into())
-    })
+    .find_map(|name| probe_python(OsStr::new(name)))
 }
 
 struct Wire(BufReader<UnixStream>);

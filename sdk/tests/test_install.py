@@ -31,8 +31,6 @@ def _bundle(stamp=f"9.9.9 {SHA} release 2026-01-01T00:00:00Z"):
         "vis-agent-native": (b"#!/bin/sh\n", 0o755),
         "vis-agent-native.build": (f"{stamp}\n".encode(), 0o644),
         "install-vis-agent": (b"#!/bin/sh\n", 0o755),
-        "vis-agent-python/libvispython.so": (b"", 0o644),
-        "vis-agent-python/python/bin/uv": (b"", 0o755),
     }
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
@@ -146,7 +144,7 @@ def test_installed_vis_of_another_build_gets_the_sdk_release(
     assert path == str(isolated / "vis" / "sdk" / TAG / "vis-agent")
 
 
-def test_missing_command_downloads_only_the_engine_bundle_once(isolated, monkeypatch):
+def test_bundle_without_python_downloads_only_once(isolated, monkeypatch):
     requested = _serve(monkeypatch)
     path = command_for(isolated, monkeypatch)
     directory = isolated / "vis" / "sdk" / TAG
@@ -158,7 +156,6 @@ def test_missing_command_downloads_only_the_engine_bundle_once(isolated, monkeyp
         "vis-agent",
         "vis-agent-native",
         "vis-agent-native.build",
-        "vis-agent-python",
         "vis-agent.pinned",
     ]
     # The launcher runs the engine beside it, whatever track the user selected.

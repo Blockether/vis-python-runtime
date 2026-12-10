@@ -9,7 +9,7 @@ from dataclasses import replace
 from threading import RLock, Thread
 from types import ModuleType
 
-# The JVM stages the SDK here; the native host pins its verified sidecar root.
+# Load the staged SDK next to this shim before any installed copy.
 _ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vis_engine")
 
 # A native build ships the packages that the SDK engine imports here (#405).

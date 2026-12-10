@@ -53,9 +53,12 @@ jobs:
         if: runner.os == 'Windows'
         run: ./scripts/setup-rust.ps1
       - uses: actions/setup-python@v6
+        id: python
         with:
           python-version: ${{ matrix.python }}
       - name: Test the session worker
+        env:
+          VIS_TEST_PYTHON: ${{ steps.python.outputs.python-path }}
         run: cargo test --locked -j2 --manifest-path native/session-worker/Cargo.toml
       - name: Test the SDK and staged package
         shell: bash

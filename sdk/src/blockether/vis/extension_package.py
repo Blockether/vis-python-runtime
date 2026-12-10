@@ -2244,7 +2244,7 @@ def sync(
     snapshots that no live process claims; local source always stays on disk. A
     failed package is reported, and its previous source and other packages stay. Dry-run
     makes no writes, imports or network calls. After source admission, the host prepares
-    dependencies with upstream uv's own readiness and cache checks.
+    dependencies with `pip --require-hashes`.
     A `source_cache` folder keeps each fetched GitHub commit so that another project
     can install it without Git. It also keeps approved exact versions, which use the
     local record instead of the catalog unless refresh is set.
