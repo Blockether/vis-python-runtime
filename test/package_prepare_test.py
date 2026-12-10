@@ -4,18 +4,17 @@ import hashlib
 import json
 import os
 import platform
-import runpy
+import queue
 import shutil
-import socket
 import subprocess
 import sys
 import sysconfig
 import tempfile
+import threading
 import unittest
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 ARGS = [sys.executable, "-I", "-B"]
@@ -24,7 +23,6 @@ if sysconfig.get_config_var("Py_GIL_DISABLED"):
     ABI += "t"
 HOST = sysconfig.get_platform() if os.name == "nt" else f"{sys.platform}-{platform.machine()}"
 SITE = f"deps-{ABI}-{HOST.lower()}"
-SOCKET_TMP = None if sys.platform == "win32" else "/tmp"
 
 
 def setUpModule():
@@ -83,52 +81,46 @@ def contents(root):
 
 
 @contextmanager
-def worker(root, prepared, address, *, package=None, stderr=None):
-    with socket.socket(socket.AF_UNIX) as server:
-        server.settimeout(10)
-        server.bind(str(address))
-        server.listen(1)
-        with subprocess.Popen([*ARGV, "worker", str(address)], stderr=stderr) as process:
-            try:
-                connection, _ = server.accept()
-                with connection, connection.makefile("rb") as stream:
-                    connection.settimeout(10)
+def worker(root, prepared, *, package=None, stderr=None):
+    with subprocess.Popen([*ARGV, "worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr) as process:
+        lines = queue.Queue()
 
-                    def send(operation, **request):
-                        connection.sendall(json.dumps({"id": 1, "op": operation, **request}).encode() + b"\n")
-                        return json.loads(stream.readline())
+        def read():
+            for line in process.stdout:
+                lines.put(line)
+            lines.put(b"")
 
-                    assert send("hello", role="extension", protocol_version=1) == {
-                        "id": 1, "value": {"protocol_version": 1, "capabilities": [
-                            "call_owned_input", "call_owned_bus", "discover", "input_validators", "view_events", "packages"]}}
-                    ownership = {"package": package} if package is not None else {}
-                    bound = send("bind", package_dir=str(root), prepared=prepared, **ENTRY, **ownership)
-                    assert bound == {"id": 1, "value": {"bound": ["version"]}}, bound
-                    yield lambda: send("call", kind="tool", target="version", call="fixture-call", arguments={}, **ownership)
-                    assert send("stop") == {"id": 1, "value": None}
-                assert process.wait(timeout=10) == 0
-            finally:
-                if process.poll() is None:
-                    process.kill()
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        try:
+            def send(operation, **request):
+                process.stdin.write(json.dumps({"id": 1, "op": operation, **request}).encode() + b"\n")
+                process.stdin.flush()
+                return json.loads(lines.get(timeout=10))
+
+            assert send("hello", role="extension", protocol_version=1) == {
+                "id": 1, "value": {"protocol_version": 1, "capabilities": [
+                    "call_owned_input", "call_owned_bus", "discover", "input_validators", "view_events", "packages"]}}
+            ownership = {"package": package} if package is not None else {}
+            bound = send("bind", package_dir=str(root), prepared=prepared, **ENTRY, **ownership)
+            assert bound == {"id": 1, "value": {"bound": ["version"]}}, bound
+            yield lambda: send("call", kind="tool", target="version", call="fixture-call", arguments={}, **ownership)
+            assert send("stop") == {"id": 1, "value": None}
+            assert process.wait(timeout=10) == 0
+        finally:
+            if process.poll() is None:
+                process.kill()
+            reader.join(timeout=10)
 
 
 class PrepareTest(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "win32" and hasattr(socket, "AF_UNIX"),
-                         "The fixture needs a Windows Python with AF_UNIX for its listener.")
-    def test_windows_legacy_socket_connects_to_native_listener(self):
-        connect = runpy.run_path(str(Path(ARGV[-1]).with_name("vis_extension_socket.py")))[
-            "connect_control"
-        ]
-        with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX) as server:
-            address = str(Path(work) / "peer.sock")
-            server.settimeout(10)
-            server.bind(address)
-            server.listen(1)
-            with patch.object(socket, "AF_UNIX", None):
-                control = connect(address)
-            with control, server.accept()[0] as peer:
-                control.sendall(b"hello")
-                self.assertEqual(peer.recv(5), b"hello")
+    def test_extension_worker_uses_inherited_pipes(self):
+        hello = {"id": 1, "op": "hello", "role": "extension", "protocol_version": 1}
+        stop = {"id": 2, "op": "stop"}
+        result = subprocess.run([*ARGV, "worker"], input="".join(json.dumps(f) + "\n" for f in (hello, stop)),
+                                capture_output=True, timeout=5, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([json.loads(line)["id"] for line in result.stdout.splitlines()], [1, 2])
 
     def test_staged_cli_runs_the_selected_interpreter(self):
         manifest = json.loads(Path(ARGV[-1]).parents[1].joinpath("vis-runtime.json").read_text())
@@ -139,9 +131,9 @@ class PrepareTest(unittest.TestCase):
         ])
         self.assertEqual(manifest["commands"]["session"], [
             "${python}", "-I", "-S", "-B", "${runtime_dir}/vis-python/session_peer.py",
-            "${control_socket}", "${scratch_dir}",
+            "${scratch_dir}",
         ])
-        # Every platform runs the session peer, Windows over Winsock.
+        # Every platform runs the session peer, Windows over pipes.
         self.assertNotIn("platforms", manifest)
         result = subprocess.run(
             [*ARGV, "cli", "-c", "import sys; print(sys.executable)"],
@@ -161,22 +153,21 @@ class PrepareTest(unittest.TestCase):
             self.assertIn("python3-pip", reply["error"]["message"])
             self.assertEqual(list((base / "stage/out").iterdir()), [])
 
-    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "The fixture needs a Unix socket.")
     def test_failing_call_logs_frame_locations_without_exception_data(self):
         for package in (None, "fixture"):
-            with self.subTest(package=package), tempfile.TemporaryDirectory(dir=SOCKET_TMP) as work:
+            with self.subTest(package=package), tempfile.TemporaryDirectory() as work:
                 root = Path(work)
                 (root / "entry.py").write_text(
-                    "def nested():\n    raise ValueError('private-test-value')\n"
+                    "import os\ndef nested():\n    os.write(1, b'not a frame\\n')\n    raise ValueError('private-test-value')\n"
                     "async def version():\n    return nested()\n"
                 )
                 with tempfile.TemporaryFile(mode="w+") as log:
-                    with worker(root, {}, root / "peer.sock", package=package, stderr=log) as call:
+                    with worker(root, {}, package=package, stderr=log) as call:
                         self.assertEqual(call()["error"]["message"], "private-test-value")
                     log.seek(0)
                     trace = log.read()
-                self.assertIn("entry.py:4 in version", trace)
-                self.assertIn("entry.py:2 in nested", trace)
+                self.assertIn("entry.py:6 in version", trace)
+                self.assertIn("entry.py:4 in nested", trace)
                 self.assertNotIn("private-test-value", trace)
                 self.assertNotIn(work, trace)
 
@@ -283,10 +274,8 @@ class PrepareTest(unittest.TestCase):
             self.assertEqual(contents(root), before)
             self.assertEqual(list((base / "denied/out").iterdir()), [])
 
-    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "The fixture needs a Unix socket.")
     def test_relocated_snapshots_restart_and_workers_do_not_share_imports(self):
-        # Short Unix socket paths also work under macOS.
-        with tempfile.TemporaryDirectory(dir=SOCKET_TMP, prefix="vis-wheel-") as work:
+        with tempfile.TemporaryDirectory(prefix="vis-wheel-") as work:
             base = Path(work)
             prepared = []
             for version in ("1.0.0", "2.0.0"):
@@ -301,10 +290,10 @@ class PrepareTest(unittest.TestCase):
                 shutil.rmtree(root / "wheelhouse")
                 relocated = root.rename(base / version)
                 prepared.append((relocated, result["prepared"]))
-            with worker(*prepared[0], base / "a.sock") as first:
-                with worker(*prepared[1], base / "b.sock") as second:
+            with worker(*prepared[0]) as first:
+                with worker(*prepared[1]) as second:
                     self.assertEqual((first()["value"], second()["value"], first()["value"]), ("1.0.0", "2.0.0", "1.0.0"))
-            with worker(*prepared[0], base / "restart.sock") as first:
+            with worker(*prepared[0]) as first:
                 self.assertEqual(first()["value"], "1.0.0")
 
 

@@ -37,8 +37,7 @@
       "-I",
       "-B",
       "${runtime_dir}/extension/vis_extension_peer.py",
-      "worker",
-      "${control_socket}"
+      "worker"
     ],
     "session": [
       "${python}",

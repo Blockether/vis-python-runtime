@@ -18,7 +18,8 @@ try:
 
     install(SOURCE_DIR)
     from session_contract import CODEC, PARAM_KINDS
-    from session_platform import Platform, control_pipes
+    from session_platform import Platform
+    from vis_pipes import control_pipes
 finally:
     del sys.path[0]
 

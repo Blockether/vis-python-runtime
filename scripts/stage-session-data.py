@@ -24,7 +24,7 @@ def stage_extension(target):
     for source in sorted((ROOT / "package/session").glob("*.py")):
         copy(source, target / source.name)
 
-    for name in ("tls_policy.py", "vis_bytecode.py"):
+    for name in ("tls_policy.py", "vis_bytecode.py", "vis_pipes.py"):
         copy(ROOT / "resources/vis-python" / name, target / "vis-python" / name)
 
     sdk = ROOT / "sdk/src/blockether/vis"
@@ -69,6 +69,7 @@ def stage(target):
         "session_processes",
         "session_contract",
         "vis_bytecode",
+        "vis_pipes",
     ):
         copy(resources / f"{name}.py", target / "vis-python" / f"{name}.py")
 

@@ -457,6 +457,7 @@ sys.addaudithook(deny_socket)
                     "session_processes.py",
                     "session_state.py",
                     "vis_bytecode.py",
+                    "vis_pipes.py",
                 },
             )
             self.assertTrue((package / "extension/sdk-files.txt").is_file())

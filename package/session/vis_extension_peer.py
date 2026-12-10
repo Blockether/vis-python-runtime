@@ -31,7 +31,7 @@ try:
         prepare_dependencies,
     )
     from vis_extension_discovery import discover_loose, loose_entry
-    from vis_extension_socket import connect_control
+    from vis_pipes import control_pipes
 finally:
     del sys.path[:2]
 install_bytecode(_guest, _runtime / "sdk")
@@ -729,7 +729,7 @@ class PackageWorker:
                 self.changed.notify_all()
 
 
-def serve(address):
+def serve():
     sys.path.insert(0, str(Path(__file__).resolve().with_name("sdk")))
     try:
         # Preload the bundled SDK before any package adds import roots.
@@ -740,42 +740,43 @@ def serve(address):
     legacy = Extension()
     ids = count(1)
     send_lock = Lock()
-    with connect_control(address) as control:
-        with control.makefile("rb") as stream:
-            def read():
-                return read_frame(stream)
+    reader, writer = control_pipes()
+    with reader, writer:
+        def read():
+            return read_frame(reader)
 
-            def send(frame):
-                data = encode(frame)
-                with send_lock:
-                    control.sendall(data)
+        def send(frame):
+            data = encode(frame)
+            with send_lock:
+                writer.write(data)
+                writer.flush()
 
-            worker = PackageWorker(send, ids)
-            try:
-                while (request := read()) is not None:
-                    frame_id = request["id"]
-                    op = request.get("op")
-                    try:
-                        if op == "stop":
-                            send({"id": frame_id, "value": None})
-                            return
-                        if op == "hello":
-                            send({"id": frame_id, "value": legacy.dispatch(request, None)})
-                        elif legacy.ready and (
-                            worker.lanes or (op == "bind" and "package" in request)
-                        ):
-                            worker.receive(request)
-                        elif legacy.ready and op in {"discover", "bind"}:
-                            serve_legacy(request, legacy, read, send, ids)
-                            return
-                        elif "package" in request and op in {"call", "cancel"}:
-                            send_unknown_package(send, request)
-                        else:
-                            send({"id": frame_id, "value": legacy.dispatch(request, None)})
-                    except Exception as error:
-                        send({"id": frame_id, "error": error_reply(error)})
-            finally:
-                worker.close()
+        worker = PackageWorker(send, ids)
+        try:
+            while (request := read()) is not None:
+                frame_id = request["id"]
+                op = request.get("op")
+                try:
+                    if op == "stop":
+                        send({"id": frame_id, "value": None})
+                        return
+                    if op == "hello":
+                        send({"id": frame_id, "value": legacy.dispatch(request, None)})
+                    elif legacy.ready and (
+                        worker.lanes or (op == "bind" and "package" in request)
+                    ):
+                        worker.receive(request)
+                    elif legacy.ready and op in {"discover", "bind"}:
+                        serve_legacy(request, legacy, read, send, ids)
+                        return
+                    elif "package" in request and op in {"call", "cancel"}:
+                        send_unknown_package(send, request)
+                    else:
+                        send({"id": frame_id, "value": legacy.dispatch(request, None)})
+                except Exception as error:
+                    send({"id": frame_id, "error": error_reply(error)})
+        finally:
+            worker.close()
 
 
 def main():
@@ -784,7 +785,7 @@ def main():
         run_cli = runpy.run_path(str(Path(__file__).with_name("vis_standalone_cli.py")))["run"]
         raise SystemExit(run_cli(sys.argv[2:]))
     if operation == "worker":
-        serve(sys.argv[2])
+        serve()
         return
     try:
         reply = encode(
