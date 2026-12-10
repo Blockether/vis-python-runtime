@@ -3866,12 +3866,14 @@
       "audience": "sdk",
       "operations": {
         "post": {
-          "request": "none",
+          "request": "json",
           "response": "json",
           "response_schema": "provider_auth",
+          "request_schema": "provider_auth_purpose",
+          "body_required": false,
           "tag": "mutation",
           "summary": "Start a provider sign-in",
-          "description": "Mints a headless sign-in flow for one provider and returns it: `flow_id`, its kind, the URL that the person opens, and for a device flow the code and the poll interval. The verifier and the device code stay in the gateway. A `pkce` flow finishes at `auth/complete`; a `device` flow through `auth/poll`.",
+          "description": "Mints a headless sign-in flow for one provider and returns it: `flow_id`, its kind, the URL that the person opens, and for a device flow the code and the poll interval. The verifier and the device code stay in the gateway. A `pkce` flow finishes at `auth/complete`; a `device` flow through `auth/poll`. With `purpose` `console`, an Alibaba plan starts the Alibaba Cloud sign-in that reads its quota instead.",
           "section": "Providers",
           "statuses": {
             "200": {
@@ -3944,12 +3946,14 @@
       "audience": "sdk",
       "operations": {
         "post": {
-          "request": "none",
+          "request": "json",
           "response": "json",
           "response_schema": "provider_auth",
+          "request_schema": "provider_auth_purpose",
+          "body_required": false,
           "tag": "mutation",
           "summary": "Sign out of a provider",
-          "description": "Clears the stored credential of one provider through its own logout and invalidates the fleet cache, so the next `GET /v1/router` reports `is_authenticated` false.",
+          "description": "Clears the stored credential of one provider through its own logout and invalidates the fleet cache, so the next `GET /v1/router` reports `is_authenticated` false. With `purpose` `console`, an Alibaba plan ends only the Alibaba Cloud sign-in of its console site.",
           "section": "Providers",
           "statuses": {
             "200": {
@@ -5534,7 +5538,7 @@
           "request_schema": "file_open",
           "tag": "mutation",
           "summary": "Open a session file in the host editor",
-          "description": "Open a session-readable file in the editor on the gateway host. The session’s file access rules apply. The call returns 400 if the editor cannot open the file.",
+          "description": "Open a session-readable file on the gateway host, in the named opener or in VIS_FILE_EDITOR. The session’s file access rules apply. The call returns 400 if the opener is not installed or cannot open the file.",
           "section": "Files",
           "statuses": {
             "200": {
@@ -5544,6 +5548,26 @@
         }
       },
       "path": "/v1/sessions/:sid/fs/actions/open"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "file_openers",
+          "tag": "observation",
+          "summary": "List the openers of the gateway host",
+          "description": "List the file manager, editors and terminals installed on the gateway host. Pass an id as editor to POST /v1/sessions/:sid/fs/actions/open.",
+          "section": "Files",
+          "statuses": {
+            "200": {
+              "description": "The openers, file manager first."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/fs/openers"
     },
     {
       "audience": "sdk",
@@ -5574,7 +5598,7 @@
           ],
           "tag": "observation",
           "summary": "Read a session file preview",
-          "description": "Preview a session-readable file as a text window, a base64 image, an audio or video link, or metadata for another binary file. A text window shows up to 400 lines; the call returns 413 for an image larger than 8 MiB.",
+          "description": "Preview a session-readable file as a text window, a base64 image, an audio or video link, or metadata for another binary file. A text window shows up to 10000 lines around the named line; the call returns 413 for an image larger than 8 MiB.",
           "section": "Files",
           "statuses": {
             "200": {
@@ -10421,6 +10445,20 @@
         }
       }
     },
+    "provider_auth_purpose": {
+      "type": "object",
+      "description": "What a sign-in or sign-out is for. Without `purpose`, it is the provider credential.",
+      "properties": {
+        "purpose": {
+          "type": "string",
+          "enum": [
+            "console"
+          ],
+          "description": "`console`: the Alibaba Cloud account that reads an Alibaba plan quota from the Model Studio console. Both plans of one site share it."
+        }
+      },
+      "additionalProperties": false
+    },
     "provider_flow_complete": {
       "type": "object",
       "properties": {
@@ -10511,11 +10549,54 @@
       "properties": {
         "path": {
           "type": "string"
+        },
+        "editor": {
+          "$ref": "#/$defs/file_opener_id",
+          "description": "The opener to use, from GET /v1/sessions/:sid/fs/openers. Without it, the gateway uses VIS_FILE_EDITOR."
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The one-based line to open at, for an opener that takes a line."
         }
       },
       "required": [
         "path"
       ]
+    },
+    "file_opener_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,32}$"
+    },
+    "file_openers": {
+      "description": "The apps of the gateway host that can open a file, file manager first.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "openers"
+      ],
+      "properties": {
+        "openers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/file_opener_id"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
     },
     "agent_note_write": {
       "type": "object",
@@ -12950,6 +13031,14 @@
         "env_cache_size": {
           "type": "integer"
         },
+        "extension_scopes": {
+          "type": "integer",
+          "description": "Kept extension scopes: one per session or project that loaded extensions."
+        },
+        "extension_workers": {
+          "type": "integer",
+          "description": "Live extension workers in the kept scopes. Each lane of a shared process counts as one."
+        },
         "heap_used_bytes": {
           "type": "integer"
         },
@@ -13074,6 +13163,8 @@
         "turn_concurrency_limit",
         "replay_events_retained",
         "env_cache_size",
+        "extension_scopes",
+        "extension_workers",
         "heap_used_bytes",
         "process_rss_bytes",
         "heap_committed_bytes",
@@ -14726,7 +14817,7 @@
             },
             "is_truncated": {
               "type": "boolean",
-              "description": "True when the byte cap stopped the read before the window ended."
+              "description": "True when lines of the file lie outside the window."
             },
             "size_bytes": {
               "type": "integer",
@@ -17753,6 +17844,14 @@
             },
             "is_authenticated": {
               "type": "boolean"
+            },
+            "console": {
+              "type": "string",
+              "enum": [
+                "linked",
+                "available"
+              ],
+              "description": "Only for an Alibaba plan: whether an Alibaba Cloud sign-in reads its quota from the console."
             }
           },
           "required": [
@@ -17813,6 +17912,13 @@
             },
             "callback_mode": {
               "type": "string"
+            },
+            "purpose": {
+              "type": "string",
+              "enum": [
+                "console"
+              ],
+              "description": "Present on the Alibaba Cloud console sign-in."
             },
             "user_code": {
               "type": "string"
