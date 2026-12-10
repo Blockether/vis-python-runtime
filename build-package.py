@@ -58,11 +58,32 @@ def special_entry(package):
     return None
 
 
+# The guest code needs Python 3.12 or newer. An older one gets no cache entry:
+# a cache miss compiles from source.
+GUEST_PYTHON = (3, 12)
+
+
+def python_version(python):
+    """The (major, minor) version of an interpreter."""
+    found = subprocess.run(
+        [python, "-I", "-c", "import sys; print(*sys.version_info[:2])"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return tuple(int(part) for part in found.stdout.split()[:2])
+
+
 def ship_guest_code(package):
     """Build cache entries for the packaging Python and any other supplied Pythons."""
     interpreters = [sys.executable]
     interpreters.extend(filter(None, os.environ.get("VIS_CODE_PYTHONS", "").split(os.pathsep)))
     for python in dict.fromkeys(interpreters):
+        version = python_version(python)
+        if version < GUEST_PYTHON:
+            found = ".".join(map(str, version))
+            print(f"build-package: no bytecode for {python}: Python {found} is older than 3.12.", file=sys.stderr)
+            continue
         subprocess.run(
             [python, "-I", "-B", ROOT / "scripts/ship-session-code.py", package],
             check=True,

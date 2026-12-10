@@ -183,3 +183,23 @@ assert vis.__file__ == str(root / 'sdk/blockether/vis/__init__.py')
         timeout=30,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_shipping_skips_interpreters_below_312(tmp_path, monkeypatch, capsys):
+    """An old packaging Python, such as Xcode's 3.9, gets no bytecode and no failure."""
+    if sys.platform == "win32":
+        import pytest
+
+        pytest.skip("The fake interpreter is a POSIX shell script.")
+    import importlib.util
+
+    old = tmp_path / "python3.9"
+    old.write_text('#!/bin/sh\ncase "$*" in *version_info*) echo "3 9";; *) exit 3;; esac\n')
+    old.chmod(0o755)
+    spec = importlib.util.spec_from_file_location("build_package", GUEST.parents[1] / "build-package.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    monkeypatch.setattr(sys, "executable", str(old))
+    monkeypatch.setenv("VIS_CODE_PYTHONS", str(old))
+    build.ship_guest_code(tmp_path)
+    assert "3.9" in capsys.readouterr().err
