@@ -117,17 +117,14 @@ class _Record(dict[str, Any]):
     def __delattr__(self, __vis_name__: str) -> None:
         self.__setattr__(__vis_name__, None)
 
+    def __vis_shown__(self) -> dict[str, Any]:
+        # The fields that print: a record omits its empty ones (Blockether/vis#520).
+        return {__k__: __v__ for __k__, __v__ in dict.items(self) if __v__ is not None}
+
     def __repr__(self) -> str:
-        return (
-            type(self).__name__
-            + "("
-            + ", ".join(
-                f"{__k__}={__v__!r}"
-                for __k__, __v__ in dict.items(self)
-                if __v__ is not None
-            )
-            + ")"
-        )
+        # A record prints as the map it is, so `r["key"]` reads as plainly as
+        # `r.key`. `type(r).__name__` still names the record.
+        return repr(self.__vis_shown__())
 
     def __str__(self) -> str:
         # The `str` of the extension's model, when its class defines its own
@@ -175,6 +172,31 @@ class _SequenceRecord(_Record):
     def __contains__(self, __vis_value__: object, /) -> bool:
         return __vis_value__ in self.__vis_rows__()
 
+
+def _pprint_record(
+    printer: Any,
+    record: _Record,
+    stream: Any,
+    indent: int,
+    allowance: int,
+    context: dict[int, int],
+    level: int,
+) -> None:
+    # `pprint` lays out a record over lines like the map it prints as.
+    printer._pprint_dict(
+        record.__vis_shown__(), stream, indent, allowance, context, level
+    )
+
+
+def _register_pprint() -> None:
+    import pprint
+
+    dispatch = getattr(pprint.PrettyPrinter, "_dispatch", None)
+    if isinstance(dispatch, dict) and hasattr(pprint.PrettyPrinter, "_pprint_dict"):
+        dispatch[_Record.__repr__] = _pprint_record
+
+
+_register_pprint()
 
 _record_classes: dict[tuple[str, str | None], type[_Record]] = {}
 

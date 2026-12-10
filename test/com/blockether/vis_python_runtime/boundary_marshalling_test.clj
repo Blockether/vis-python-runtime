@@ -171,7 +171,7 @@
                        "twin = copy.copy(item)\n"
                        "assert type(twin) is type(item) and twin == item and twin is not item\n"
                        "made = type(item)({'state': 'x'})\n"
-                       "assert str(made) == \"BuildStatus(state='x')\" and made.state == 'x'\n"
+                       "assert str(made) == \"{'state': 'x'}\" and made.state == 'x'\n"
                        "print('records copy')")))))
     (testing "a cyclic argument is refused by name, not by the recursion limit"
       (is (= "cycle refused"
@@ -286,7 +286,8 @@
             "import copy, pickle\n"
             "r = await ledger.status('STATUS: DEV04')\n"
             "assert str(r) == f'{r}' == 'STATUS: DEV04', str(r)\n"
-            "assert repr(r) == \"Status(env='DEV04', phase=Phase(number=2))\", repr(r)\n"
+            "assert repr(r) == \"{'env': 'DEV04', 'phase': {'number': 2}}\", repr(r)\n"
+            "assert type(r).__name__ == 'Status' and type(r.phase).__name__ == 'Phase'\n"
             "assert str(r.phase) == repr(r.phase)\n"
             "assert list(r) == ['env', 'phase']\n"
             "assert str(copy.deepcopy(r)) == str(pickle.loads(pickle.dumps(r))) == 'STATUS: DEV04'\n"
@@ -306,10 +307,32 @@
     (is (= "empty fields omitted"
            (ran session
                 (str "r = await ledger.child()\n"
-                     "assert repr(r) == \"SubagentRecord(id='a1', status='running')\", repr(r)\n"
+                     "assert repr(r) == \"{'id': 'a1', 'status': 'running'}\", repr(r)\n"
                      "assert r['answer'] is None and r.answer is None\n"
                      "assert list(r) == ['id', 'status', 'answer']\n"
                      "print('empty fields omitted')"))))))
+
+;; A record prints as the map it is, and `pprint` lays it out over lines like one,
+;; so a reader sees that `r["key"]` works as well as `r.key`.
+(harness/defbuilt-test
+  record-prints-as-a-map-test
+  (let [session (harness/tool-session {"ledger.roots" (fn [_]
+                                                        {"__vis_object__" "View"
+                                                         "__vis_attrs__" {"jailed" false
+                                                                          "roots" [{"__vis_object__" "Root"
+                                                                                    "__vis_attrs__" {"name" "a_path" "path" "/srv/one/two/three/four/five" "note" nil}}
+                                                                                   {"__vis_object__" "Root"
+                                                                                    "__vis_attrs__" {"name" "b_path" "path" "/srv/one/two/three/four/six" "note" nil}}]}})})]
+    (is (= "records print as maps"
+           (ran session
+                (str "import pprint\n"
+                     "r = await ledger.roots()\n"
+                     "assert r['roots'][0]['name'] == r.roots[0].name == 'a_path'\n"
+                     "text = pprint.pformat(r, width=60)\n"
+                     "assert text.splitlines()[0] == \"{'jailed': False,\", text\n"
+                     "assert \"'name': 'b_path'\" in text and 'Root(' not in text and 'note' not in text, text\n"
+                     "assert len(text.splitlines()) > 3, text\n"
+                     "print('records print as maps')"))))))
 
 (harness/defbuilt-test
   pyify-container-preservation-test
