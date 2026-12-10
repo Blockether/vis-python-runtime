@@ -1,8 +1,7 @@
 #requires -Version 7.3
-# Build the Vis session package from the local Windows runtime and run its session
-# worker: Python evaluation, TLS, state transfer and output limits.
+# Build the native Windows package and test it with the selected Python.
 [CmdletBinding()]
-param()
+param([string]$Python = 'python')
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -15,29 +14,14 @@ $target = switch ($architecture) {
     'Arm64' { @{ Platform = 'windows-arm64'; Machine = 0xAA64 } }
     default { throw "Unsupported Windows architecture: $architecture" }
 }
-$tree = Join-Path $repo "generated/prebuilds/$($target.Platform)"
-$package = Join-Path $repo 'target/session-package'
-if (-not (Test-Path -LiteralPath (Join-Path $tree 'vispython.dll') -PathType Leaf)) {
-    throw "Build the runtime first: missing vispython.dll in $tree"
-}
-if (Test-Path -LiteralPath $package) { Remove-Item -LiteralPath $package -Recurse -Force }
-
-# build-package.py needs no POSIX shell. Run it with the native interpreter of the
-# runtime, so an arm64 host does not run an emulated x64 shell.
-$python = Join-Path $tree 'python/python.exe'
-$saved = @{}
-foreach ($name in @('PYTHON', 'VIS_PYTHON_PACKAGE_NATIVE_TREE', 'JAVA_HOME', 'VIS_PYTHON_SESSION_PACKAGE')) {
-    $saved[$name] = [System.Environment]::GetEnvironmentVariable($name)
-}
+$saved = [System.Environment]::GetEnvironmentVariable('VIS_PYTHON_SESSION_PACKAGE')
+$savedPython = [System.Environment]::GetEnvironmentVariable('VIS_TEST_PYTHON')
+$package = Join-Path ([System.IO.Path]::GetTempPath()) "vis-python-package-$([guid]::NewGuid())"
 Push-Location $repo
 try {
-    & cargo test --locked --manifest-path native/session-worker/Cargo.toml
-    # Stage the package as Vis does: no PYTHON, so the package interpreter, and no JDK.
-    $env:PYTHON = $null
-    $env:VIS_PYTHON_PACKAGE_NATIVE_TREE = $tree
-    $env:JAVA_HOME = '/nonexistent'
-    & $python build-package.py $target.Platform $package
-    $env:JAVA_HOME = $saved['JAVA_HOME']
+    $env:VIS_TEST_PYTHON = (& $Python -I -c 'import sys; assert sys.version_info >= (3, 12); print(sys.executable)').Trim()
+    & cargo test --locked -j2 --manifest-path native/session-worker/Cargo.toml
+    & $Python -I -B build-package.py $target.Platform $package
 
     $worker = Join-Path $package 'vis-python-session.exe'
     $bytes = [System.IO.File]::ReadAllBytes($worker)
@@ -46,13 +30,11 @@ try {
         throw "The session worker is not a $($target.Platform) image"
     }
     $env:VIS_PYTHON_SESSION_PACKAGE = $package
-    & clojure -M:test -v com.blockether.vis-python-runtime.worker-test/session-package-test |
-        Tee-Object -Variable log
-    if ($LASTEXITCODE -ne 0) { throw "Session package test failed: $LASTEXITCODE" }
-    $text = $log -join "`n"
-    if ($text -notmatch 'Ran 1 tests' -or $text -match 'SKIP') { throw 'The session package test did not run' }
+    & $Python -m pytest test/package_prepare_test.py
 }
 finally {
-    foreach ($name in $saved.Keys) { [System.Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+    $env:VIS_PYTHON_SESSION_PACKAGE = $saved
+    $env:VIS_TEST_PYTHON = $savedPython
+    if (Test-Path -LiteralPath $package) { Remove-Item -LiteralPath $package -Recurse -Force }
     Pop-Location
 }

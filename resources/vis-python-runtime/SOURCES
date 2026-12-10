@@ -5,6 +5,9 @@ vis-python/network_probe.py
 vis-python/package_paths.py
 vis-python/project_config.py
 vis-python/tls_policy.py
+vis-python/vis_child.py
+vis-python/vis_child_channel.py
+vis-python/vis_child_policy.py
 vis-python/vis_code.py
 vis-python/vis_error_hint.py
 vis-python/vis_records.py

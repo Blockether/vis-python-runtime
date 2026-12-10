@@ -6,7 +6,6 @@ import inspect
 import json
 import os
 import runpy
-import socket
 import sys
 import tomllib
 from collections import deque
@@ -29,6 +28,7 @@ try:
         prepare_dependencies,
     )
     from vis_extension_discovery import discover_loose, loose_entry
+    from vis_extension_socket import connect_control
 finally:
     sys.path.pop(0)
 
@@ -726,8 +726,7 @@ def serve(address):
     legacy = Extension()
     ids = count(1)
     send_lock = Lock()
-    with socket.socket(socket.AF_UNIX) as control:
-        control.connect(address)
+    with connect_control(address) as control:
         with control.makefile("rb") as stream:
             def read():
                 return read_frame(stream)

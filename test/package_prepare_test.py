@@ -1,24 +1,48 @@
-"""Exercise the staged peer with the bundled interpreter and uv."""
+"""Exercise the staged peer with the test interpreter and pip."""
 
 import hashlib
 import json
 import os
+import platform
+import runpy
 import shutil
 import socket
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import unittest
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
-ARGV = [sys.executable, "-I", "-B", sys.argv.pop(1)]
+ROOT = Path(__file__).resolve().parents[1]
+ARGS = [sys.executable, "-I", "-B"]
+ABI = f"cp{sys.version_info.major}{sys.version_info.minor}"
+if sysconfig.get_config_var("Py_GIL_DISABLED"):
+    ABI += "t"
+HOST = sysconfig.get_platform() if os.name == "nt" else f"{sys.platform}-{platform.machine()}"
+SITE = f"deps-{ABI}-{HOST.lower()}"
+SOCKET_TMP = None if sys.platform == "win32" else "/tmp"
+
+
+def setUpModule():
+    global ARGV
+    package = os.environ.get("VIS_PYTHON_SESSION_PACKAGE")
+    if package:
+        target = Path(package).resolve()
+    else:
+        work = tempfile.TemporaryDirectory()
+        unittest.addModuleCleanup(work.cleanup)
+        target = Path(work.name) / "package"
+        subprocess.run([*ARGS, ROOT / "scripts/stage-session-data.py", target], check=True)
+    ARGV = [*ARGS, target / "vis_extension_peer.py"]
 ENTRY = {"implementation": "entry.py", "declaration": {"tools": [{"id": "version"}]}}
 
 
-def tool(operation, *, env=None, **request):
-    reply = subprocess.run([*ARGV, operation], capture_output=True, check=True, timeout=30,
+def tool(operation, *, env=None, argv=None, **request):
+    reply = subprocess.run([*(ARGV if argv is None else argv), operation], capture_output=True, check=True, timeout=30,
                            text=True, input=json.dumps({**ENTRY, **request}), env=env)
     return json.loads(reply.stdout)
 
@@ -46,12 +70,12 @@ def fixture(root, version, extra=None):
     return wheel
 
 
-def prepare(root, stage, *, env=None):
+def prepare(root, stage, *, env=None, argv=None):
     out = stage / "out"
     cache = stage / "cache"
     out.mkdir(parents=True)
     cache.mkdir()
-    return tool("prepare", snapshot=str(root), out_dir=str(out), cache_dir=str(cache), env=env)
+    return tool("prepare", snapshot=str(root), out_dir=str(out), cache_dir=str(cache), env=env, argv=argv)
 
 
 def contents(root):
@@ -89,9 +113,55 @@ def worker(root, prepared, address, *, package=None, stderr=None):
 
 
 class PrepareTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32" and hasattr(socket, "AF_UNIX"),
+                         "The fixture needs a Windows Python with AF_UNIX for its listener.")
+    def test_windows_legacy_socket_connects_to_native_listener(self):
+        connect = runpy.run_path(str(Path(ARGV[-1]).with_name("vis_extension_socket.py")))[
+            "connect_control"
+        ]
+        with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX) as server:
+            address = str(Path(work) / "peer.sock")
+            server.settimeout(10)
+            server.bind(address)
+            server.listen(1)
+            with patch.object(socket, "AF_UNIX", None):
+                control = connect(address)
+            with control, server.accept()[0] as peer:
+                control.sendall(b"hello")
+                self.assertEqual(peer.recv(5), b"hello")
+
+    def test_staged_cli_runs_the_selected_interpreter(self):
+        manifest = json.loads(Path(ARGV[-1]).with_name("vis-runtime.json").read_text())
+        self.assertEqual(manifest["interpreter"], {"token": "python", "min_version": "3.12"})
+        self.assertEqual(manifest["commands"]["package"], [
+            "${python}", "-I", "-B", "${runtime_dir}/vis_extension_peer.py",
+        ])
+        for command in [manifest["commands"], *(p["commands"] for p in manifest["platforms"].values())]:
+            self.assertEqual(command["session"][1:], [
+                "${control_socket}", "${scratch_dir}", "${runtime_dir}", "${python}",
+            ])
+        result = subprocess.run(
+            [*ARGV, "cli", "-c", "import sys; print(sys.executable)"],
+            capture_output=True, check=True, text=True, timeout=30,
+        )
+        self.assertEqual(Path(result.stdout.strip()), Path(sys.executable))
+
+    def test_missing_pip_has_an_install_hint(self):
+        with tempfile.TemporaryDirectory() as work:
+            base = Path(work)
+            root = base / "source"
+            fixture(root, "1.0.0")
+            subprocess.run([*ARGS, "-m", "venv", "--without-pip", str(base / "venv")], check=True)
+            python = base / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+            reply = prepare(root, base / "stage", argv=[python, *ARGV[1:]])
+            self.assertEqual(reply["error"]["code"], "pip-missing")
+            self.assertIn("python3-pip", reply["error"]["message"])
+            self.assertEqual(list((base / "stage/out").iterdir()), [])
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "The fixture needs a Unix socket.")
     def test_failing_call_logs_frame_locations_without_exception_data(self):
         for package in (None, "fixture"):
-            with self.subTest(package=package), tempfile.TemporaryDirectory(dir="/tmp") as work:
+            with self.subTest(package=package), tempfile.TemporaryDirectory(dir=SOCKET_TMP) as work:
                 root = Path(work)
                 (root / "entry.py").write_text(
                     "def nested():\n    raise ValueError('private-test-value')\n"
@@ -116,12 +186,15 @@ class PrepareTest(unittest.TestCase):
             self.assertEqual(tool("inspect", root=str(root)), {"ok": True, "problems": []})
             self.assertEqual(tool("files", root=str(root)), {
                 "ok": True, "paths": ["entry.py", "requirements.lock", f"wheelhouse/{wheel.name}"]})
-            expected = {"ok": True, "prepared": {"site": "deps"}, "artifacts": ["deps"]}
+            expected = {"ok": True, "prepared": {"site": SITE}, "artifacts": [SITE]}
             self.assertEqual(prepare(root, base / "a"), expected)
-            self.assertEqual(prepare(root, base / "b"), expected)
+            pip_config = base / "pip.conf"
+            pip_config.write_text("[install]\nrequirement = invalid-file.txt\n")
+            env = dict(os.environ, PIP_CONFIG_FILE=str(pip_config))
+            self.assertEqual(prepare(root, base / "b", env=env), expected)
             self.assertEqual(contents(root), before)
-            install = contents(base / "a/out/deps")
-            self.assertEqual(install, contents(base / "b/out/deps"))
+            install = contents(base / f"a/out/{SITE}")
+            self.assertEqual(install, contents(base / f"b/out/{SITE}"))
             self.assertIn(Path("vis_wheel_fixture.py"), install)
             for path, data in install.items():
                 self.assertNotIn(path.parts[0], {"bin", "Scripts"})
@@ -159,10 +232,10 @@ class PrepareTest(unittest.TestCase):
             fixture(root, "1.0.0", {"external.pth": hook, "nested/.PTH": hook})
             result = prepare(root, base / "stage")
             self.assertEqual(result, {
-                "ok": True, "prepared": {"site": "deps"}, "artifacts": ["deps"],
-                "dropped_files": ["deps/external.pth", "deps/nested/.PTH"],
+                "ok": True, "prepared": {"site": SITE}, "artifacts": [SITE],
+                "dropped_files": [f"{SITE}/external.pth", f"{SITE}/nested/.PTH"],
             })
-            files = contents(base / "stage/out/deps")
+            files = contents(base / f"stage/out/{SITE}")
             self.assertIn(Path("vis_wheel_fixture.py"), files)
             self.assertNotIn(Path("external.pth"), files)
             self.assertNotIn(Path("nested/.PTH"), files)
@@ -194,10 +267,10 @@ class PrepareTest(unittest.TestCase):
             self.assertEqual(contents(root), before)
             self.assertEqual(list((base / "denied/out").iterdir()), [])
 
-    @unittest.skipIf(sys.platform == "win32", "Windows has no extension worker command.")
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "The fixture needs a Unix socket.")
     def test_relocated_snapshots_restart_and_workers_do_not_share_imports(self):
         # Short Unix socket paths also work under macOS.
-        with tempfile.TemporaryDirectory(dir="/tmp", prefix="vis-wheel-") as work:
+        with tempfile.TemporaryDirectory(dir=SOCKET_TMP, prefix="vis-wheel-") as work:
             base = Path(work)
             prepared = []
             for version in ("1.0.0", "2.0.0"):

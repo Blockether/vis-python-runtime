@@ -17,14 +17,16 @@ Select one source for the locked wheels:
   Do not include credentials, a query, or a fragment. The operator must trust the
   package and permit the index and its wheel download hosts in the host install
   network policy. The runtime uses the host proxy and CA bundle. It does not
-  read index or CA settings from the extension or the operator's `uv` config.
+  read index or CA settings from the extension or the operator's pip config.
   If the install policy blocks a download, permit the required HTTPS hosts or
   supply a local wheelhouse.
 
-The runtime verifies wheel hashes with the bundled `uv` at install time. It does
+The runtime uses pip from the selected Python 3.12 or newer to check wheel
+hashes. Install pip for that Python (for example, `python3-pip`). The runtime does
 not resolve unlisted dependencies or build from source. It accepts compatible
 native wheels. Use wheels without links or `.egg-link` files. The runtime removes
 `.pth` files and lists them in the install receipt. It adds the artifact to the
 import path without reading site settings or running hooks. Preparation uses a
 private temporary directory, not a shared cache. The artifact supplies imports,
-not command-line scripts. Calls use these imports without network access.
+not command-line scripts. Its name includes the Python ABI, OS and architecture.
+Calls use these imports without network access.

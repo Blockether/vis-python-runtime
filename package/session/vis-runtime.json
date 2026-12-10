@@ -1,10 +1,11 @@
 {
   "descriptor_version": 1,
   "id": "python",
-  "version": "0.5.44",
+  "version": "0.5.92",
   "display_name": "Python",
   "language": "python",
   "protocol_version": 1,
+  "interpreter": {"token": "python", "min_version": "3.12"},
   "roles": ["session", "extension"],
   "discovery": {
     "include": ["*.py"],
@@ -12,31 +13,21 @@
     "directory_entries": ["extension.py", "current/extension.py"]
   },
   "commands": {
-    "package": ["native/python/bin/python3.14", "-I", "-B", "${runtime_dir}/vis_extension_peer.py"],
+    "package": ["${python}", "-I", "-B", "${runtime_dir}/vis_extension_peer.py"],
     "extension": [
-      "native/python/bin/python3.14", "-I", "-B", "${runtime_dir}/vis_extension_peer.py",
+      "${python}", "-I", "-B", "${runtime_dir}/vis_extension_peer.py",
       "worker", "${control_socket}"
     ],
     "session": [
-      "vis-python-session", "${control_socket}", "${scratch_dir}", "${runtime_dir}"
+      "vis-python-session", "${control_socket}", "${scratch_dir}", "${runtime_dir}", "${python}"
     ]
   },
   "platforms": {
     "windows-arm64": {"commands": {
-      "session": ["vis-python-session.exe", "${control_socket}", "${scratch_dir}", "${runtime_dir}"],
-      "package": ["native/python/python.exe", "-I", "-B", "${runtime_dir}/vis_extension_peer.py"],
-      "extension": [
-        "native/python/python.exe", "-I", "-B", "${runtime_dir}/vis_extension_peer.py",
-        "worker", "${control_socket}"
-      ]
+      "session": ["vis-python-session.exe", "${control_socket}", "${scratch_dir}", "${runtime_dir}", "${python}"]
     }},
     "windows-x64": {"commands": {
-      "session": ["vis-python-session.exe", "${control_socket}", "${scratch_dir}", "${runtime_dir}"],
-      "package": ["native/python/python.exe", "-I", "-B", "${runtime_dir}/vis_extension_peer.py"],
-      "extension": [
-        "native/python/python.exe", "-I", "-B", "${runtime_dir}/vis_extension_peer.py",
-        "worker", "${control_socket}"
-      ]
+      "session": ["vis-python-session.exe", "${control_socket}", "${scratch_dir}", "${runtime_dir}", "${python}"]
     }}
   },
   "cli": {

@@ -3,8 +3,8 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import shutil
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,8 +25,8 @@ def stage(target, guest_sources):
     for source in sorted(session.glob("*.py")):
         copy(source, target / source.name)
 
-    # The extension role also uses this policy in the JVM test resource tree.
-    copy(ROOT / "resources/vis-python/tls_policy.py", target / "vis-python/tls_policy.py")
+    if not guest_sources:
+        copy(ROOT / "resources/vis-python/tls_policy.py", target / "vis-python/tls_policy.py")
 
     sdk = ROOT / "sdk/src/blockether/vis"
     files = {
@@ -55,7 +55,7 @@ def stage(target, guest_sources):
 def stage_guest_sources(target):
     manifest = Path("vis-python-runtime/SOURCES")
     resources = ROOT / "resources"
-    entries = (resources / manifest).read_text().splitlines()
+    entries = (resources / manifest).read_text(encoding="utf-8").splitlines()
     digests = {}
     for entry in filter(None, entries):
         root = entry.split("/", 1)[0]

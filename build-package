@@ -2,4 +2,4 @@
 # Build a Vis runtime package. build-package.py has the build logic for each host.
 # Usage: build-package [--archive] PLATFORM OUTPUT
 set -euo pipefail
-exec python3 "$(dirname -- "${BASH_SOURCE[0]}")/build-package.py" "$@"
+exec "${PYTHON:-python3}" "$(dirname -- "${BASH_SOURCE[0]}")/build-package.py" "$@"

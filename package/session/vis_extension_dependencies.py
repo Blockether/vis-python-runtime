@@ -1,11 +1,14 @@
 """Prepare private dependency artifacts for an installed extension."""
 
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
+from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,7 +16,6 @@ MAX_SOURCE = 1024 * 1024
 LOCK = "requirements.lock"
 WHEELS = "wheelhouse"
 INDEX = "wheel-index"
-SITE = "deps"
 LOCK_ROW = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9_.-]*==[A-Za-z0-9][A-Za-z0-9._+!-]*"
     r"(?:[ \t]+--hash=sha256:[a-f0-9]{64})+",
@@ -100,21 +102,33 @@ def dependency_inputs(root):
     return sorted(paths), rows, None
 
 
+def dependency_site():
+    """Keep wheels tied to the ABI, OS and architecture that their pip selected."""
+    version = sys.version_info
+    abi = f"cp{version.major}{version.minor}"
+    if sysconfig.get_config_var("Py_GIL_DISABLED"):
+        abi += "t"
+    # On Windows, machine() can report the host arch for emulated Python.
+    host = sysconfig.get_platform() if os.name == "nt" else f"{sys.platform}-{platform.machine()}"
+    host = re.sub(r"[^a-z0-9._-]", "-", host.lower())
+    return f"deps-{abi}-{host}"
+
+
 def prepare_dependencies(request):
     snapshot = existing(request["snapshot"])
     _, rows, index = dependency_inputs(snapshot)
     if not rows:
         return {"prepared": {}, "artifacts": []}
-    target = existing(request["out_dir"]) / SITE
+    site = dependency_site()
+    target = existing(request["out_dir"]) / site
     cache = existing(request["cache_dir"])
-    interpreter = Path(sys.executable)
-    uv = interpreter.with_name("uv") if os.name != "nt" else interpreter.parent / "Scripts/uv.exe"
     dropped = []
     with tempfile.TemporaryDirectory(dir=cache) as work:
         # Do not read user configuration, inherited index settings or a shared cache.
         environment = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR")
                        if key in os.environ}
-        environment.update(TMPDIR=work, TEMP=work, TMP=work, HOME=work, USERPROFILE=work)
+        environment.update(TMPDIR=work, TEMP=work, TMP=work, HOME=work, USERPROFILE=work,
+                           PIP_CONFIG_FILE=os.devnull)
         if index:
             proxy = os.environ.get("HTTPS_PROXY")
             ca = os.environ.get("SSL_CERT_FILE")
@@ -123,23 +137,27 @@ def prepare_dependencies(request):
                     "wheel-network",
                     "The install policy did not grant proxy or CA access. Supply a local wheelhouse.",
                 )
-            environment.update(HTTPS_PROXY=proxy, SSL_CERT_FILE=ca, UV_HTTP_RETRIES="0")
-            sources = ["--default-index", index]
+            environment["HTTPS_PROXY"] = proxy
+            sources = ["--index-url", index, "--cert", ca]
         else:
-            sources = ["--offline", "--no-index", "--find-links", str(snapshot / WHEELS)]
-        lock = Path(work) / LOCK
+            sources = ["--no-index", "--find-links", str(snapshot / WHEELS)]
+        if find_spec("pip") is None:
+            raise Fault(
+                "pip-missing",
+                "Install pip for the selected Python (for example, python3-pip).",
+            )
+        lock = Path(work) / "requirements.txt"
         lock.write_text("\n".join(rows) + "\n", encoding="utf-8")
         target.mkdir()
         try:
             subprocess.run(
-                [str(uv), "pip", "install", "--python", str(interpreter),
-                 *sources, "--no-config", "--no-python-downloads",
-                 "--no-cache", "--only-binary", ":all:", "--link-mode", "copy", "--require-hashes",
-                 "--no-deps",
-                 "--requirements", str(lock), "--target", str(target)],
+                [sys.executable, "-I", "-B", "-m", "pip", "--disable-pip-version-check", "install",
+                 *sources, "--no-input", "--no-cache-dir", "--no-compile", "--retries", "0",
+                 "--only-binary=:all:", "--require-hashes", "--no-deps", "--ignore-installed",
+                 "--requirement", str(lock), "--target", str(target)],
                 env=environment, cwd=work, stdin=subprocess.DEVNULL, stdout=sys.stderr,
                 check=True, timeout=90)
-            # uv can generate command wrappers with the install interpreter path.
+            # pip can generate command wrappers with the install interpreter path.
             # This artifact supplies imports, not executables or site hooks.
             for name in ("bin", "Scripts"):
                 scripts = target / name
@@ -160,7 +178,7 @@ def prepare_dependencies(request):
                     "and wheel hashes. Or supply a local wheelhouse.",
                 ) from error
             raise Fault("wheel-install", "Supply compatible wheels with the hashes in requirements.lock.") from error
-    result = {"prepared": {"site": SITE}, "artifacts": [SITE]}
+    result = {"prepared": {"site": site}, "artifacts": [site]}
     if dropped:
         result["dropped_files"] = sorted(dropped)
     return result
@@ -171,9 +189,10 @@ def activate_dependencies(request):
     root = existing(request["package_dir"])
     if prepared == {} and not (root / LOCK).exists():
         return
-    if prepared != {"site": SITE}:
+    name = dependency_site()
+    if prepared != {"site": name}:
         raise Fault("invalid-artifact", "Prepare the extension package again.")
-    site = root / SITE
+    site = root / name
     if site.is_symlink() or not site.is_dir():
         raise Fault("invalid-artifact", "Restore the prepared dependency artifact.")
     # The worker keeps all admitted import roots until it stops.
