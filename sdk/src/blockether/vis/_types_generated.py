@@ -2408,11 +2408,6 @@ class SessionTeam(TypedDict):
 CouncilEntryId: TypeAlias = int
 
 
-class AgentsModelPair(TypedDict):
-    provider: str
-    model: str
-
-
 class SessionAgent(TypedDict):
     """The agent context of the session: a leader, or a subagent with its task, budget
     and file grant.
@@ -2422,7 +2417,6 @@ class SessionAgent(TypedDict):
     session_id: str
     leader_id: str
     interactive: bool
-    routing_locked: bool
     parent_id: NotRequired[str]
     team_id: NotRequired[str]
     task: NotRequired[str]
@@ -2431,9 +2425,13 @@ class SessionAgent(TypedDict):
     iteration_budget: NotRequired[int]
     iterations_used: NotRequired[int]
     status: NotRequired[JSONValue]
-    allowed_models: NotRequired[None | list[AgentsModelPair]]
     files: NotRequired[dict[str, JSONValue]]
     budget_notice: NotRequired[str]
+
+
+class AgentsModelPair(TypedDict):
+    provider: str
+    model: str
 
 
 class TurnCouncilEntry(TypedDict):
@@ -3284,8 +3282,6 @@ class AgentsAgent(TypedDict):
     iterations_used: int
     provider: NotRequired[str | None]
     model: NotRequired[str | None]
-    fallback_model: NotRequired[AgentsModelPair]
-    routing_locked: NotRequired[bool]
     pending_input: NotRequired[bool]
     pending_input_count: NotRequired[int]
     question: NotRequired[str]
@@ -3343,8 +3339,6 @@ class AgentsRecordError(TypedDict):
         "turn_failed",
     ]
     message: str
-    provider: NotRequired[str]
-    model: NotRequired[str]
 
 
 class AgentsRecord(TypedDict):
@@ -3391,24 +3385,12 @@ class AgentsRecord(TypedDict):
     ]
     warning: NotRequired[str | None]
     error: NotRequired[AgentsRecordError | None]
-    provider: NotRequired[str | None]
-    model: NotRequired[str | None]
-    alternatives: NotRequired[list[AgentsModelPair] | None]
 
 
 AgentsRecords: TypeAlias = list[AgentsRecord]
 
 
 AgentRecords: TypeAlias = AgentsRecords
-
-
-class AgentsRoute(TypedDict):
-    """The model that a subagent uses from its next request."""
-
-    provider: str
-    model: str
-    session_id: str
-    effective: Literal["next_request"]
 
 
 class AgentsSubagentTask(TypedDict):
@@ -5276,8 +5258,6 @@ class TeamChange(TypedDict):
     iterations_used: NotRequired[JSONValue]
     provider: NotRequired[JSONValue]
     model: NotRequired[JSONValue]
-    fallback_model: NotRequired[JSONValue]
-    routing_locked: NotRequired[JSONValue]
     pending_input: NotRequired[JSONValue]
     pending_input_count: NotRequired[JSONValue]
     question: NotRequired[JSONValue]
@@ -5904,7 +5884,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/agents/deny": "AgentRecords",
     "POST /v1/sessions/:sid/agents/extend": "AgentRecords",
     "POST /v1/sessions/:sid/agents/grant": "AgentRecords",
-    "POST /v1/sessions/:sid/agents/route": "AgentsRoute",
     "POST /v1/sessions/:sid/agents/run": "SubagentTasks",
     "POST /v1/sessions/:sid/apps": "AppDoorAnswer",
     "POST /v1/sessions/:sid/attachments": "Upload",

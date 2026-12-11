@@ -204,7 +204,6 @@ class Subagent:
     role: str | None = None
     provider: str | None = None
     model: str | None = None
-    routing_locked: bool = False
     pending_input: bool = False
     question: str | None = None
     question_entry_id: int | None = None
@@ -240,9 +239,8 @@ class SubagentRecord:
     ``budget_request`` or ``files_request`` tells what it needs. ``held`` means that a
     human holds the queue of the child; only a person can release it. ``unknown`` names a
     session that is not a subagent of the caller. ``warning`` reports a file overlap. A child
-    that a 429 stopped is ``failed`` with ``error`` (code ``rate_limited``) and ``alternatives``:
-    the working provider and model routes for a new child. Another provider failure gives code
-    ``provider_failed``. A turn that ended with another error, such as an engine fault, gives
+    that a 429 stopped is ``failed`` with ``error`` (code ``rate_limited``). Another provider
+    failure gives code ``provider_failed``. A turn that ended with another error, such as an engine fault, gives
     code ``turn_failed`` and that error as its ``message``. Every record has the same keys
     for each status; a key without a value is ``None``. A running child has values in
     ``notes``, ``messages``, ``step_secs``, ``elapsed_secs`` and ``alerts``: its current
@@ -260,11 +258,8 @@ class SubagentRecord:
     files: dict[str, list[str]] | None = None
     iteration_budget: int | None = None
     iterations_used: int | None = None
-    provider: str | None = None
-    model: str | None = None
     warning: str | None = None
     error: dict[str, Any] | None = None
-    alternatives: list[dict[str, str]] | None = None
     notes: list[str] | None = None
     messages: list[dict[str, Any]] | None = None
     step_secs: int | None = None

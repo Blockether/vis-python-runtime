@@ -10,7 +10,6 @@ from blockether.vis import _binding, errors
 from blockether.vis._contracts import validate
 from blockether.vis._ops import Entity, Maker, operation
 from blockether.vis.types import (
-    AgentsRoute,
     AgentsTimeline,
     CouncilEntryPage,
     CouncilEntryRecord,
@@ -215,10 +214,7 @@ class Council(Entity):
             "task",
             "title",
             "role",
-            "provider",
-            "model",
             "iteration_budget",
-            "allowed_models",
             "files",
             "key",
         ),
@@ -229,10 +225,7 @@ class Council(Entity):
         *,
         title: str | None = None,
         role: str | None = None,
-        provider: str | None = None,
-        model: str | None = None,
         iteration_budget: int | None = None,
-        allowed_models: list[dict[str, str]] | None = None,
         files: dict[str, list[str]] | None = None,
         key: str | None = None,
     ) -> Subagent:
@@ -303,15 +296,4 @@ class Council(Entity):
     )
     def grant(self, session_id: str, files: dict[str, list[str]]) -> SubagentRecord:
         """Give a subagent access to the specified files."""
-        ...
-
-    @operation(
-        "Council.route",
-        kind="method",
-        validate=_request("route", "model", "provider", "session_id"),
-    )
-    def route(
-        self, model: str, *, provider: str, session_id: str | None = None
-    ) -> AgentsRoute:
-        """Select the model for the specified subagent."""
         ...

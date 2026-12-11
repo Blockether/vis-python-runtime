@@ -4,7 +4,6 @@
 from blockether.vis import aio as _aio
 from blockether.vis._entities._council_tasks import AsyncCouncilWatch
 from blockether.vis._entities._council_tasks import AsyncSubagentTask
-from blockether.vis._entities.council import AgentsRoute
 from blockether.vis._entities.council import AgentsTimeline
 from blockether.vis._entities.council import CouncilEntry
 from blockether.vis._entities.council import CouncilMember
@@ -52,9 +51,6 @@ class Council(Entity):
     async def read(
         self, *, thread_id: int | None = ..., after: int = ..., limit: int = ...
     ) -> CouncilPage[CouncilEntry]: ...
-    async def route(
-        self, model: str, *, provider: str, session_id: str | None = ...
-    ) -> AgentsRoute: ...
     async def run(
         self, tasks: list[str | dict[str, Any]]
     ) -> list[AsyncSubagentTask]: ...
@@ -64,10 +60,7 @@ class Council(Entity):
         *,
         title: str | None = ...,
         role: str | None = ...,
-        provider: str | None = ...,
-        model: str | None = ...,
         iteration_budget: int | None = ...,
-        allowed_models: list[dict[str, str]] | None = ...,
         files: dict[str, list[str]] | None = ...,
         key: str | None = ...,
     ) -> Subagent: ...

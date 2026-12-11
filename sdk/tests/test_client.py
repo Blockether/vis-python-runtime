@@ -1788,7 +1788,6 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
         "iterations_used": 1,
         "provider": "fixture",
         "model": "small",
-        "routing_locked": False,
         "pending_input": False,
         "usage": None,
     }
@@ -1823,7 +1822,7 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
         if route.endswith("/tasks/t1"):
             return 200, task_status("t1", "running", record, owner="example")
         if "/agents" in route:
-            if route.endswith("/agents") or route.endswith("/route"):
+            if route.endswith("/agents"):
                 return 200, child
             return 200, [record]
         if route.endswith("/members"):
@@ -1855,7 +1854,6 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
         council.deny("child", "Not now")
         council.answer("child", "Use the fixture")
         council.grant("child", {"read_only": ["/tmp/x"]})
-        council.route("small", provider="fixture")
         assert council.timeline("child")["items"][0]["kind"] == "finished"
         client.close()
         seen.update(

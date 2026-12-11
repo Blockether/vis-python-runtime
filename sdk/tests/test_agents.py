@@ -27,7 +27,6 @@ CHILD = {
     "iterations_used": 1,
     "provider": "p",
     "model": "small",
-    "routing_locked": False,
     "pending_input": True,
     "usage": {"cost_usd": 0.02},
 }
@@ -213,16 +212,12 @@ def test_managed_team_transport():
         child = team.spawn(
             "Check the contract",
             role="verify",
-            provider="p",
-            model="small",
             iteration_budget=4,
-            allowed_models=[{"provider": "p", "model": "small"}],
             files={"write": ["src/owner/**"]},
             key="contract",
         )
         assert child.parent_id == "leader" and child.role == "verify"
         assert child.pending_input and child.usage == {"cost_usd": 0.02}
-        team.route("small", provider="p", session_id=child.session_id)
         requests = [
             (method, path, json.loads(body) if body else None)
             for method, path, _, body in calls
@@ -236,17 +231,9 @@ def test_managed_team_transport():
                     "task": "Check the contract",
                     "role": "verify",
                     "iteration_budget": 4,
-                    "provider": "p",
-                    "model": "small",
-                    "allowed_models": [{"provider": "p", "model": "small"}],
                     "files": {"write": ["src/owner/**"]},
                     "key": "contract",
                 },
-            ),
-            (
-                "POST",
-                "/v1/sessions/leader/agents/route",
-                {"model": "small", "provider": "p", "session_id": "child"},
             ),
         ]
 
@@ -778,22 +765,16 @@ def test_verifier_record_keeps_the_outcome_separate_from_task_status():
     assert record.answer == "Evidence from the failed check"
 
 
-def test_rate_limited_child_record_names_working_routes():
+def test_rate_limited_child_record_names_no_route():
     record = _record(
         {
             "session_id": "child",
             "status": "failed",
-            "error": {
-                "code": "rate_limited",
-                "message": "Provider rate-limited",
-                "provider": "busy",
-                "model": "large",
-            },
-            "alternatives": [{"provider": "spare", "model": "small"}],
+            "error": {"code": "rate_limited", "message": "Provider rate-limited"},
         }
     )
     assert record.error["code"] == "rate_limited"
-    assert record.alternatives == [{"provider": "spare", "model": "small"}]
+    assert not hasattr(record, "alternatives") and not hasattr(record, "provider")
 
 
 @pytest.mark.parametrize("code", ["disabled", "group-not-found"])
@@ -810,7 +791,6 @@ def test_unavailable_council_binding_does_not_block_team_controls(code):
 
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
         team = _team(client)
-        team.route("small", provider="p")
         team.spawn("Check the contract")
         for communicate in (
             lambda: team.group_id,
@@ -856,8 +836,6 @@ def test_group_members_are_not_the_managed_team():
     [
         {"task": " "},
         {"task": "x", "iteration_budget": 0},
-        {"task": "x", "model": "small"},
-        {"task": "x", "allowed_models": []},
         {"task": "x", "files": {"exec": ["a"]}},
     ],
 )
@@ -900,22 +878,25 @@ def test_team_and_child_fields_are_frozen():
 @pytest.mark.parametrize(
     "operation,kwargs",
     [
-        ("route", {"model": "", "provider": "p"}),
-        ("route", {"model": "small", "provider": ""}),
-        ("route", {"model": "small", "provider": "p", "session_id": ""}),
         ("run", {"tasks": []}),
         ("run", {"tasks": [{"task": "x", "key": "k"}]}),
         ("run", {"tasks": [{"task": "x", "child": "a1"}]}),
         ("extend", {"session_id": "child", "iterations": 0}),
         ("deny", {"session_id": "child", "reason": ""}),
-        ("spawn", {"task": "x", "provider": "p"}),
+        ("run", {"tasks": [{"task": "x", "provider": "p", "model": "small"}]}),
+        (
+            "run",
+            {
+                "tasks": [
+                    {
+                        "task": "x",
+                        "allowed_models": [{"provider": "p", "model": "small"}],
+                    }
+                ]
+            },
+        ),
         ("spawn", {"task": "x", "iteration_budget": True}),
         ("spawn", {"task": "x", "key": ""}),
-        ("spawn", {"task": "x", "allowed_models": [{"model": "small"}]}),
-        (
-            "spawn",
-            {"task": "x", "allowed_models": [{"provider": "p", "model": "small"}] * 2},
-        ),
     ],
 )
 def test_team_operations_validate_before_http(operation, kwargs):
@@ -936,7 +917,6 @@ def test_team_operations_validate_before_http(operation, kwargs):
             "idempotency-conflict",
         ),
         ("run", {"tasks": [{"task": "Continue", "after": ["unowned"]}]}, "not-owned"),
-        ("route", {"provider": "p", "model": "small"}, "routing-locked"),
     ],
 )
 def test_host_refusals_remain_errors_without_retry(operation, kwargs, code):
@@ -954,23 +934,16 @@ def test_host_refusals_remain_errors_without_retry(operation, kwargs, code):
         assert sum("/agents" in path for _, path, _, _ in calls) == 1
 
 
-def test_empty_team_and_default_spawn_and_self_route():
+def test_empty_team_and_default_spawn():
     def respond(method, path, body):
         if result := council_compatible(method, path, body):
             return result
-        if path.endswith("/route"):
-            return 200, {
-                "session_id": "leader",
-                "provider": "p",
-                "model": "small",
-                "effective": "next_request",
-            }
         return 200, CHILD
 
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
         team = _team(client)
         team.spawn("Check the contract")
-        assert team.route("small", provider="p")["effective"] == "next_request"
+        assert not hasattr(team, "route")
         bodies = [
             json.loads(body)
             for method, path, _, body in calls
@@ -978,7 +951,6 @@ def test_empty_team_and_default_spawn_and_self_route():
         ]
         assert bodies == [
             {"task": "Check the contract"},
-            {"model": "small", "provider": "p"},
         ]
 
 
@@ -1002,7 +974,7 @@ def test_all_lifecycle_states_and_optional_response_defaults(status):
     child = _spawn({**required, "status": status, "future_field": "ignored"})
     assert child.status == status
     assert child.model is None and child.provider is None and child.usage is None
-    assert not child.pending_input and not child.routing_locked
+    assert not child.pending_input
 
 
 def test_managed_team_recipe(capsys):
