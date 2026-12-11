@@ -650,10 +650,6 @@ class _ShellCapability(TypedDict):
     snapshot: Mapping[str, JSONValue]
 
 
-class _ShellDescriptor(TypedDict):
-    __vis_shell_task__: _ShellCapability
-
-
 _RUNS: dict[str, _Run] = {}
 _RUNS_LOCK = threading.Lock()
 _LOG_RETENTION_SECS = 14 * 86400
@@ -1309,7 +1305,7 @@ def _is_shell_attach(
     return opts.get("op") == "attach"
 
 
-def shell(opts: _ShellStartOptions | _ShellAttachOptions) -> _ShellDescriptor:
+def shell(opts: _ShellStartOptions | _ShellAttachOptions) -> _ShellCapability:
     """Start a validated command or attach to a live local shell."""
     if _is_shell_attach(opts):
         run = _known_run(opts)
@@ -1353,16 +1349,16 @@ def shell(opts: _ShellStartOptions | _ShellAttachOptions) -> _ShellDescriptor:
         return _shell_descriptor(run, snapshot)
 
 
-def _shell_descriptor(run: _Run, snapshot: Mapping[str, JSONValue]) -> _ShellDescriptor:
+def _shell_descriptor(run: _Run, snapshot: Mapping[str, JSONValue]) -> _ShellCapability:
     # The local host can pass its capability by reference without a token registry.
-    return {"__vis_shell_task__": {"token": run, "snapshot": snapshot}}
+    return {"token": run, "snapshot": snapshot}
 
 
 def shell_task(
     run: object, op: str, opts: Any
 ) -> _ShellOutcome | dict[str, JSONValue] | list[_ShellOutcome] | bool:
     """Drive the exact local process that this capability identifies."""
-    if op == "_task_await_batch":
+    if op == "await_batch":
         return [
             run.outcome(0) if isinstance(run, _Run) else {"state": "missing"}
             for run, _ in opts
@@ -2045,12 +2041,6 @@ def _held_live(view_id: str) -> _HeldLive:
     return held
 
 
-def _read_live_watch(request: Mapping[str, Any]) -> dict[str, Any]:
-    held = _held_live(request["view_id"])
-    with held["condition"]:
-        return held["watches"].call(request)
-
-
 def live(
     envelope_json: str, listener: Callable[[dict[str, JSONValue]], object] | None = None
 ) -> str:
@@ -2062,10 +2052,6 @@ def live(
     if not isinstance(envelope, dict):
         raise Refused("a live envelope must be a JSON object")
     op = str(envelope.get("op") or "open")
-    if op == "_task_await_batch":
-        from blockether.vis.testing import _view_watch_batch
-
-        return json.dumps(_view_watch_batch(envelope, _read_live_watch))
     if op == "open":
         view = envelope.get("view")
         kept = _live_checked(view)

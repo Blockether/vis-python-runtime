@@ -147,10 +147,7 @@ def test_idle_view_door_calls_do_not_grow_with_watch_count(monkeypatch):
 
             def counted(text, listener=None):
                 request = json.loads(text)
-                if (
-                    request["op"] in ("watch_result", "_task_await_batch")
-                    or request.get("timeout_ms", 0) > 0
-                ):
+                if request["op"] == "watch_result" or request.get("timeout_ms", 0) > 0:
                     reads.append(1)
                     observed.set()
                     if "timeout_ms" in request:

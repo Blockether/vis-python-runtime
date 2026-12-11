@@ -42,7 +42,7 @@ _ShellSettlement = (
 class _ShellTaskCall(Protocol):
     @overload
     def __call__(
-        self, token: None, op: Literal["_task_await_batch"], options: _ShellBatch, /
+        self, token: None, op: Literal["await_batch"], options: _ShellBatch, /
     ) -> list[_ShellOutcome]: ...
     @overload
     def __call__(
@@ -205,7 +205,7 @@ class _ToolShellTask(HostFuture[ShellResult]):
         return bool(self._op("cancel"))
 
     def _batch(self, requests: _ShellBatch) -> list[_ShellOutcome]:
-        return self._vis_call(None, "_task_await_batch", requests)
+        return self._vis_call(None, "await_batch", requests)
 
     def _decode_outcome(self, answer: _ShellOutcome) -> _ShellSettlement:
         state = answer["state"]
@@ -247,10 +247,9 @@ class _ToolShellTask(HostFuture[ShellResult]):
 
 
 def shell_tool_result(
-    raw: Mapping[str, _LocalShellDescriptor], call: object, *, is_tool: bool = True
+    descriptor: _LocalShellDescriptor, call: object, *, is_tool: bool = True
 ) -> _ToolShellTask:
     """Bind the exact process capability in a shell tool reply."""
-    descriptor = raw.get("__vis_shell_task__")
-    if descriptor is None:
+    if "token" not in descriptor or "snapshot" not in descriptor:
         raise RuntimeError("Shell start did not return a process task.")
     return _ToolShellTask(descriptor, cast("_ShellTaskCall", call), is_tool=is_tool)

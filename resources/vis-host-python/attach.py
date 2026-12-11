@@ -80,57 +80,12 @@ def __vis_install_attach__():
         list_attachments=__vis_bridge("__vis_list_attachments__", "list_attachments"),
         get_attachment=__vis_read_reply("__vis_get_attachment__", "get_attachment"),
         read_attachment=__vis_read_reply("__vis_read_attachment__", "read_attachment"),
-        show_attachment=__vis_read_reply("__vis_reinspect_attachment__", "show_attachment"),
+        show_attachment=__vis_read_reply(
+            "__vis_reinspect_attachment__", "show_attachment"
+        ),
     )
 
     _app_door = __vis_bridge("__vis_live_app__", "attach")
-    __vis_app_start_watch = __vis_bridge("__vis_live_app_changed__", "attach")
-    __vis_app_next_validation = __vis_bridge("__vis_live_app_validation__", "attach")
-
-    from weakref import WeakValueDictionary
-
-    watches = WeakValueDictionary()
-
-    def __vis_view_ready(task_id, reply):
-        view = watches.pop(task_id, None)
-        if reply is None:
-            return None
-        ready = reply["readiness"]
-        if ready == "closed" and view is not None:
-            view._watch_ready(reply)
-        return ready
-
-    globals()["__vis_view_ready__"] = __vis_view_ready
-
-    def _app_changed(view, envelope):
-        row = json.loads(__vis_app_start_watch(json.dumps(envelope)))
-        task = __vis_task_handle__(row)
-        # A recovered Task has the same id. Another watch of the same view id does not.
-        watches[task._id] = view
-        if patch := row.get("patch_result"):
-            view._settle_buffer(patch)
-        if validation := row.get("validation_task"):
-            import asyncio
-
-            pending = __vis_task_handle__(validation)
-
-            async def judge():
-                nonlocal pending
-                try:
-                    while True:
-                        questions = await pending
-                        if questions is None:
-                            return
-                        for question in questions:
-                            view._judge(question)
-                        pending = __vis_task_handle__(json.loads(__vis_app_next_validation(view.id)))
-                except asyncio.CancelledError:
-                    pending.cancel()
-                    raise
-
-            runner = asyncio.create_task(judge())
-            task.add_done_callback(lambda _: runner.cancel())
-        return task
 
     class _SandboxApps(HostBackend):
         def call(self, op, args, binding):
@@ -141,24 +96,6 @@ def __vis_install_attach__():
 
     backend = _SandboxApps(None)
     binding = _binding.Binding(backend, "sync", session_id="sandbox")
-
-    class _SandboxView(View):
-        def changed(self):
-            with self._lock:
-                envelope = {
-                    "op": "watch",
-                    "view_id": self.id,
-                    "after": self._cursor,
-                    "after_seq": self._watch_seq,
-                    "judge": bool(self._validators),
-                }
-                if self._is_open and (body := self._take_buffer()) is not None:
-                    validators = body.pop("validators", None)
-                    patch = {"patch": body}
-                    if validators is not None:
-                        patch["validators"] = validators
-                    envelope["patch_request"] = to_wire(patch)
-                return _app_changed(self, envelope)
 
     def __vis_open_app(source, request):
         if source.get("media_type") == _app_media_type():
@@ -178,7 +115,7 @@ def __vis_install_attach__():
                 "validators": list(validators),
             }
         raw = json.loads(__vis_door.attach({**request, "app": envelope}))
-        handle = _SandboxView._from_wire(
+        handle = View._from_wire(
             {
                 "view_id": envelope.get("view_id"),
                 "session_id": binding.session_id,

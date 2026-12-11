@@ -28,15 +28,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from queue import Empty, Full, Queue
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict, TypeVar, cast
+from typing import Any, Literal, NamedTuple, TypedDict, TypeVar, cast
 
 from blockether.vis import _binding, _contracts, _records, errors
 from blockether.vis._backend import Args
 from blockether.vis._binding import Binding, Flavor
 from blockether.vis._wire import JSONValue, to_wire
-
-if TYPE_CHECKING:
-    from blockether.vis import types as _gateway_types
 
 __all__ = ["LocalBackend", "LiveRecorder", "assert_tree", "assert_catalog", "bounds"]
 
@@ -1219,40 +1216,6 @@ def _input_types() -> set[str]:
     return _contracts.input_types()
 
 
-def _view_watch_batch(
-    envelope: dict[str, Any], read: Callable[[dict[str, JSONValue]], dict[str, Any]]
-) -> _gateway_types.ViewWatchAwaitBatchReply:
-    from blockether.vis._contracts import validate
-
-    [requests] = validate("view", "watch_await_batch_request", envelope)["args"]
-    replies: _gateway_types.ViewWatchAwaitBatchReply = []
-    for watch_id, options in requests:
-        try:
-            answer = read(
-                {
-                    "op": "watch_result",
-                    "watch_id": watch_id,
-                    "view_id": options["view_id"],
-                    "timeout_ms": 0,
-                }
-            )
-        except RuntimeError as error:
-            replies.append({"state": "failed", "error": str(error)})
-        else:
-            replies.append(
-                {
-                    "state": "done",
-                    "value": cast(
-                        "_gateway_types.ViewWatchAwaitBatchReplyVariantItem2Value",
-                        answer,
-                    ),
-                }
-                if answer
-                else {"state": "running"}
-            )
-    return replies
-
-
 class _LocalLiveWatches:
     """Readiness for hosts whose view is already in this Python process."""
 
@@ -1587,10 +1550,6 @@ class LiveRecorder:
         envelope = json.loads(envelope_json)
         op = envelope.get("op")
         with self._condition:
-            if op == "_task_await_batch":
-                return json.dumps(
-                    _view_watch_batch(envelope, self._change_watches.call)
-                )
             if op in {"watch", "watch_result", "unwatch"}:
                 return json.dumps(self._change_watches.call(envelope))
             if op == "events" and envelope.get("timeout_ms", 0) > 0:

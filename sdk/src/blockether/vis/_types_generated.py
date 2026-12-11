@@ -1494,33 +1494,7 @@ class SdkViewWatchReply(TypedDict):
     result: NotRequired[ViewLiveResult | str]
 
 
-class ViewWatchAwaitBatchReplyVariantItem1(TypedDict):
-    state: Literal["running"]
-
-
-class ViewWatchAwaitBatchReplyVariantItem2Value(TypedDict):
-    readiness: Literal["changed", "event", "closed", "cancelled"]
-    result: NotRequired[JSONValue]
-
-
-class ViewWatchAwaitBatchReplyVariantItem2(TypedDict):
-    state: Literal["done"]
-    value: ViewWatchAwaitBatchReplyVariantItem2Value
-
-
-class ViewWatchAwaitBatchReplyVariantItem3(TypedDict):
-    state: Literal["failed"]
-    error: str
-
-
-ViewWatchAwaitBatchReply: TypeAlias = list[
-    ViewWatchAwaitBatchReplyVariantItem1
-    | ViewWatchAwaitBatchReplyVariantItem2
-    | ViewWatchAwaitBatchReplyVariantItem3
-]
-
-
-AppDoorAnswer: TypeAlias = dict[str, JSONValue] | ViewWatchAwaitBatchReply
+AppDoorAnswer: TypeAlias = dict[str, JSONValue]
 
 
 class SdkViewStatus(TypedDict):
