@@ -294,6 +294,7 @@ class ViewTableColumn(TypedDict):
     id: CommonNonBlankString
     label: CommonNonBlankString
     align: NotRequired[ViewAlignment]
+    is_numeric: NotRequired[bool]
 
 
 class ViewRow(TypedDict):
@@ -301,6 +302,7 @@ class ViewRow(TypedDict):
     cells: list[str]
     tone: NotRequired[ViewTone]
     parent: NotRequired[CommonNonBlankString]
+    numbers: NotRequired[list[float | None]]
 
 
 class ViewTableGroup(TypedDict):
@@ -1826,6 +1828,7 @@ class GatewayMetrics(TypedDict):
     env_cache_size: int
     extension_scopes: int
     extension_workers: int
+    extension_processes: int
     heap_used_bytes: int
     process_rss_bytes: int
     heap_committed_bytes: int
