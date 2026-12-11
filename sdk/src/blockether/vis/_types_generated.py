@@ -2561,8 +2561,11 @@ class QueuePausedMarker(TypedDict):
 
 
 class SessionMatchHitsItem(TypedDict):
+    turn_id: str
+    turn_position: int
+    part: NotRequired[str]
     side: Literal["request", "reply", "thinking"]
-    snippet: str
+    snippet: str | None
     at: int
     request_kind: NotRequired[Literal["user", "council"]]
     council: NotRequired[TurnCouncil]
@@ -3887,6 +3890,26 @@ class VoiceJob(TypedDict):
 
 
 SessionSuggestions: TypeAlias = list[JSONValue]
+
+
+class TranscriptSearchHitsItemOffsetsItem(TypedDict):
+    start: int
+    end: int
+
+
+class TranscriptSearchHitsItem(TypedDict):
+    turn_id: str
+    turn_position: int
+    part: NotRequired[str]
+    side: Literal["request", "reply", "thinking"]
+    snippet: str
+    offsets: list[TranscriptSearchHitsItemOffsetsItem]
+
+
+class TranscriptSearch(TypedDict):
+    hits: list[TranscriptSearchHitsItem]
+    total: int
+    next_offset: int | None
 
 
 class TurnList(TypedDict):
@@ -5790,6 +5813,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/tasks/:task-id/log": "TaskLog",
     "GET /v1/sessions/:sid/trajectory.json": "SessionAtif",
     "GET /v1/sessions/:sid/transcript": "TranscriptRecord",
+    "GET /v1/sessions/:sid/transcript/search": "TranscriptSearch",
     "GET /v1/sessions/:sid/turns": "TurnList",
     "GET /v1/sessions/:sid/turns/:tid": "TurnRecord",
     "GET /v1/sessions/:sid/turns/:tid/attachments": "TurnAttachments",

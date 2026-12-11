@@ -1811,6 +1811,34 @@ class Routes:
         return response.json()
 
     @_sync_route
+    def get_session_transcript_search(
+        self,
+        session_id: str,
+        *,
+        q: str | None = None,
+        offset: int | None = None,
+        limit: int | None = None,
+        timeout: float | None = None,
+    ) -> _Exchange[_types.TranscriptSearch]:
+        """GET /v1/sessions/:sid/transcript/search — find text in one transcript."""
+        query: dict[str, str | int] = {}
+        if q is not None:
+            query["q"] = q
+        if offset is not None:
+            query["offset"] = offset
+        if limit is not None:
+            query["limit"] = limit
+        return (
+            yield _request(
+                "GET",
+                "/v1/sessions/:sid/transcript/search",
+                path={"sid": session_id},
+                query=query,
+                timeout=timeout,
+            )
+        ).json()
+
+    @_sync_route
     def get_session_transcript_html(
         self,
         session_id: str,

@@ -356,6 +356,15 @@ class Routes:
     def get_session_transcript_md(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _client.Response: ...
+    def get_session_transcript_search(
+        self,
+        session_id: str,
+        *,
+        q: str | None = ...,
+        offset: int | None = ...,
+        limit: int | None = ...,
+        timeout: float | None = ...,
+    ) -> _types.TranscriptSearch: ...
     def get_session_turn(
         self,
         session_id: str,
@@ -1589,6 +1598,15 @@ class AsyncRoutes:
     async def get_session_transcript_md(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _client.Response: ...
+    async def get_session_transcript_search(
+        self,
+        session_id: str,
+        *,
+        q: str | None = ...,
+        offset: int | None = ...,
+        limit: int | None = ...,
+        timeout: float | None = ...,
+    ) -> _types.TranscriptSearch: ...
     async def get_session_turn(
         self,
         session_id: str,

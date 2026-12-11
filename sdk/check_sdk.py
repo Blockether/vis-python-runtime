@@ -30,6 +30,7 @@ RULES = tuple(range(1, 12))
 # Manual pages that rule 9 reads in addition to the *-api.md pages.
 API_PAGES = frozenset({"live-views.md", "components.md"})
 PATH_FIELD = re.compile(r"(?:^|/)(?:[:*])([^/]+)")
+ROUTE_DOC = re.compile(r"(GET|POST|PUT|PATCH|DELETE) (/\S+)")
 REMOVED_MODULES = frozenset(
     "extension engine sessions shells groups models attachments views notice bus log ctx".split()
 )
@@ -166,6 +167,21 @@ def route_errors(op: dict[str, Any], route: str, meta: dict[str, Any]) -> Iterat
             yield f"{route} requires request field {field}"
 
 
+@cache
+def served_routes() -> frozenset[str]:
+    """The wire routes that a dedicated method of `Routes` already sends."""
+    from blockether.vis import Client
+
+    client = Client.gateway("http://127.0.0.1:1")
+    served = set()
+    for _, method in inspect.getmembers(client.routes, inspect.ismethod):
+        match = ROUTE_DOC.match(inspect.getdoc(method) or "")
+        if match:
+            served.add(" ".join(match.groups()))
+    client.close()
+    return frozenset(served)
+
+
 def route_checks(rule: int, table: dict[str, Any]) -> Iterator[tuple[str, str]]:
     gateway = gateway_routes()
     ops = table["operations"]
@@ -175,7 +191,7 @@ def route_checks(rule: int, table: dict[str, Any]) -> Iterator[tuple[str, str]]:
         sdk_routes = {
             route for route, (audience, _) in gateway.items() if audience == "sdk"
         }
-        for route in sorted(sdk_routes - used - low_level):
+        for route in sorted(sdk_routes - used - low_level - served_routes()):
             yield route, "SDK route has no operation and is not low level"
         for route in sorted(low_level - sdk_routes):
             yield route, "low-level route is not an SDK route"
