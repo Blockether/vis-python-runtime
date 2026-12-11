@@ -134,7 +134,7 @@ def __vis_load_extension__(source, filename, attributes):
         _vis_replace(_vis_base, session_id=_vis_host.bound_session())
     ):
         if _vis_package is not None:
-            _vis_declare._resolve_env(_vis_package.declaration.get("env", ()), _vis_host.declare_env)
+            _vis_declare._resolve_env(_vis_package.declaration.get("permissions", {}).get("env", ()), _vis_host.declare_env)
         entry = _vis_exec_entry(source, filename, attributes)
         try:
             declaration = _vis_declare.discover(

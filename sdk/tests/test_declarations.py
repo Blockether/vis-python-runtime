@@ -13,7 +13,9 @@ def greet(name: str, *, loud: bool = False):
 
 def test_extension_declaration_keeps_callback_arguments_and_wire_records():
     extension = Extension(
-        "greeter", description="Greeting tools", env=["SDK_EXAMPLE_ENV"]
+        "greeter",
+        description="Greeting tools",
+        permissions={"env": ["SDK_EXAMPLE_ENV"]},
     )
     extension.tool(greet)
     extension.provider("example", "Example")(lambda: None)
@@ -49,7 +51,7 @@ def test_slash_command_saveable_flag():
 
 @pytest.mark.parametrize(
     "field",
-    ["symbols", "providers", "slash_commands", "op_hooks", "network_filters", "grants"],
+    ["symbols", "providers", "slash_commands", "op_hooks", "network_filters"],
 )
 def test_declarations_refuse_untyped_children(field):
     with pytest.raises(TypeError):
@@ -313,3 +315,44 @@ def test_grant_declarations_reach_the_wire(tmp_path):
             invalid._compile()._spec()
     with pytest.raises(TypeError):
         extension.grant("/opt/jdk")
+
+
+def test_permissions_reach_the_manifest_in_one_object(tmp_path):
+    extension = Extension(
+        "tools",
+        description="Tools",
+        permissions={
+            "files": [{"path": "/opt/jdk", "mode": "read", "reason": "JDK"}],
+            "env": ["TOOLS_TOKEN", "TOOLS_TOKEN"],
+            "executables": {
+                "git": {"reason": "Read history.", "network": ["github.com"]}
+            },
+        },
+    )
+    extension.grant(tmp_path, "read_write", reason="Cache")
+    declaration = extension.to_declaration()
+    assert not {"env", "grants", "executables", "unjailed"} & set(declaration)
+    assert declaration["permissions"] == {
+        "files": [
+            {"path": "/opt/jdk", "mode": "read", "reason": "JDK"},
+            {"path": str(tmp_path), "mode": "read_write", "reason": "Cache"},
+        ],
+        "env": ["TOOLS_TOKEN"],
+        "executables": {"git": {"reason": "Read history.", "network": ["github.com"]}},
+    }
+    assert "permissions" not in Extension("bare", description="Bare").to_declaration()
+
+
+@pytest.mark.parametrize(
+    "permissions, message",
+    [
+        ({"grants": []}, "only files, env and executables"),
+        ({"files": [{"path": "/opt", "mode": "write", "reason": "x"}]}, "mode"),
+        ({"executables": {"git": {"jail": False}}}, "executables"),
+        ({"executables": {"bad name": {"reason": "x"}}}, "executables"),
+        ({"executables": ["git"]}, "map program names"),
+    ],
+)
+def test_permissions_refuse_unknown_or_invalid_entries(permissions, message):
+    with pytest.raises(ValueError, match=message):
+        Extension("tools", description="Tools", permissions=permissions)._compile()

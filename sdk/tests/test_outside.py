@@ -221,7 +221,9 @@ def test_registration_leaves_unset_declared_env_unset(monkeypatch):
         "VIS_TEST_TOKEN": "from-the-environment"
     }
     module = ModuleType("env_example")
-    module.ext = vis.Extension(name="env-example", description="Env", env=names)
+    module.ext = vis.Extension(
+        name="env-example", description="Env", permissions={"env": names}
+    )
     assert discover(module, resolve_env=_outside.declare_env) is module.ext
     assert "VIS_TEST_ABSENT" not in os.environ
     assert vis.context.env("VIS_TEST_ABSENT", "fallback") == "fallback"

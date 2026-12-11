@@ -173,7 +173,10 @@ def test_object_tools_keep_method_metadata_and_raise_normally():
             "must contain Symbol declarations",
         ),
         ({"name": "tools", "description": "Tools.", "ctx": {}}, "must be a callable"),
-        ({"name": "tools", "description": "Tools.", "env": "TOKEN"}, "must be a list"),
+        (
+            {"name": "tools", "description": "Tools.", "permissions": {"env": "TOKEN"}},
+            "must be a list",
+        ),
     ],
 )
 def test_invalid_declarations_fail_before_registration(kwargs, message):

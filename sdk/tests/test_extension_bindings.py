@@ -44,7 +44,7 @@ def test_bind_reply_keeps_grants_and_runtime_prompt_out_of_the_declaration(tmp_p
     reply = extension._bind_reply()
 
     assert declaration["prompt"] == "Common text."
-    assert "grants" not in declaration
+    assert "grants" not in declaration and "permissions" not in declaration
     assert reply == {
         "bound": [],
         "prompt": "Runtime text.",

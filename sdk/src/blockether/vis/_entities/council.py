@@ -92,8 +92,6 @@ def _run_request(args: dict[str, Any]) -> None:
         if not isinstance(task, dict):
             return task
         task = task.copy()
-        if "child" in task:
-            task["child"] = reference(task["child"])
         if isinstance(task.get("after"), list):
             task["after"] = [reference(child) for child in task["after"]]
         return task

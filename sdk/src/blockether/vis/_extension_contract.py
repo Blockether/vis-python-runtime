@@ -168,10 +168,15 @@ def project(spec: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
                     "handler": value["open"],
                 }
             )
-    if spec["env"]:
-        result["env"] = list(dict.fromkeys(spec["env"]))
+    permissions: dict[str, Any] = {}
     if spec["grants"]:
-        result["grants"] = [
+        permissions["files"] = [
             dict(value, path=fspath(value["path"])) for value in rows("grants")
         ]
+    if spec["env"]:
+        permissions["env"] = list(dict.fromkeys(spec["env"]))
+    if spec["executables"]:
+        permissions["executables"] = dict(spec["executables"])
+    if permissions:
+        result["permissions"] = permissions
     return encode_declaration(result), callbacks

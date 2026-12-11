@@ -341,7 +341,7 @@ from blockether.vis import Extension, providers
 ext = Extension(
     "provider-example",
     description="An OpenAI-compatible provider.",
-    env=["EXAMPLE_API_KEY"],
+    permissions={"env": ["EXAMPLE_API_KEY"]},
 )
 
 

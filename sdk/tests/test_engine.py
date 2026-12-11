@@ -1170,7 +1170,7 @@ def test_rejected_client_manifest_does_not_leave_a_session(
         extension = vis.Extension(
             "bad-manifest",
             description="An invalid client extension.",
-            env=["PRIVATE_SETTING"],
+            permissions={"env": ["PRIVATE_SETTING"]},
         )
         message = r"invalid_client_extension\): A client extension cannot declare env\."
     else:

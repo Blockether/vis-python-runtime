@@ -9,6 +9,7 @@ import os
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
+from dataclasses import field as dataclass_field
 from importlib import metadata
 from os import PathLike
 from threading import RLock
@@ -191,12 +192,12 @@ def _validate_extension(
         raise TypeError("vis.Extension global_app must be a GlobalApp")
     if not isinstance(self.env, (tuple, list)):
         raise ValueError(
-            "vis.Extension env must be a list or tuple of environment variable names"
+            "vis.Extension permissions env must be a list of environment variable names"
         )
     if self.env:
         from blockether.vis._contracts import schema
 
-        rule = schema("extension")["properties"]["env"]["items"]
+        rule = schema("extension")["$defs"]["env_name"]
         if any(
             not isinstance(name, str)
             or len(name) > rule["maxLength"]
@@ -204,9 +205,22 @@ def _validate_extension(
             for name in self.env
         ):
             raise ValueError(
-                "vis.Extension env entries must be environment variable names"
+                "vis.Extension permissions env entries must be environment variable names"
             )
     object.__setattr__(self, "env", tuple(self.env))
+    if not isinstance(self.executables, Mapping):
+        raise ValueError(
+            "vis.Extension permissions executables must map program names to entries"
+        )
+    if self.executables:
+        from blockether.vis._contracts import problems
+
+        if faults := problems(
+            "extension", "permissions", {"executables": dict(self.executables)}
+        ):
+            raise ValueError(
+                f"vis.Extension permissions executables: {' '.join(faults)}"
+            )
     keys = [automation.key for automation in self.automations]
     if repeated := sorted({key for key in keys if keys.count(key) > 1}):
         raise ValueError(f"vis.Extension automations repeat the key {repeated[0]!r}")
@@ -446,6 +460,7 @@ class _CompiledExtension:
     settings: Sequence[_SettingDeclaration[bool] | _SettingDeclaration[str]] = ()
     env: Sequence[str] = ()
     grants: Sequence[Grant] = ()
+    executables: Mapping[str, Any] = dataclass_field(default_factory=dict)
 
     def __post_init__(self) -> None:
         _validate_extension(
@@ -481,7 +496,7 @@ class Extension:
         alias: str | None = None,
         version: str | None = None,
         prompt: str | Callable[..., Any] | None = None,
-        env: Sequence[str] | None = None,
+        permissions: Mapping[str, Any] | None = None,
         activation: Callable[..., Any] | None = None,
         kind: str | None = None,
         prompt_audience: str = "all",
@@ -496,7 +511,6 @@ class Extension:
         providers: Sequence[_Provider] = (),
         network_filters: Sequence[NetworkFilter] = (),
         settings: Sequence[_SettingDeclaration[bool] | _SettingDeclaration[str]] = (),
-        grants: Sequence[Grant] = (),
     ) -> None:
         package = _extension_bindings.current.get()
         if declaration is not None:
@@ -516,7 +530,7 @@ class Extension:
                     description is not None,
                     alias is not None,
                     version is not None,
-                    env is not None,
+                    permissions is not None,
                     kind is not None,
                     prompt_audience != "all",
                     symbols,
@@ -529,7 +543,6 @@ class Extension:
                     providers,
                     network_filters,
                     settings,
-                    grants,
                 )
             ):
                 raise TypeError("Declare package metadata only in vis-extension.json")
@@ -538,7 +551,7 @@ class Extension:
             alias = package.declaration.get("alias")
             version = package.declaration.get("version")
             kind = package.declaration.get("category")
-            env = package.declaration.get("env", ())
+            permissions = package.declaration.get("permissions", {})
             for callback_kind, fn in (
                 ("prompt", prompt),
                 ("activation", activation),
@@ -564,7 +577,25 @@ class Extension:
         )
         self.version = version
         self.prompt = prompt
-        self.env: tuple[str, ...] = _copy_declarations(env) if env is not None else ()
+        if permissions is None:
+            permissions = {}
+        if not isinstance(permissions, Mapping) or not set(permissions) <= {
+            "files",
+            "env",
+            "executables",
+        }:
+            raise ValueError(
+                "vis.Extension permissions may name only files, env and executables"
+            )
+        files = permissions.get("files", ())
+        if not isinstance(files, (tuple, list)) or not all(
+            isinstance(row, Mapping) for row in files
+        ):
+            raise ValueError("vis.Extension permissions files must be a list of rows")
+        self.env: tuple[str, ...] = _copy_declarations(permissions.get("env", ()))
+        self.executables: dict[str, Any] = _extension_bindings.to_wire(
+            permissions.get("executables", {})
+        )
         self.activation = activation
         self.kind = kind
         self.prompt_audience = prompt_audience
@@ -578,7 +609,16 @@ class Extension:
             "providers": _copy_declarations(providers),
             "network_filters": _copy_declarations(network_filters),
             "settings": _copy_declarations(settings),
-            "grants": _copy_declarations(grants),
+            "grants": tuple(
+                Grant(
+                    row.get("path", ""),
+                    row.get("mode", "read"),
+                    reason=row.get("reason", ""),
+                )
+                for row in files
+            )
+            if package is None
+            else (),
         }
         self._apps = {"session_app": session_app, "global_app": global_app}
         self._pending: dict[str, list[Callable[[], Any]]] = {}
@@ -963,7 +1003,7 @@ class Extension:
         *,
         reason: str,
     ) -> None:
-        """Declare a path that a jailed child process needs."""
+        """Add a path to `permissions.files`. A package asks for it at bind time."""
         if self._package is not None:
             grant = Grant(path, mode, reason=reason)
             self._package.add_grant(
@@ -1054,6 +1094,7 @@ class Extension:
             "version": self.version,
             "prompt": self.prompt,
             "env": _copy_declarations(self.env),
+            "executables": _extension_bindings.to_wire(self.executables),
             "activation": self.activation,
             "kind": self.kind,
             "prompt_audience": self.prompt_audience,

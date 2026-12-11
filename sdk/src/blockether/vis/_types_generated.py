@@ -3561,6 +3561,17 @@ class CouncilReplyState(TypedDict):
     reply_entry_id: NotRequired[CouncilEntryId]
 
 
+class CouncilEntryTasksItem1(TypedDict):
+    id: str
+    token: str
+
+
+class CouncilEntryTasksItem2(TypedDict):
+    task_id: str
+    id: NotRequired[str | None]
+    session_id: str
+
+
 class CouncilEntryRecord(TypedDict):
     thread_id: CouncilEntryId
     group_id: str | None
@@ -3575,6 +3586,7 @@ class CouncilEntryRecord(TypedDict):
     reply_to: NotRequired[CouncilEntryId]
     replies: NotRequired[list[CouncilReplyState]]
     entry_id: CouncilEntryId
+    tasks: NotRequired[list[CouncilEntryTasksItem1 | CouncilEntryTasksItem2]]
 
 
 CouncilCursor: TypeAlias = int

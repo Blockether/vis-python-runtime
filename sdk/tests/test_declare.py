@@ -63,7 +63,9 @@ def test_discover_validates_and_resolves_environment_once(monkeypatch):
     module = ModuleType("greeter")
     name = "VIS_TEST_DECLARE_ENV"
     monkeypatch.delenv(name, raising=False)
-    ext = Extension("greeter", description="Greet a person.", env=[name])
+    ext = Extension(
+        "greeter", description="Greet a person.", permissions={"env": [name]}
+    )
     module.ext = ext
     module.same_extension = ext
     calls = []
@@ -102,7 +104,11 @@ class Search:
 
 
 def test_catalog_reads_only_public_tool_metadata():
-    ext = Extension("vis-graphify", description="Search the graph.", env=["NO_READ"])
+    ext = Extension(
+        "vis-graphify",
+        description="Search the graph.",
+        permissions={"env": ["NO_READ"]},
+    )
     ext.method(tag="verification")(Search.search)
     ext.expose(Search(), name="graph")
 
@@ -216,10 +222,12 @@ def test_entry_point_selects_an_extension_in_its_module(monkeypatch):
 def test_env_names_must_match_the_extension_contract():
     from blockether.vis import _contracts
 
-    ext = Extension("greeter", description="Greet a person.", env=["ÇA"])
+    ext = Extension(
+        "greeter", description="Greet a person.", permissions={"env": ["ÇA"]}
+    )
     assert any(
         "env.0" in item
-        for item in _contracts.problems("extension", None, {"env": ["ÇA"]})
+        for item in _contracts.problems("extension", "permissions", {"env": ["ÇA"]})
     )
     with pytest.raises(ValueError, match="environment variable names"):
         ext._compile()._spec()

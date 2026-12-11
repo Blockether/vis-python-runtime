@@ -198,7 +198,7 @@ def test_replayed_call_id_cannot_change_arguments_or_execute_twice(gateway):
     [
         {"ctx": lambda: {}},
         {"activation": lambda: True},
-        {"env": ["PRIVATE_TOKEN"]},
+        {"permissions": {"env": ["PRIVATE_TOKEN"]}},
         {"prompt": lambda: "dynamic"},
     ],
 )

@@ -550,7 +550,7 @@ def test_child_controls_answer_records_without_settling_the_task():
         assert not task.cancel()
         followup, dependent = team.run(
             [
-                {"task": "Continue", "child": task, "files": {"write": ["docs/**"]}},
+                {"task": "Continue", "files": {"write": ["docs/**"]}},
                 {"task": "Verify", "after": [task, "a3"]},
             ]
         )
@@ -563,7 +563,7 @@ def test_child_controls_answer_records_without_settling_the_task():
         assert _result(dependent).status == "blocked"
         assert task.result().answer == task.record().answer == "Checked"
         with pytest.raises(ValueError, match="another session"):
-            _team(client, sid="unowned").run([{"task": "Continue", "child": task}])
+            _team(client, sid="unowned").run([{"task": "Continue", "after": [task]}])
         launches = [
             json.loads(body)
             for method, path, _, body in calls
@@ -573,11 +573,7 @@ def test_child_controls_answer_records_without_settling_the_task():
             {"tasks": ["Check"]},
             {
                 "tasks": [
-                    {
-                        "task": "Continue",
-                        "child": "child",
-                        "files": {"write": ["docs/**"]},
-                    },
+                    {"task": "Continue", "files": {"write": ["docs/**"]}},
                     {"task": "Verify", "after": ["child", "a3"]},
                 ]
             },
@@ -909,7 +905,7 @@ def test_team_and_child_fields_are_frozen():
         ("route", {"model": "small", "provider": "p", "session_id": ""}),
         ("run", {"tasks": []}),
         ("run", {"tasks": [{"task": "x", "key": "k"}]}),
-        ("run", {"tasks": [{"task": "x", "child": "a1", "after": ["a2"]}]}),
+        ("run", {"tasks": [{"task": "x", "child": "a1"}]}),
         ("extend", {"session_id": "child", "iterations": 0}),
         ("deny", {"session_id": "child", "reason": ""}),
         ("spawn", {"task": "x", "provider": "p"}),
@@ -939,7 +935,7 @@ def test_team_operations_validate_before_http(operation, kwargs):
             {"task": "Check the contract", "key": "retry"},
             "idempotency-conflict",
         ),
-        ("run", {"tasks": [{"task": "Continue", "child": "unowned"}]}, "not-owned"),
+        ("run", {"tasks": [{"task": "Continue", "after": ["unowned"]}]}, "not-owned"),
         ("route", {"provider": "p", "model": "small"}, "routing-locked"),
     ],
 )
