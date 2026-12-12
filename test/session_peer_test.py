@@ -1373,3 +1373,152 @@ print(job.returncode,job.stdout)
         self.assertTrue(self.terminal(host, 3)[0]["reusable"])
         self.evaluate(host, 4, "await asyncio.sleep(0.05); print('next')")
         self.assertEqual(self.terminal(host, 4)[1], "next\n")
+
+
+class SessionStateRestore(unittest.TestCase):
+    """A checkpoint re-creates stdlib imports and plain helpers, and runs nothing else."""
+
+    @classmethod
+    def setUpClass(cls):
+        SessionPeer.setUpClass.__func__(cls)
+
+    host = SessionPeer.host
+    evaluate = SessionPeer.evaluate
+    terminal = SessionPeer.terminal
+
+    names = ["math", "namedtuple", "deco", "later", "twice"]
+    block = (
+        "import math\n"
+        "from collections import namedtuple\n"
+        "\n"
+        'open("log.txt", "a").write("ran\\n")\n'
+        "\n"
+        "def deco(fn):\n"
+        "    return fn\n"
+        "\n"
+        "@deco\n"
+        "def answer():\n"
+        "    return 7\n"
+        "\n"
+        "class Body:\n"
+        '    open("log.txt", "a").write("body\\n")\n'
+        "\n"
+        'def touched(x=open("log.txt", "a").write("default\\n")):\n'
+        "    return x\n"
+        "\n"
+        "async def later(x=1):\n"
+        "    return x\n"
+        "\n"
+        "def twice(x=1, *, scale: int = 2):\n"
+        "    return scale * x\n"
+    )
+    side_effects = "ran\nbody\ndefault\n"
+
+    def seal(self, data):
+        return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+    def capture(self, host, ident):
+        host.send({"id": ident, "op": "capture", "sink": {"max_bytes": BULK_BYTES}})
+        data = bytes(host.read_bulk(ident))
+        omissions = host.read()["value"]["omissions"]
+        return data, omissions
+
+    def restore(self, host, ident, data):
+        host.send(
+            {"id": ident, "op": "restore", "source": self.seal(data), "codec": CODEC}
+        )
+        host.send_bulk(ident, data)
+        return host.read()
+
+    def definitions(self, data):
+        header, _, rows = data.partition(b"\n")
+        entries = json.loads(header)["definitions"]
+        self.assertEqual([name for name, _ in entries], self.names)
+        for name, segment in entries:
+            self.assertNotIn("@", segment, name)
+        return rows
+
+    def fresh(self, data):
+        host = self.host()
+        self.assertEqual(self.restore(host, 3, data), {"id": 3, "value": {}})
+        return host
+
+    def test_imports_and_helpers_restore_without_running_the_block(self):
+        host = self.host()
+        self.evaluate(host, 3, self.block)
+        self.assertEqual(self.terminal(host, 3)[0]["status"], "ok")
+        data, omissions = self.capture(host, 4)
+        self.assertEqual(
+            [item["name"] for item in omissions], ["answer", "Body", "touched"]
+        )
+        self.assertEqual(self.definitions(data), b"")
+
+        fresh = self.fresh(data)
+        self.evaluate(fresh, 4, "print(math.floor(2.7), twice(4), twice(3, scale=5))")
+        self.assertEqual(self.terminal(fresh, 4)[1], "2 8 15\n")
+        self.evaluate(fresh, 5, "print(await later(3))")
+        self.assertEqual(self.terminal(fresh, 5)[1], "3\n")
+        self.evaluate(fresh, 6, 'print(namedtuple("P", "a")(1).a)')
+        self.assertEqual(self.terminal(fresh, 6)[1], "1\n")
+        # The block's own directory: nothing here ran it a second time.
+        self.evaluate(host, 7, 'print(open("log.txt").read())')
+        self.assertEqual(self.terminal(host, 7)[1], self.side_effects + "\n")
+
+        for ident, name in ((8, "answer"), (9, "Body"), (10, "touched")):
+            self.evaluate(fresh, ident, name)
+            fault = self.terminal(fresh, ident)[0]["fault"]
+            self.assertIn(f"name '{name}' is not defined", fault["message"])
+            self.assertIn("redefine", fault["message"])
+
+    def test_a_restored_session_captures_its_helpers_again(self):
+        host = self.host()
+        self.evaluate(host, 3, self.block)
+        self.terminal(host, 3)
+        data, _ = self.capture(host, 4)
+        rows = self.definitions(data)
+        again, omissions = self.capture(self.fresh(data), 4)
+        self.assertEqual(omissions, [])
+        self.assertEqual(self.definitions(again), rows)
+        last = self.fresh(again)
+        self.evaluate(last, 4, "print(twice(2), await later())")
+        self.assertEqual(self.terminal(last, 4)[1], "4 1\n")
+
+    def test_data_rows_restore_after_the_definitions_header(self):
+        for payload in (
+            b'{"definitions": []}\n["saved", ["bytes", "aGk="]]\n',
+            b'["saved", ["bytes", "aGk="]]\n',
+        ):
+            with self.subTest(payload=payload):
+                fresh = self.fresh(payload)
+                self.evaluate(fresh, 4, "print(saved)")
+                self.assertEqual(self.terminal(fresh, 4)[1], "b'hi'\n")
+
+    def test_bad_definitions_header_is_refused(self):
+        bad = {
+            "nothing is declared": b'{"definitions": [["x", "print(1)"]]}\n',
+            "two declarations in one entry": (
+                b'{"definitions": [["x", "import os; import sys"]]}\n'
+            ),
+            "duplicate name": (
+                b'{"definitions": [["x", "import os"], ["x", "import sys"]]}\n'
+            ),
+            "reserved name": b'{"definitions": [["__name__", "import os"]]}\n',
+            "relative import": b'{"definitions": [["x", "from . import y"]]}\n',
+            "third party import": b'{"definitions": [["x", "import numpy"]]}\n',
+            "decorated helper": (
+                b'{"definitions": [["x", "@deco\\ndef x():\\n    return 1"]]}\n'
+            ),
+            "default that calls": (
+                b'{"definitions": [["x", "def x(y=open(\\"w\\")):\\n    return y"]]}\n'
+            ),
+            "class body": (
+                b'{"definitions": [["Body", "class Body:\\n    open(\\"w\\")"]]}\n'
+            ),
+            "extra header key": b'{"definitions": [], "values": []}\n',
+        }
+        for name, payload in bad.items():
+            with self.subTest(name=name):
+                host = self.host()
+                reply = self.restore(host, 3, payload)
+                self.assertEqual(reply["error"]["code"], "codec")
+                self.assertIsNone(host.read())

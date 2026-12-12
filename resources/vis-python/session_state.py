@@ -1,11 +1,31 @@
-"""Bounded data-only checkpoint codec. Never import or execute a payload."""
+"""Bounded checkpoint codec: literal values, plus source text to re-create names.
 
+A saved value is data — a scalar, bytes or a container of them — and the
+codec only decodes it. A saved definition is the SOURCE TEXT of one import,
+`def` or `class`. Restoring it runs that one declaration and nothing else, so
+a block is never replayed: what it printed, wrote or called happened once.
+"""
+
+import ast
 import base64
 import json
 import math
+import sys
 
 DEPTH = 24
 NODES = 1_000_000
+
+#: The statements a restore may run: a stdlib import, or a plain function.
+#: Everything else is refused, so a payload cannot carry a call, a write, a
+#: decorator or a class body.
+DECLARATIONS = (
+    ast.Import,
+    ast.ImportFrom,
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+)
+
+STDLIB = frozenset(sys.stdlib_module_names)
 
 
 class Budget:
@@ -105,6 +125,88 @@ def decode(item, budget, depth=0):
     return constructor(decode(v, budget, depth + 1) for v in data)
 
 
+def _binds(node):
+    """The names the declaration `node` binds."""
+    if isinstance(node, ast.Import):
+        return {alias.asname or alias.name.split(".")[0] for alias in node.names}
+    if isinstance(node, ast.ImportFrom):
+        return {
+            alias.asname or alias.name for alias in node.names if alias.name != "*"
+        }
+    return {node.name}
+
+
+def _inert(node):
+    """A literal is inert: building it runs no code."""
+    if isinstance(node, ast.Constant):
+        return True
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return all(_inert(item) for item in node.elts)
+    if isinstance(node, ast.Dict):
+        return all(_inert(k) for k in node.keys if k is not None) and all(
+            _inert(v) for v in node.values
+        )
+    return isinstance(node, ast.UnaryOp) and isinstance(
+        node.op, (ast.USub, ast.UAdd, ast.Invert, ast.Not)
+    ) and _inert(node.operand)
+
+
+def _lookup(node):
+    """An annotation that is a lookup or a string runs no call of its own."""
+    if node is None:
+        return True
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, (str, type(None)))
+    if isinstance(node, ast.Name):
+        return True
+    if isinstance(node, ast.Attribute):
+        return _lookup(node.value)
+    if isinstance(node, ast.Subscript):
+        return _lookup(node.value) and _lookup(node.slice)
+    return False
+
+
+def _plain(node):
+    """An undecorated function whose defaults and annotations run nothing."""
+    if node.decorator_list or not _lookup(node.returns):
+        return False
+    args = node.args
+    annotated = [
+        item.annotation
+        for item in (*args.posonlyargs, *args.args, *args.kwonlyargs)
+    ]
+    for extra in (args.vararg, args.kwarg):
+        if extra is not None:
+            annotated.append(extra.annotation)
+    if not all(_lookup(item) for item in annotated):
+        return False
+    defaults = [*args.defaults, *(item for item in args.kw_defaults if item)]
+    return all(_inert(item) for item in defaults)
+
+
+def declaration(name, segment):
+    """True when `segment` is ONE declaration that binds `name`, and nothing else."""
+    if type(segment) is not str or len(segment.encode("utf-8", "strict")) > 1 << 20:
+        return False
+    try:
+        tree = ast.parse(segment)
+    except (SyntaxError, ValueError):
+        return False
+    if len(tree.body) != 1 or not isinstance(tree.body[0], DECLARATIONS):
+        return False
+    node = tree.body[0]
+    if isinstance(node, ast.Import):
+        if any(alias.name.split(".")[0] not in STDLIB for alias in node.names):
+            return False
+    elif isinstance(node, ast.ImportFrom):
+        # A relative import needs the package this process is not in.
+        if node.level or (node.module or "").split(".")[0] not in STDLIB:
+            return False
+    elif not _plain(node):
+        return False
+    return name in _binds(node)
+
+
 def valid_name(name):
     return (
         type(name) is str
@@ -114,14 +216,37 @@ def valid_name(name):
     )
 
 
-def capture(namespace, reserved, maximum, omissions, max_metadata):
+def _definitions(namespace, reserved, definitions, budget, encoder):
+    """The header naming the declarations, and the names it names."""
+    rows = []
+    for name, (_kind, segment, held) in definitions.items():
+        if name in reserved or not valid_name(name):
+            continue
+        if held() is not namespace.get(name):
+            continue
+        if declaration(name, segment):
+            budget.charge(len(name.encode()) + len(segment.encode()) + 8)
+            rows.append([name, segment])
+    header = encoder.encode({"definitions": rows}).encode("utf-8") + b"\n"
+    return header, {name for name, _ in rows}
+
+
+def capture(namespace, reserved, maximum, omissions, max_metadata, definitions=()):
     budget = Budget(maximum)
     encoder = json.JSONEncoder(
         ensure_ascii=False, allow_nan=False, separators=(",", ":")
     )
+    restored = frozenset()
+    if definitions:
+        header, restored = _definitions(
+            namespace, reserved, definitions, budget, encoder
+        )
+        yield header
     omission_bytes = 24
     for name, value in namespace.items():
-        if name in reserved or type(name) is str and name.startswith("__"):
+        if name in reserved or name in restored:
+            continue
+        if type(name) is str and name.startswith("__"):
             continue
         before = budget.remaining
         try:
@@ -148,9 +273,33 @@ def capture(namespace, reserved, maximum, omissions, max_metadata):
 
 
 def restore(payload, reserved):
+    """The saved values and the declarations that re-create the session's names."""
     budget = Budget(len(payload))
     result = {}
+    end = payload.find(b"\n")
+    if end < 0:
+        raise ValueError("Incomplete state entry.")
+    definitions = []
+    # A header names the declarations; a payload without one is data only.
+    first = json.loads(payload[:end].decode("utf-8", "strict"))
     start = 0
+    if type(first) is dict and "definitions" in first:
+        if set(first) != {"definitions"} or type(first["definitions"]) is not list:
+            raise ValueError("Invalid state header.")
+        for row in first["definitions"]:
+            if type(row) is not list or len(row) != 2:
+                raise ValueError("Invalid state definition.")
+            name, segment = row
+            if (
+                not valid_name(name)
+                or name in reserved
+                or not declaration(name, segment)
+                or any(name == seen for seen, _ in definitions)
+            ):
+                raise ValueError("Invalid state definition.")
+            budget.charge(len(name.encode()) + len(segment.encode()) + 8)
+            definitions.append((name, segment))
+        start = end + 1
     while start < len(payload):
         end = payload.find(b"\n", start)
         if end < 0:
@@ -163,4 +312,4 @@ def restore(payload, reserved):
             raise ValueError("Invalid or conflicting state name.")
         result[name] = decode(value, budget)
         start = end + 1
-    return result
+    return result, definitions

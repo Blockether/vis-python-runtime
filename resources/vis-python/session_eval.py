@@ -11,8 +11,10 @@ import sys
 import threading
 import traceback
 import types
+import weakref
 
 from session_platform import WakeupPipe
+from session_state import declaration
 
 
 def _load_asyncio():
@@ -253,17 +255,214 @@ def fault(error, source, filename, name, maximum, *, restored=False):
     return result
 
 
-async def execute(source, filename, namespace):
+async def execute(source, filename, namespace, declared=None):
+    tree = ast.parse(source, filename)
     code = compile(
-        source,
+        tree,
         filename,
         "exec",
         flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT,
         dont_inherit=True,
     )
-    value = eval(code, namespace)
-    if inspect.iscoroutine(value):
-        await value
+    try:
+        value = eval(code, namespace)
+        if inspect.iscoroutine(value):
+            await value
+    finally:
+        # `declared` runs even when the block raised or was interrupted: the
+        # statements before that point are bound all the same.
+        if declared is not None:
+            declared(tree, source)
+
+
+#: Statements that DECLARE a name. A checkpoint re-creates these and nothing
+#: else, so no block is replayed: no print, no write, no call.
+DECLARATIONS = (
+    ast.Import,
+    ast.ImportFrom,
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+)
+
+#: Statements whose bodies still run in the module namespace.
+COMPOUND = tuple(
+    getattr(ast, name)
+    for name in (
+        "If",
+        "Try",
+        "TryStar",
+        "With",
+        "AsyncWith",
+        "For",
+        "AsyncFor",
+        "While",
+        "Match",
+    )
+    if hasattr(ast, name)
+)
+
+#: Declarations one session keeps; the oldest falls out first.
+TRACKED = 512
+
+
+def _bodies(node):
+    bodies = []
+    for field in ("body", "orelse", "finalbody"):
+        bodies.extend(getattr(node, field, None) or ())
+    for handler in getattr(node, "handlers", None) or ():
+        bodies.extend(handler.body)
+    for case in getattr(node, "cases", None) or ():
+        bodies.extend(case.body)
+    return bodies
+
+
+def _imports(node):
+    if isinstance(node, ast.ImportFrom):
+        if node.level:
+            # A relative import needs the package this process may not be in.
+            return
+        owner = sys.modules.get(node.module)
+        if owner is None:
+            return
+        for alias in node.names:
+            if alias.name == "*":
+                continue
+            yield (
+                alias.asname or alias.name,
+                "from "
+                + (node.module or "")
+                + " import "
+                + alias.name
+                + (" as " + alias.asname if alias.asname else ""),
+                lambda value, owner=owner, member=alias.name: getattr(
+                    owner, member, None
+                )
+                is value,
+            )
+        return
+    for alias in node.names:
+        root = alias.name.split(".")[0]
+        yield (
+            alias.asname or root,
+            "import " + alias.name + (" as " + alias.asname if alias.asname else ""),
+            lambda value, module=alias.name: isinstance(value, types.ModuleType)
+            and value.__name__ == module,
+        )
+
+
+def _declared(node, source):
+    """(kind, name, segment, expected) for each name `node` declares."""
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        for name, segment, expected in _imports(node):
+            if declaration(name, segment):
+                yield "import", name, segment, expected
+        return
+    if node.decorator_list:
+        # A decorator changes what the name holds, so it is not re-created.
+        return
+    segment = ast.get_source_segment(source, node)
+    if segment and declaration(node.name, segment):
+        yield "function", node.name, segment, None
+
+
+def declarations(tree, source):
+    """The declarations `tree` holds, in source order, reading into compounds."""
+    pending = list(tree.body)
+    while pending:
+        node = pending.pop(0)
+        if isinstance(node, DECLARATIONS):
+            yield from _declared(node, source)
+        elif isinstance(node, COMPOUND):
+            pending[0:0] = _bodies(node)
+
+
+def _hold(value):
+    # A weak reference, so a helper the session drops is not kept alive by the
+    # record of its own source. A builtin function cannot be weakly
+    # referenced and is immutable, so the value itself is the answer.
+    try:
+        return weakref.ref(value)
+    except TypeError:
+        return lambda: value
+
+
+def _defined(name, value, filename, namespace):
+    """Does `value` still come from the declaration of `name` in this block?"""
+    if isinstance(value, type):
+        # A rebinding to an imported class names another module.
+        return getattr(value, "__qualname__", None) == name and getattr(
+            value, "__module__", None
+        ) == namespace.get("__name__")
+    target = inspect.unwrap(value)
+    code = getattr(target, "__code__", None)
+    # `f = lambda: ...` over an earlier `def f` keeps this file name but not
+    # the qualname, so the old definition is not captured for the new value.
+    return (
+        code is not None
+        and code.co_filename == filename
+        and getattr(target, "__qualname__", None) == name
+    )
+
+
+def _remember(tracked, kind, name, segment, value):
+    tracked.pop(name, None)
+    tracked[name] = (kind, segment, _hold(value))
+    while len(tracked) > TRACKED:
+        tracked.pop(next(iter(tracked)))
+
+
+def record(namespace, tracked, tree, source, filename, reserved):
+    """Remember the declarations a block bound, and only those.
+
+    A name that a later block rebinds to something else stops matching its
+    held value, so it is not captured again.
+    """
+    for kind, name, segment, expected in declarations(tree, source):
+        if name in reserved or name.startswith("__") or name not in namespace:
+            continue
+        value = namespace[name]
+        try:
+            current = (
+                expected(value)
+                if expected is not None
+                else _defined(name, value, filename, namespace)
+            )
+        except Exception:
+            continue
+        if current:
+            _remember(tracked, kind, name, segment, value)
+
+
+def restore_definitions(namespace, definitions, reserved, tracked):
+    """Re-create saved imports and helpers; answer `{name: reason}` for failures.
+
+    One declaration runs per entry and nothing else: the block that defined it
+    is not replayed, so nothing it printed, wrote or called happens again. A
+    name that already lives here, or that a tool now owns, is left alone, and a
+    declaration that fails costs only its own name.
+    """
+    lost = {}
+    for number, (name, segment) in enumerate(definitions):
+        if name in reserved or name in namespace:
+            continue
+        try:
+            tree = ast.parse(segment)
+            # The same rules as capture, checked again on a payload from disk.
+            if not declaration(name, segment):
+                raise ValueError("The state entry is not one declaration.")
+            node = tree.body[0]
+            exec(compile(tree, "<vis-restore-%d>" % number, "exec"), namespace)
+        except (Exception, SystemExit) as error:
+            lost[name] = type(error).__name__ + ": " + str(error)
+            continue
+        if name not in namespace:
+            lost[name] = "The declaration bound no such name."
+            continue
+        kind = (
+            "import" if isinstance(node, (ast.Import, ast.ImportFrom)) else "function"
+        )
+        _remember(tracked, kind, name, segment, namespace[name])
+    return lost
 
 
 @contextlib.contextmanager

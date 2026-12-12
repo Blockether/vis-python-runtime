@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from collections import deque
+from functools import partial
 from pathlib import PurePath
 
 SOURCE_DIR = os.path.dirname(os.path.realpath(__file__))
@@ -573,6 +574,7 @@ class Peer:
         self.revision = self.sent = 0
         self.namespace = {"__name__": "__vis_session__"}
         self.injected = dict(self.namespace)
+        self.definitions = {}
         self.fresh = True
         self.restored = False
         self.owner = threading.get_ident()
@@ -721,7 +723,18 @@ class Peer:
                 return {"status": "interrupted"}
         filename = f"<vis-eval-{self.active.ident}:{name}>"
         try:
-            await evaluation.execute(source, filename, self.namespace)
+            await evaluation.execute(
+                source,
+                filename,
+                self.namespace,
+                partial(
+                    evaluation.record,
+                    self.namespace,
+                    self.definitions,
+                    filename=filename,
+                    reserved=self.injected,
+                ),
+            )
         except asyncio.CancelledError:
             return {"status": "interrupted"}
         except BaseException as error:
@@ -890,7 +903,11 @@ class Peer:
                 if frame["codec"] != CODEC:
                     raise ValueError("The state codec does not match this peer.")
                 data = frame["_input"].verified()
-                self.namespace.update(state.restore(data, self.injected))
+                values, definitions = state.restore(data, self.injected)
+                self.namespace.update(values)
+                evaluation.restore_definitions(
+                    self.namespace, definitions, self.injected, self.definitions
+                )
                 self.restored = True
                 self.reply(frame, {})
             else:
@@ -902,6 +919,7 @@ class Peer:
                     sink["max_bytes"],
                     omissions,
                     self.wire.limits["metadata_bytes"],
+                    definitions=self.definitions,
                 )
                 self.wire.send_bulk(frame["id"], chunks, sink["max_bytes"])
                 self.reply(frame, {"omissions": omissions})
