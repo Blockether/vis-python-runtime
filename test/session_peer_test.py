@@ -252,6 +252,64 @@ print(*result)
         self.assertEqual(term["status"], "ok", term)
         self.assertEqual(output, "42\n")
 
+    def test_prompt_recipes_run_against_session_bindings(self):
+        session = json.loads((ROOT / "package/session/vis-runtime.json").read_text())[
+            "session"
+        ]
+        guides = session["presentation"]["guides"]
+
+        def recipe(text, prefix):
+            return next(
+                part for part in text.split("`")[1::2] if part.startswith(prefix)
+            )
+
+        code = "\n".join(
+            [
+                recipe(session["prompts"]["core"], "files, hits ="),
+                recipe(guides["history"], "page ="),
+                recipe(guides["council_lead"], "kids ="),
+                recipe(guides["council_lead"], "watch ="),
+                recipe(guides["council_lead"], "batch ="),
+                recipe(guides["council_lead"], "await task.operation"),
+                "print(files, hits, page['matches'], batch['done'])",
+            ]
+        )
+        host = self.host()
+        calls = [
+            ("session.ls", [], "files"),
+            ("session.grep", ["query"], "hits"),
+            ("session.read_session", ["search", "limit"], {"matches": []}),
+            ("council.run", ["tasks"], [{"id": "child"}]),
+            ("council.changed", [], {"id": "watch"}),
+            ("session.task_wait", ["handles", "mode"], {"done": [0]}),
+            ("session.task_operation", ["handle", "operation"], True),
+        ]
+        tools = [
+            {
+                "id": name,
+                "path": name.split("."),
+                "params": [
+                    {"name": p, "kind": "positional_or_keyword", "required": True}
+                    for p in params
+                ],
+            }
+            for name, params, _ in calls
+        ]
+        host.send(dict(self.valid["configure"], id=4, revision=2, tools=tools))
+        self.assertEqual(host.read(), {"id": 4, "value": {}})
+        self.evaluate(host, 5, code, revision=2)
+        for name, _, reply in calls:
+            request = host.read()
+            self.assertEqual(request.get("tool"), name, request)
+            if name == "session.task_wait":
+                self.assertEqual(
+                    request["args"],
+                    {"handles": [{"id": "child"}, {"id": "watch"}], "mode": "first"},
+                )
+            host.send({"id": request["id"], "value": reply})
+        result, output = self.terminal(host, 5)
+        self.assertEqual(output, "files hits [] [0]\n", result)
+
     def test_prompt_teaches_public_file_shell_and_async_calls(self):
         descriptor = json.loads((ROOT / "package/session/vis-runtime.json").read_text())
         prompts = descriptor["session"]["prompts"]
