@@ -19,6 +19,12 @@ class InvokeFuture(asyncio.Future):
         super().__init__(loop=loop)
         self.drained = loop.create_future()
 
+    def __getitem__(self, key):
+        raise TypeError(
+            "Await the Vis call before indexing or slicing its result. "
+            "For example, use (await doc('show'))[:1500]."
+        )
+
 
 async def gather(*awaitables):
     """Await work in argument order; on failure cancel and drain siblings."""

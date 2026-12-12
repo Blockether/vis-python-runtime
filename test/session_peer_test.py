@@ -252,6 +252,40 @@ print(*result)
         self.assertEqual(term["status"], "ok", term)
         self.assertEqual(output, "42\n")
 
+    def test_prompt_teaches_public_file_shell_and_async_calls(self):
+        descriptor = json.loads((ROOT / "package/session/vis-runtime.json").read_text())
+        prompts = descriptor["session"]["prompts"]
+        for example in ("await show(", "await edit(", "(await doc(", "import once"):
+            self.assertIn(example, prompts["core"])
+        self.assertIn("await {{shell}}(", prompts["capabilities"])
+        self.assertIn("prefer", prompts["capabilities"].lower())
+
+    def test_imports_and_helpers_survive_blocks(self):
+        host = self.host()
+        self.evaluate(host, 3, "import math\nasync def poll(): return math.isqrt(81)")
+        self.assertEqual(self.terminal(host, 3)[0]["status"], "ok")
+        self.evaluate(host, 4, "print(await poll(), math.isqrt(16))")
+        self.assertEqual(self.terminal(host, 4)[1], "9 4\n")
+
+    def test_subscript_before_await_explains_how_to_slice(self):
+        host = self.host()
+        self.evaluate(
+            host,
+            3,
+            """reply = demo.say('hello')
+try:
+    reply[:2]
+except TypeError as error:
+    print(error)
+print((await reply)[:2])""",
+        )
+        call = host.read()
+        host.send({"id": call["id"], "value": "hello"})
+        result, output = self.terminal(host, 3)
+        self.assertEqual(result["status"], "ok")
+        self.assertIn("(await", output)
+        self.assertTrue(output.endswith("he\n"))
+
     def test_namespace_stdout_and_utf8_fault(self):
         host = self.host()
         self.evaluate(host, 3, 'x = "hé"; print(x)')
