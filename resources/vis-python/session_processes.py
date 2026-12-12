@@ -144,8 +144,8 @@ class _ShellTask:
     def send(self, data, last):
         return self.operation("send", text=_text(data), is_enter=False, is_last=last)
 
-    def logs(self, stream):
-        return self.operation("logs", stream=stream, offset=0, max_pages=1_000_000)
+    def logs(self, stream, offset=0):
+        return self.operation("logs", stream=stream, offset=offset, max_pages=1_000_000)
 
     def needs_logs(self, stream):
         return self.snapshot.get(f"{stream}_omitted_chars") or (
@@ -617,8 +617,8 @@ class ShellTask:
             if key in snapshot
         }
 
-    async def logs(self, stream="out"):
-        return await _host_async(OPERATION, **self._task.logs(stream))
+    async def logs(self, stream="out", *, offset=0):
+        return await _host_async(OPERATION, **self._task.logs(stream, offset))
 
     async def send(self, text, *, eof=False):
         await _host_async(OPERATION, **self._task.send(text, eof))

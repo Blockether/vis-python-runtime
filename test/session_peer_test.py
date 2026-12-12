@@ -765,6 +765,7 @@ print(a,b,c,d,sep=chr(10))""",
             f"""assert 'session' not in globals()
 job = await {name}('long')
 assert job.returncode is None
+assert await job.logs(offset=7) == 'rest'
 done, pending = await {name}.wait([job],timeout=2)
 assert done == [job] and not pending
 print(job.returncode,job.stdout)
@@ -788,6 +789,9 @@ print(job.returncode,job.stdout)
         host.send(
             {"id": wait["id"], "value": {"done": [], "pending": [0], "finished": []}}
         )
+        logs = host.read()
+        self.assertEqual(logs["args"]["options"]["offset"], 7)
+        host.send({"id": logs["id"], "value": "rest"})
         wait = host.read()
         self.assertEqual(wait["args"]["timeout"], 2)
         host.send(
