@@ -464,6 +464,16 @@ sys.addaudithook(deny_socket)
         self.evaluate(host, 4, "print(saved)")
         self.assertEqual(self.terminal(host, 4)[1], "(b'hi', {3: 'é'})\n")
 
+        self.evaluate(host, 5, "fun()")
+        fault = self.terminal(host, 5)[0]["fault"]
+        self.assertIn("name 'fun' is not defined", fault["message"])
+        self.assertIn("restored", fault["message"])
+        self.assertIn("redefine", fault["message"])
+        self.evaluate(host, 6, "def fun(): return 42")
+        self.assertEqual(self.terminal(host, 6)[0]["status"], "ok")
+        self.evaluate(host, 7, "print(fun())")
+        self.assertEqual(self.terminal(host, 7)[1], "42\n")
+
     def test_rejects_malformed_and_duplicate_frames(self):
         for name in (
             "wrong role",

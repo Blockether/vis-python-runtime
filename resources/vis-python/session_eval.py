@@ -213,11 +213,16 @@ def span(source, first, last, start, end, *, characters=False):
         cursor = newline.end()
 
 
-def fault(error, source, filename, name, maximum):
+def fault(error, source, filename, name, maximum, *, restored=False):
     code = getattr(error, "code", None)
     if type(code) is not str or not code or text_prefix(code, 128) != code:
         code = "syntax" if isinstance(error, SyntaxError) else "python"
     detail = error.msg if isinstance(error, SyntaxError) else str(error)
+    if restored and type(error) is NameError and error.name:
+        detail += (
+            ". This worker restored saved data only. Check globals() and the spelling. "
+            "For a previous helper, redefine it or repeat its import once."
+        )
     result = {
         "code": code,
         "message": text_prefix(f"{type(error).__name__}: {detail}", maximum) or "Error",

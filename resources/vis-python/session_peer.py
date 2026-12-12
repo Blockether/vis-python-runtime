@@ -574,6 +574,7 @@ class Peer:
         self.namespace = {"__name__": "__vis_session__"}
         self.injected = dict(self.namespace)
         self.fresh = True
+        self.restored = False
         self.owner = threading.get_ident()
 
     def reply(self, frame, value, *, fence=False):
@@ -725,7 +726,12 @@ class Peer:
             return {"status": "interrupted"}
         except BaseException as error:
             fault = evaluation.fault(
-                error, source, filename, name, self.wire.limits["metadata_bytes"]
+                error,
+                source,
+                filename,
+                name,
+                self.wire.limits["metadata_bytes"],
+                restored=self.restored,
             )
             return {"status": "error", "fault": fault}
         return {"status": "ok"}
@@ -881,6 +887,7 @@ class Peer:
                     raise ValueError("The state codec does not match this peer.")
                 data = frame["_input"].verified()
                 self.namespace.update(state.restore(data, self.injected))
+                self.restored = True
                 self.reply(frame, {})
             else:
                 omissions = []
