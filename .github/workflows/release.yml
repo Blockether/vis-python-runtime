@@ -87,22 +87,36 @@ jobs:
             echo "JOB_BASE=$base"
           } >> "$GITHUB_ENV"
       - uses: actions/setup-python@v6
+        if: runner.environment != 'self-hosted'
         id: python314
         with:
           python-version: '3.14'
       - uses: actions/setup-python@v6
+        if: runner.environment != 'self-hosted'
         id: python313
         with:
           python-version: '3.13'
       - uses: actions/setup-python@v6
+        if: runner.environment != 'self-hosted'
         with:
           python-version: '3.12'
+      - uses: astral-sh/setup-uv@v10.4.2
+        if: runner.environment == 'self-hosted'
+      - name: Install package interpreters in the job home
+        if: runner.environment == 'self-hosted'
+        id: local
+        shell: bash
+        run: |
+          uv python install --quiet 3.12 3.13 3.14
+          dirname "$(uv python find --managed-python --no-project 3.12)" >> "$GITHUB_PATH"
+          echo "python313=$(uv python find --managed-python --no-project 3.13)" >> "$GITHUB_OUTPUT"
+          echo "python314=$(uv python find --managed-python --no-project 3.14)" >> "$GITHUB_OUTPUT"
       - name: Build and verify the session package
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
-          PYTHON_313: ${{ steps.python313.outputs.python-path }}
-          PYTHON_314: ${{ steps.python314.outputs.python-path }}
+          PYTHON_313: ${{ steps.local.outputs.python313 || steps.python313.outputs.python-path }}
+          PYTHON_314: ${{ steps.local.outputs.python314 || steps.python314.outputs.python-path }}
         run: |
           version="$(tr -d '\r\n' < VIS_PYTHON_VERSION)"
           test "v$version" = "$RELEASE_TAG"
