@@ -559,6 +559,19 @@ except RuntimeError:
         result, output = self.terminal(host, 3)
         self.assertEqual(output, "caught\n", result)
 
+    def test_direct_gateway_http_explains_session_tools(self):
+        host = self.host()
+        self.evaluate(
+            host,
+            3,
+            "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7890/')",
+        )
+        result, _ = self.terminal(host, 3)
+        message = result["fault"]["message"]
+        self.assertIn("gateway", message)
+        self.assertIn("py3", message)
+        self.assertIn("apropos", message)
+
     def test_socket_and_subprocess_audit(self):
         host = self.host()
         self.evaluate(host, 3, "import socket; socket.socket()")
@@ -613,6 +626,7 @@ except RuntimeError:
         host = self.host()
         tools = []
         for name, params in [
+            ("fold_session", ["key", "gist"]),
             ("show", ["path"]),
             ("read_session", ["session_id"]),
             ("app_open", ["view"]),
@@ -630,10 +644,14 @@ except RuntimeError:
             )
         host.send(dict(self.valid["configure"], id=4, revision=2, tools=tools))
         self.assertEqual(host.read(), {"id": 4, "value": {}})
+        manifest = json.loads((ROOT / "package/session/vis-runtime.json").read_text())
+        example = manifest["session"]["presentation"]["fold_call"]
+        fold = example.split("`")[1].replace("{scope}", '"t1"')
         self.evaluate(
             host,
             5,
-            """assert 'session' not in globals()
+            f"""assert 'session' not in globals()
+{fold}
 a=await show('foo')
 b=await read_session('id')
 c=await app.open('view')
@@ -644,6 +662,7 @@ print(a,b,c,d,sep=chr(10))""",
         for tool, reply in zip(
             tools,
             [
+                "folded",
                 {"__vis_page__": {"text": "file", "all": {"token": "opaque"}}},
                 "history",
                 "opened",
