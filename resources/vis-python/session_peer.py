@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from collections import deque
+from pathlib import PurePath
 
 SOURCE_DIR = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, SOURCE_DIR)
@@ -112,36 +113,70 @@ def encode(value):
     ).encode("utf-8")
 
 
-def depth(value, maximum, max_string=None):
+def depth(value, maximum):
     if type(value) is dict:
         require(maximum > 0)
         for k, item in value.items():
             require(type(k) is str)
-            if max_string is not None:
-                require(len(k) <= max_string)
             k.encode("utf-8")
-            depth(item, maximum - 1, max_string)
+            depth(item, maximum - 1)
     elif type(value) in (list, tuple):
         require(maximum > 0)
         for item in value:
-            depth(item, maximum - 1, max_string)
+            depth(item, maximum - 1)
     elif type(value) is str:
-        if max_string is not None:
-            require(len(value) <= max_string)
         value.encode("utf-8")
     else:
         require(value is None or type(value) in (bool, float, int))
 
 
-def check_args(args, limits):
+def invoke_args(args, limits):
     maximum = limits["args_bytes"]
-    depth(args, limits["depth"] - 1, maximum)
+    remaining = maximum
+
+    def charge(size):
+        nonlocal remaining
+        remaining -= size
+        if remaining < 0:
+            raise ValueError(f"arguments exceed the {maximum} byte JSON limit")
+
+    def normalize(value, levels):
+        # Bound the copy even for repeated references to the same container.
+        charge(1)
+        if type(value) in (dict, list, tuple):
+            if levels <= 0:
+                raise ValueError(f"JSON nesting exceeds {limits['depth'] - 1} levels")
+            if type(value) is dict:
+                result = {}
+                for key, item in value.items():
+                    if type(key) is not str:
+                        raise TypeError("JSON object keys must be strings")
+                    charge(len(key))
+                    result[key] = normalize(item, levels - 1)
+                return result
+            return [normalize(item, levels - 1) for item in value]
+        if isinstance(value, PurePath):
+            value = str(value)
+        if type(value) is str:
+            charge(len(value))
+        elif type(value) is float:
+            if not math.isfinite(value):
+                raise ValueError("JSON numbers must be finite")
+        elif value is not None and type(value) not in (int, bool):
+            raise TypeError(f"{type(value).__name__} is not a JSON value")
+        return value
+
+    normalized = normalize(args, limits["depth"] - 1)
     encoder = json.JSONEncoder(
         ensure_ascii=False, allow_nan=False, separators=(",", ":")
     )
-    for chunk in encoder.iterencode(args):
-        maximum -= len(chunk.encode("utf-8"))
-        require(maximum >= 0)
+    remaining = maximum
+    raw = bytearray()
+    for chunk in encoder.iterencode(normalized):
+        data = chunk.encode("utf-8")
+        charge(len(data))
+        raw.extend(data)
+    return normalized, bytes(raw)
 
 
 def blob(obj, maximum):
@@ -578,13 +613,12 @@ class Peer:
         ):
             raise Fault("limit", "Too many invokes in this eval.")
         try:
-            check_args(args, limits)
+            args, raw = invoke_args(args, limits)
         except (ValueError, TypeError, RecursionError) as error:
             raise Fault(
-                "invalid-args", "Invoke arguments must be bounded JSON."
+                "invalid-args", f"{tool.removeprefix('session.')}: {error}."
             ) from error
         call = Call(active.loop, tool)
-        raw = encode(args)
         if len(raw) > BULK_BYTES or len(raw) + 512 > limits["frame_bytes"]:
             seal = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
             ident = self.request(

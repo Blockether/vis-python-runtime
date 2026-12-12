@@ -318,6 +318,35 @@ sys.addaudithook(deny_socket)
         self.assertEqual(host.read(), {"id": 4, "value": {}})
         self.assertIsNone(host.read())
 
+    def test_invoke_accepts_paths_and_explains_invalid_arguments(self):
+        host = self.host()
+        self.evaluate(
+            host,
+            3,
+            "from pathlib import Path\nawait demo.say({'files': [Path('lib.rs')]})",
+        )
+        call = host.read()
+        self.assertEqual(call.get("args"), {"value": {"files": ["lib.rs"]}})
+        host.send({"id": call["id"], "value": "ok"})
+        self.terminal(host, 3)
+        for ident, (arg, reason) in enumerate(
+            [
+                ("b'private'", "bytes"),
+                ("'x' * 1048576", "1048576"),
+                ("float('nan')", "finite"),
+            ],
+            start=4,
+        ):
+            self.evaluate(
+                host,
+                ident,
+                f"try: await demo.say({arg})\nexcept Exception as e: print(e)",
+            )
+            message = self.terminal(host, ident)[1]
+            self.assertIn("say:", message)
+            self.assertIn(reason, message)
+            self.assertNotIn("private", message)
+
     def test_large_tool_arguments_and_result_share_the_pipe(self):
         host = self.host()
         self.evaluate(host, 3, "print(len(await demo.say('x' * 70000)))")
@@ -653,7 +682,8 @@ except RuntimeError:
             5,
             f"""assert 'session' not in globals()
 {fold}
-a=await show('foo')
+from pathlib import Path
+a=await show(Path('foo'))
 b=await read_session('id')
 c=await app.open('view')
 d=await apropos('show')
@@ -673,6 +703,8 @@ print(a,b,c,d,sep=chr(10))""",
         ):
             frame = host.read()
             self.assertEqual(frame["tool"], tool["id"])
+            if frame["tool"] == "session.show":
+                self.assertEqual(frame["args"], {"path": "foo"})
             if frame["tool"] == "session.apropos":
                 self.assertIn("app.open", frame["args"]["facts"]["names"])
                 self.assertEqual(frame["args"]["pattern"], "show")
