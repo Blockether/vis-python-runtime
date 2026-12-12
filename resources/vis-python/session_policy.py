@@ -120,16 +120,13 @@ class Policy:
         )
 
     def audit(self, event, args):
-        if event == "urllib.Request" and args[0].lower().startswith(
-            ("http:", "https:")
-        ):
-            raise PermissionError(
-                "Direct HTTP access is blocked in py3, including the Vis gateway API. "
-                'Use the bound Vis functions. Run print(await apropos("session")) '
-                "inside py3 to find them. Do not retry gateway requests through a shell."
-            )
         if event.startswith("socket."):
-            raise PermissionError("This runtime package has no network access.")
+            raise PermissionError(
+                "This py3 session has no network access. Direct access to the Vis "
+                "gateway is blocked. Use bound functions inside py3. "
+                'Run print(await apropos("session")) to find them. '
+                "Do not retry gateway requests through another client."
+            )
         if event in _PROCESS:
             raise RuntimeError(PROCESS_ERROR)
         if event.startswith(("ctypes.", "cffi.")):

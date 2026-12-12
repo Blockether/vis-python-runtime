@@ -577,6 +577,7 @@ except RuntimeError:
         self.evaluate(host, 3, "import socket; socket.socket()")
         result, _ = self.terminal(host, 3)
         self.assertIn("no network access", result["fault"]["message"])
+        self.assertIn("gateway", result["fault"]["message"])
         self.evaluate(host, 4, 'import os; os.system("true")')
         result, _ = self.terminal(host, 4)
         self.assertIn("shell commands are off", result["fault"]["message"])
