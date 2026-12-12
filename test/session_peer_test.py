@@ -1185,6 +1185,28 @@ print(job.returncode,job.stdout)
         result, output = self.terminal(host, 5)
         self.assertEqual(output, "async ok\n", result)
 
+    def test_refresh_preserves_a_helper_shadowing_an_existing_tool(self):
+        host = self.host()
+        configure = self.valid["configure"]
+        tools = configure["tools"] + [{"path": ["edit"], "id": "edit", "params": []}]
+
+        def refresh(ident, revision):
+            host.send(dict(configure, id=ident, revision=revision, tools=tools))
+            self.assertEqual(host.read(), {"id": ident, "value": {}})
+
+        refresh(3, 2)
+        self.evaluate(
+            host, 4, "token = object()\nasync def edit(): return token", revision=2
+        )
+        self.terminal(host, 4)
+        refresh(5, 3)
+        refresh(6, 4)
+        self.evaluate(host, 7, "print(await edit() is token); del edit", revision=4)
+        self.assertEqual(self.terminal(host, 7)[1], "True\n")
+        refresh(8, 5)
+        self.evaluate(host, 9, "print(callable(edit))", revision=5)
+        self.assertEqual(self.terminal(host, 9)[1], "True\n")
+
     def test_revision_collision_is_atomic_and_aliases_expire(self):
         host = self.host()
         self.evaluate(host, 3, "alias = demo.say; test_name = 7")

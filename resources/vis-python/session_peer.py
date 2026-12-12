@@ -844,7 +844,9 @@ class Peer:
             retained = {
                 k for k, v in self.injected.items() if self.namespace.get(k) is v
             }
-            existing = self.namespace.keys() - retained
+            # A local assignment can shadow an installed tool until del removes it.
+            # Only a new tool root can collide with an unrelated session variable.
+            existing = self.namespace.keys() - self.injected.keys()
             names = bindings.build(frame["tools"], revision, self.invoke, existing)
             read, write = self.platform.grants(frame["context"])
         except (ValueError, KeyError, TypeError) as error:
@@ -852,13 +854,15 @@ class Peer:
             return
         for key in retained - {"__name__"}:
             self.namespace.pop(key, None)
-        self.injected = dict(
-            names,
+        context = dict(
             __name__="__vis_session__",
             gather=bindings.gather,
             vis_context=frame["context"],
         )
-        self.namespace.update(self.injected)
+        self.injected = names | context
+        self.namespace.update(context)
+        for key, value in names.items():
+            self.namespace.setdefault(key, value)
         self.platform.policy.read = read
         self.platform.policy.write = write
         shell = processes.SERVICES <= {tool["id"] for tool in frame["tools"]}
