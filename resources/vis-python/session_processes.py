@@ -1,9 +1,10 @@
 """Run Python subprocesses as supervised Vis shell tasks."""
 
 import asyncio
+import base64
 import io
 import os
-import shlex
+import math
 import subprocess
 import sys
 import time
@@ -14,6 +15,11 @@ SHELL, WAIT, OPERATION = (
     "session.shell_operation",
 )
 WAIT_STEP = 600
+DEFAULT_WAIT = 10
+_DEFAULT = object()
+_native_run = subprocess.run
+SHELL_NAME = "powershell" if os.name == "nt" else "bash"
+SERVICES = {SHELL, WAIT, OPERATION}
 OFF = (
     "vis sandbox: shell commands are off in this session, so subprocess, "
     "os.system, os.popen and asyncio subprocesses cannot run"
@@ -25,6 +31,7 @@ def install(call, call_async=None):
     """Route process creation through the session, or refuse it with shell off."""
     global _call, _call_async
     _call, _call_async = call, call_async
+    subprocess.run = run
     subprocess.Popen = ShellPopen  # os.popen looks up subprocess.Popen at call time.
     os.system = system
     asyncio.create_subprocess_exec = asyncio.subprocess.create_subprocess_exec = (
@@ -47,21 +54,28 @@ async def _host_async(tool, **args):
     return await _call_async(tool, args)
 
 
-def _command(args):
-    if isinstance(args, (str, bytes, os.PathLike)):
-        return os.fsdecode(args)
-    words = [os.fsdecode(os.fspath(word)) for word in args]
-    if os.name == "nt":
-        return "& " + " ".join("'" + word.replace("'", "''") + "'" for word in words)
-    return shlex.join(words)
-
-
 def _text(data):
     return data if isinstance(data, str) else bytes(data).decode("utf-8", "replace")
 
 
-def _options(args, cwd, env, stdin):
-    options = {"command": _command(args)}
+def _stdin(data):
+    if isinstance(data, str) and data not in ("tty", "null"):
+        return data
+    raw = data.encode() if isinstance(data, str) else memoryview(data)
+    return {"base64": base64.b64encode(raw).decode("ascii")}
+
+
+def _options(args, cwd, env, stdin, shell):
+    single = isinstance(args, (str, bytes, os.PathLike))
+    if shell:
+        if not single:
+            raise TypeError("Use a command string with shell=True")
+        options = {"command": os.fsdecode(args)}
+    else:
+        words = [os.fsdecode(arg) for arg in ([args] if single else args)]
+        if not words or not words[0]:
+            raise ValueError("A program name is required")
+        options = {"argv": words}
     if cwd is not None:
         options["cwd"] = os.fsdecode(os.fspath(cwd))
     if env is not None:
@@ -75,7 +89,9 @@ def _options(args, cwd, env, stdin):
     if stdin == subprocess.PIPE:
         options["is_stdin_open"] = True
     elif hasattr(stdin, "read"):
-        options["stdin"] = _text(stdin.read())
+        options["stdin"] = _stdin(stdin.read())
+    elif stdin not in (None, subprocess.DEVNULL):
+        raise ValueError("Unsupported subprocess stdin")
     return options
 
 
@@ -224,15 +240,16 @@ class ShellPopen:
         text=None,
         encoding=None,
         errors=None,
-        **ignored,
     ):
         if _call is None:
             raise RuntimeError(OFF)
+        if executable is not None or preexec_fn is not None or not close_fds or rest:
+            raise ValueError("Unsupported subprocess launch options")
         self.args = args
         self.text_mode = bool(text or universal_newlines or encoding or errors)
         self.encoding, self.errors = encoding or "utf-8", errors or "strict"
         self._input_closed = False
-        started = _host(SHELL, options=_options(args, cwd, env, stdin))
+        started = _host(SHELL, options=_options(args, cwd, env, stdin, shell))
         self._task = _ShellTask(started, stdout, stderr)
         self.stdin = self.stdout = self.stderr = None
         if stdin == subprocess.PIPE:
@@ -316,7 +333,7 @@ class ShellPopen:
         except subprocess.TimeoutExpired:
             return None
 
-    def communicate(self, input=None, timeout=None):
+    def _feed(self, input):
         if self.stdin is not None and not self.stdin.closed:
             if input is not None:
                 input = (
@@ -330,6 +347,9 @@ class ShellPopen:
                 pass
             finally:
                 self.stdin.close()
+
+    def communicate(self, input=None, timeout=None):
+        self._feed(input)
         self.wait(timeout)
         return tuple(
             stream.read() if stream is not None else None
@@ -493,22 +513,234 @@ class _AsyncProcess:
         self.kill()
 
 
-async def _create_async(args, stdin, stdout, stderr, limit, *, cwd=None, env=None, **_):
+async def _create_async(
+    args, stdin, stdout, stderr, limit, *, shell, cwd=None, env=None
+):
     if _call_async is None:
         raise RuntimeError(OFF)
     if limit <= 0:
         raise ValueError("Limit cannot be <= 0")
-    started = await _host_async(SHELL, options=_options(args, cwd, env, stdin))
+    started = await _host_async(SHELL, options=_options(args, cwd, env, stdin, shell))
     return _AsyncProcess(started, stdin, stdout, stderr, limit)
 
 
 async def create_exec(
     program, *args, stdin=None, stdout=None, stderr=None, limit=2**16, **kwargs
 ):
-    return await _create_async((program, *args), stdin, stdout, stderr, limit, **kwargs)
+    return await _create_async(
+        (program, *args), stdin, stdout, stderr, limit, shell=False, **kwargs
+    )
 
 
 async def create_shell(
     cmd, stdin=None, stdout=None, stderr=None, limit=2**16, **kwargs
 ):
-    return await _create_async(cmd, stdin, stdout, stderr, limit, **kwargs)
+    return await _create_async(cmd, stdin, stdout, stderr, limit, shell=True, **kwargs)
+
+
+def _duration(seconds):
+    if seconds is not None and (not math.isfinite(seconds) or seconds < 0):
+        raise ValueError("Wait must be nonnegative and finite, or None")
+
+
+class ShellTask:
+    """A session-owned command. Waiting never stops it."""
+
+    def __init__(self, task, process=None, check=False):
+        self._task = task
+        self._process = process
+        self._check = check
+        self._result = None
+
+    async def _finish(self):
+        if self._process is None or self._result is not None:
+            return
+        for stream in self._task.collect():
+            text = self._task.snapshot.get(stream)
+            if self._task.needs_logs(stream):
+                text = await self.logs(stream)
+            self._task.capture(stream, text)
+        out, err = self._process.communicate()
+        self._result = subprocess.CompletedProcess(
+            self._process.args, self.returncode, out, err
+        )
+        self._process = None
+
+    @property
+    def pid(self):
+        return self._task.pid
+
+    @property
+    def returncode(self):
+        snapshot = self._task.snapshot
+        if snapshot.get("status") in (None, "running", "starting"):
+            return None
+        return snapshot.get("exit") if isinstance(snapshot.get("exit"), int) else -9
+
+    @property
+    def stdout(self):
+        if self._result is not None:
+            return self._result.stdout
+        return self._task.snapshot.get("stdout", self._task.snapshot.get("out", ""))
+
+    @property
+    def stderr(self):
+        if self._result is not None:
+            return self._result.stderr
+        return self._task.snapshot.get("stderr", "")
+
+    async def wait(self, timeout=None):
+        await shell.wait([self], timeout=timeout)
+        return self
+
+    async def snapshot(self):
+        """Refresh state without waiting for exit."""
+        row = await _host_async(OPERATION, **self._task.operation("snapshot"))
+        snapshot = row["snapshot"]
+        self._task.snapshot = snapshot
+        if self._task.update(snapshot):
+            await self._finish()
+        return {
+            key: snapshot.get(key)
+            for key in (
+                "status",
+                "pid",
+                "exit",
+                "stdout",
+                "stderr",
+                "out",
+                "waiting_for_input",
+                "note",
+                "timed_out",
+                "timeout_secs",
+            )
+            if key in snapshot
+        }
+
+    async def logs(self, stream="out"):
+        return await _host_async(OPERATION, **self._task.logs(stream))
+
+    async def send(self, text, *, eof=False):
+        await _host_async(OPERATION, **self._task.send(text, eof))
+
+    async def cancel(self):
+        return await _host_async(OPERATION, **self._task.operation("cancel"))
+
+    def __repr__(self):
+        return f"ShellTask(pid={self.pid}, returncode={self.returncode}, stdout={self.stdout!r}, stderr={self.stderr!r})"
+
+
+class Shell:
+    async def __call__(
+        self,
+        command,
+        *,
+        wait=DEFAULT_WAIT,
+        tty=False,
+        cwd=None,
+        env=None,
+        stdin=None,
+        stdin_open=False,
+        timeout=None,
+        args=None,
+    ):
+        """Start a command and return its task after at most wait seconds."""
+        _duration(wait)
+        options = {"command": command}
+        if stdin is not None:
+            stdin = _stdin(stdin)
+        if cwd is not None:
+            cwd = os.fsdecode(cwd)
+        for key, value in dict(
+            cwd=cwd, env=env, stdin=stdin, timeout=timeout, args=args
+        ).items():
+            if value is not None:
+                options[key] = value
+        if tty:
+            options["is_tty"] = True
+        if stdin_open:
+            options["is_stdin_open"] = True
+        started = await _host_async(SHELL, options=options)
+        job = ShellTask(_ShellTask(started, None, None))
+        if wait != 0:
+            await job.wait(wait)
+        return job
+
+    async def wait(self, tasks, timeout=None, *, mode="first"):
+        """Return (done, pending) in input order. Mode is first or all."""
+        _duration(timeout)
+        tasks = list(tasks)
+        if mode not in ("first", "all") or not 1 <= len(tasks) <= 64:
+            raise ValueError("Use first or all with 1 to 64 shell tasks")
+        if not all(isinstance(t, ShellTask) for t in tasks):
+            raise TypeError("Expected shell tasks")
+        deadline = None if timeout is None else time.monotonic() + timeout
+        remaining = timeout
+        pending = [t for t in tasks if t.returncode is None]
+        while pending and (mode == "all" or len(pending) == len(tasks)):
+            step = WAIT_STEP if remaining is None else min(remaining, WAIT_STEP)
+            reply = await _host_async(
+                WAIT, handles=[t._task.handle for t in pending], timeout=step
+            )
+            for i, row in zip(reply["done"], reply["finished"], strict=True):
+                pending[i]._task.update(row["snapshot"])
+            pending = [t for t in pending if t.returncode is None]
+            if deadline is not None:
+                if not reply["done"] and step == remaining:
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+        done = [t for t in tasks if t.returncode is not None]
+        for task in done:
+            await task._finish()
+        for task in done:
+            if task._check and task._result is not None:
+                task._result.check_returncode()
+        return done, pending
+
+
+shell = Shell()
+
+
+def run(
+    *popenargs,
+    input=None,
+    capture_output=False,
+    timeout=_DEFAULT,
+    check=False,
+    **kwargs,
+):
+    """Yield a live task after ten seconds. An explicit timeout uses Python semantics."""
+    if timeout is not _DEFAULT:
+        return _native_run(
+            *popenargs,
+            input=input,
+            capture_output=capture_output,
+            timeout=timeout,
+            check=check,
+            **kwargs,
+        )
+    if input is not None:
+        if kwargs.get("stdin") is not None:
+            raise ValueError("stdin and input cannot both be used")
+        kwargs["stdin"] = subprocess.PIPE
+    if capture_output:
+        if kwargs.get("stdout") is not None or kwargs.get("stderr") is not None:
+            raise ValueError("stdout and stderr cannot be used with capture_output")
+        kwargs.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p = ShellPopen(*popenargs, **kwargs)
+    try:
+        p._feed(input)
+        if p.returncode is None:
+            if not p._task.waited(_host(WAIT, **p._task.wait_args(DEFAULT_WAIT))):
+                return ShellTask(p._task, p, check)
+            p._collect()
+        stdout, stderr = p.communicate()
+    except BaseException:
+        p.kill()
+        raise
+    result = subprocess.CompletedProcess(p.args, p.returncode, stdout, stderr)
+    if check:
+        result.check_returncode()
+    return result

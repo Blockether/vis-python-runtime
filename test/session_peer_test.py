@@ -609,6 +609,177 @@ except RuntimeError:
         self.assertEqual(host.read(), {"id": 4, "value": {}})
         return host
 
+    def test_session_tools_use_public_names_and_hide_transport_fields(self):
+        host = self.host()
+        tools = []
+        for name, params in [
+            ("show", ["path"]),
+            ("read_session", ["session_id"]),
+            ("app_open", ["view"]),
+            ("apropos", ["facts", "pattern"]),
+        ]:
+            tools.append(
+                {
+                    "id": "session." + name,
+                    "path": ["session", name],
+                    "params": [
+                        {"name": k, "kind": "positional_or_keyword", "required": True}
+                        for k in params
+                    ],
+                }
+            )
+        host.send(dict(self.valid["configure"], id=4, revision=2, tools=tools))
+        self.assertEqual(host.read(), {"id": 4, "value": {}})
+        self.evaluate(
+            host,
+            5,
+            """assert 'session' not in globals()
+a=await show('foo')
+b=await read_session('id')
+c=await app.open('view')
+d=await apropos('show')
+print(a,b,c,d,sep=chr(10))""",
+            revision=2,
+        )
+        for tool, reply in zip(
+            tools,
+            [
+                {"__vis_page__": {"text": "file", "all": {"token": "opaque"}}},
+                "history",
+                "opened",
+                {"value": ["show"]},
+            ],
+            strict=True,
+        ):
+            frame = host.read()
+            self.assertEqual(frame["tool"], tool["id"])
+            if frame["tool"] == "session.apropos":
+                self.assertIn("app.open", frame["args"]["facts"]["names"])
+                self.assertEqual(frame["args"]["pattern"], "show")
+            host.send({"id": frame["id"], "value": reply})
+        result, output = self.terminal(host, 5)
+        self.assertEqual(output, "file\nhistory\nopened\n['show']\n", result)
+
+    def test_public_shell_yields_a_live_task(self):
+        host = self.shell_host()
+        name = "powershell" if os.name == "nt" else "bash"
+        self.evaluate(
+            host,
+            5,
+            f"""assert 'session' not in globals()
+job = await {name}('long')
+assert job.returncode is None
+done, pending = await {name}.wait([job],timeout=2)
+assert done == [job] and not pending
+print(job.returncode,job.stdout)
+""",
+            revision=2,
+        )
+        start = host.read()
+        self.assertEqual(start.get("tool"), "session.shell", start)
+        host.send(
+            {
+                "id": start["id"],
+                "value": {
+                    "id": "t1",
+                    "token": "owned",
+                    "snapshot": {"status": "running"},
+                },
+            }
+        )
+        wait = host.read()
+        self.assertEqual(wait["args"]["timeout"], 10)
+        host.send(
+            {"id": wait["id"], "value": {"done": [], "pending": [0], "finished": []}}
+        )
+        wait = host.read()
+        self.assertEqual(wait["args"]["timeout"], 2)
+        host.send(
+            {
+                "id": wait["id"],
+                "value": {
+                    "done": [0],
+                    "pending": [],
+                    "finished": [
+                        {"snapshot": {"status": "done", "exit": 0, "stdout": "ok"}}
+                    ],
+                },
+            }
+        )
+        result, output = self.terminal(host, 5)
+        self.assertEqual(output, "0 ok\n", result)
+
+    def test_subprocess_yields_without_cancelling(self):
+        host = self.shell_host()
+        self.evaluate(
+            host,
+            5,
+            "import subprocess;job=subprocess.run('literal name',capture_output=True);print(job.returncode)",
+            revision=2,
+        )
+        start = host.read()
+        self.assertEqual(start["args"]["options"], {"argv": ["literal name"]})
+        host.send(
+            {
+                "id": start["id"],
+                "value": {
+                    "id": "t1",
+                    "token": "owned",
+                    "snapshot": {"status": "running"},
+                },
+            }
+        )
+        wait = host.read()
+        self.assertEqual(wait["args"]["timeout"], 10)
+        host.send(
+            {"id": wait["id"], "value": {"done": [], "pending": [0], "finished": []}}
+        )
+        result, output = self.terminal(host, 5)
+        self.assertEqual(output, "None\n", result)
+
+        self.evaluate(
+            host, 6, "await job.wait();print(job.stdout,job.returncode)", revision=2
+        )
+        wait = host.read()
+        self.assertEqual(wait["args"]["handles"], [{"id": "t1", "token": "owned"}])
+        host.send(
+            {
+                "id": wait["id"],
+                "value": {
+                    "done": [0],
+                    "pending": [],
+                    "finished": [
+                        {"snapshot": {"status": "exited", "exit": 0, "stdout": "ok"}}
+                    ],
+                },
+            }
+        )
+        result, output = self.terminal(host, 6)
+        self.assertEqual(output, "b'ok' 0\n", result)
+
+    def test_subprocess_invalid_directory_is_a_file_error(self):
+        host = self.shell_host()
+        self.evaluate(
+            host,
+            5,
+            "import subprocess;subprocess.run(['test'],cwd='missing')",
+            revision=2,
+        )
+        start = host.read()
+        host.send(
+            {
+                "id": start["id"],
+                "value": {
+                    "__vis_file_error__": {
+                        "kind": "FileNotFoundError",
+                        "message": "Missing cwd",
+                    }
+                },
+            }
+        )
+        result, _ = self.terminal(host, 5)
+        self.assertIn("Missing cwd", result["fault"]["message"])
+
     def test_subprocess_runs_as_a_session_shell_task(self):
         host = self.shell_host()
         handle = {"id": "t1", "token": "k"}
@@ -631,10 +802,9 @@ except RuntimeError:
         )
         start = host.read()
         self.assertEqual(start["tool"], "session.shell")
-        command = "& 'echo' 'it s'" if os.name == "nt" else "echo 'it s'"
         self.assertEqual(
             start["args"],
-            {"options": {"command": command, "cwd": "w", "is_stdin_open": True}},
+            {"options": {"argv": ["echo", "it s"], "cwd": "w", "is_stdin_open": True}},
         )
         host.send(
             {"id": start["id"], "value": dict(handle, snapshot={"status": "running"})}
@@ -803,7 +973,11 @@ except RuntimeError:
         }
         for command in ["redirect", "inherit", "merge", "discard", "read", "write"]:
             start = host.read()
-            options = {"command": command}
+            options = (
+                {"command": command}
+                if command in ("read", "write")
+                else {"argv": [command]}
+            )
             if command == "write":
                 options["is_stdin_open"] = True
             self.assertEqual(start["args"], {"options": options})
@@ -855,13 +1029,15 @@ except RuntimeError:
             "print('async ok')\n",
             revision=2,
         )
-        for command in [
-            "& 'echo' 'it s'" if os.name == "nt" else "echo 'it s'",
-            "kill me",
-        ]:
+        for command in [["echo", "it s"], "kill me"]:
             start = host.read()
             self.assertEqual(start["tool"], "session.shell")
-            self.assertEqual(start["args"]["options"]["command"], command)
+            self.assertEqual(
+                start["args"]["options"][
+                    "command" if isinstance(command, str) else "argv"
+                ],
+                command,
+            )
             host.send(
                 {
                     "id": start["id"],

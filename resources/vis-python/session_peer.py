@@ -504,7 +504,8 @@ class Fault(RuntimeError):
 
 
 class Call:
-    def __init__(self, loop):
+    def __init__(self, loop, tool):
+        self.tool = tool
         self.result = bindings.InvokeFuture(loop)
         self.cancel_sent = False
         self.cancel_pending = False
@@ -582,7 +583,7 @@ class Peer:
             raise Fault(
                 "invalid-args", "Invoke arguments must be bounded JSON."
             ) from error
-        call = Call(active.loop)
+        call = Call(active.loop, tool)
         raw = encode(args)
         if len(raw) > BULK_BYTES or len(raw) + 512 > limits["frame_bytes"]:
             seal = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
@@ -654,7 +655,12 @@ class Peer:
                 error = frame["error"]
                 call.result.set_exception(Fault(error["code"], error["message"]))
             else:
-                call.result.set_result(value)
+                try:
+                    value = bindings.result(call.tool, value)
+                except (OSError, ValueError, TypeError) as error:
+                    call.result.set_exception(error)
+                else:
+                    call.result.set_result(value)
         call.finished = True
         call.settle()
 
@@ -815,7 +821,7 @@ class Peer:
         self.namespace.update(self.injected)
         self.platform.policy.read = read
         self.platform.policy.write = write
-        shell = any(tool["id"] == processes.SHELL for tool in frame["tools"])
+        shell = processes.SERVICES <= {tool["id"] for tool in frame["tools"]}
         processes.install(
             self.call_sync if shell else None,
             (lambda tool, args: self.invoke(self.revision, tool, args))

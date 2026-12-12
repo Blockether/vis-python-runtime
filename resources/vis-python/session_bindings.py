@@ -7,9 +7,9 @@ import keyword
 import unicodedata
 from types import SimpleNamespace
 
+import session_processes as processes
 from session_contract import PARAM_KINDS
 
-_MISSING = object()
 RESERVED = {"gather", "vis_context", "__builtins__", "__name__"}
 KINDS = {key: getattr(inspect.Parameter, key.upper()) for key in PARAM_KINDS}
 
@@ -48,27 +48,87 @@ def name(part):
     return part
 
 
-def stub(tool, revision, invoke):
+DOMAINS = {
+    "app_open": ("app", "open"),
+    "app_operation": ("app", "operation"),
+    "task_wait": ("task", "wait"),
+    "task_operation": ("task", "operation"),
+    "view_media": ("view", "media"),
+}
+
+
+def public_path(tool):
+    if tool["id"].startswith("session."):
+        member = tool["id"].split(".", 1)[1]
+        return DOMAINS.get(member, (member,))
+    return tool["path"]
+
+
+def checked(value):
+    if isinstance(value, dict) and "__vis_file_error__" in value:
+        fault = value["__vis_file_error__"]
+        kinds = {
+            cls.__name__: cls
+            for cls in (
+                FileNotFoundError,
+                PermissionError,
+                NotADirectoryError,
+                IsADirectoryError,
+                FileExistsError,
+                ValueError,
+                TypeError,
+            )
+        }
+        raise kinds.get(fault["kind"], OSError)(fault["message"])
+    return value
+
+
+def result(tool, value):
+    if not tool.startswith("session."):
+        return value
+    value = checked(value)
+    if isinstance(value, dict) and "__vis_page__" in value:
+        return value["__vis_page__"]["text"]
+    if tool == "session.apropos" and isinstance(value, dict):
+        return value.get("value", value)
+    return value
+
+
+def stub(tool, revision, invoke, facts):
     params = []
     wire_names = {}
+    discovery = tool["id"] in {"session.doc", "session.apropos"}
     for spec in tool["params"]:
+        if discovery and spec["name"] == "facts":
+            continue
         python_name = name(spec["name"])
         kind = KINDS[spec["kind"]]
         default = inspect.Parameter.empty
         if not spec["required"] and kind not in (kind.VAR_POSITIONAL, kind.VAR_KEYWORD):
-            default = _MISSING
+            default = None
         params.append(inspect.Parameter(python_name, kind, default=default))
         wire_names[python_name] = spec["name"]
     signature = inspect.Signature(params)
 
     def call(*args, **kwargs):
+        if tool["id"] == "session.grep":
+            if len(args) > 1:
+                raise TypeError("grep takes one query or search map")
+            if args:
+                spec = args[0] if isinstance(args[0], dict) else {"query": args[0]}
+                if spec.keys() & kwargs.keys():
+                    raise TypeError("Duplicate grep argument")
+                kwargs = {**spec, **kwargs}
+            return invoke(revision, tool["id"], kwargs)
         bound = signature.bind_partial(*args, **kwargs)
+        if discovery:
+            return invoke(revision, tool["id"], dict(bound.arguments, facts=facts))
         return invoke(
             revision, tool["id"], {wire_names[k]: v for k, v in bound.arguments.items()}
         )
 
     call.__signature__ = signature
-    call.__name__ = name(tool["path"][-1])
+    call.__name__ = name(public_path(tool)[-1])
     call.__doc__ = tool.get("doc", "")
     return call
 
@@ -76,9 +136,15 @@ def stub(tool, revision, invoke):
 def build(tools, revision, invoke, existing):
     """Build the whole tree before touching the namespace."""
     roots = {}
+    facts = {"names": [], "docs": {}, "sigs": {}}
     ids = set()
     for tool in tools:
-        path = [name(part) for part in tool["path"]]
+        if tool["id"] in processes.SERVICES:
+            if tool["id"] in ids:
+                raise ValueError("Duplicate shell service")
+            ids.add(tool["id"])
+            continue
+        path = [name(part) for part in public_path(tool)]
         if path[0] in RESERVED or path[0] in existing or hasattr(builtins, path[0]):
             raise ValueError(f"Binding collides with {path[0]!r}.")
         if tool["id"] in ids:
@@ -92,5 +158,21 @@ def build(tools, revision, invoke, existing):
             scope = vars(space)
         if path[-1] in scope:
             raise ValueError(f"Binding collides with {path[-1]!r}.")
-        scope[path[-1]] = stub(tool, revision, invoke)
+        fn = stub(tool, revision, invoke, facts)
+        scope[path[-1]] = fn
+        key = ".".join(path)
+        facts["names"].append(key)
+        facts["docs"][key] = fn.__doc__.replace("[secret:", "[secret ")
+        facts["sigs"][key] = str(fn.__signature__)
+    if processes.SERVICES <= ids:
+        key = processes.SHELL_NAME
+        if key in roots or key in existing:
+            raise ValueError(f"Binding collides with {key!r}.")
+        roots[key] = processes.shell
+        facts["names"].append(key)
+        facts["docs"][key] = processes.shell.__call__.__doc__
+        facts["sigs"][key] = str(inspect.signature(processes.shell))
+        facts["names"].append(key + ".wait")
+        facts["docs"][key + ".wait"] = processes.shell.wait.__doc__
+        facts["sigs"][key + ".wait"] = str(inspect.signature(processes.shell.wait))
     return roots

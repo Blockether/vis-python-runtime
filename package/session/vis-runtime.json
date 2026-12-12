@@ -83,7 +83,7 @@
     },
     "prompts": {
       "core": "Run Python in the session sandbox. Await Vis tool calls.",
-      "capabilities": "{{#shell_on}}Run commands with the Vis shell tool, `session.shell`. `subprocess`, `os.system`, `os.popen` and asyncio subprocesses run as Vis shell tasks.{{/shell_on}}{{^shell_on}}Shell commands are off in this session; `subprocess`, `os.system`, `os.popen` and asyncio subprocesses raise.{{/shell_on}}"
+      "capabilities": "{{#shell_on}}Use `r = await {{shell}}(command)`. After 10 seconds a running task yields with returncode None. Use wait=0 to start, wait=None to finish, `await r.wait()`, `await r.logs()`, `await r.send(text)`, `await r.cancel()` or `done, pending = await {{shell}}.wait([a,b], timeout=30)`. subprocess.run also yields a task after 10 seconds unless you pass timeout. `subprocess`, `os.system`, `os.popen` and asyncio subprocesses run as Vis shell tasks.{{/shell_on}}{{^shell_on}}Shell commands are off in this session; `subprocess`, `os.system`, `os.popen` and asyncio subprocesses raise.{{/shell_on}}"
     }
   },
   "protocols": {
