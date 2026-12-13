@@ -14,7 +14,7 @@ import types
 import weakref
 
 from session_platform import WakeupPipe
-from session_state import declaration
+from session_state import DECLARATIONS, TRACKED, declaration
 
 
 def _load_asyncio():
@@ -222,7 +222,7 @@ def fault(error, source, filename, name, maximum, *, restored=False):
     detail = error.msg if isinstance(error, SyntaxError) else str(error)
     if restored and type(error) is NameError and error.name:
         detail += (
-            ". This worker restored saved data only. Check globals() and the spelling. "
+            ". This worker restored a checkpoint. Check globals() and the spelling. "
             "For a previous helper, redefine it or repeat its import once."
         )
     result = {
@@ -275,15 +275,6 @@ async def execute(source, filename, namespace, declared=None):
             declared(tree, source)
 
 
-#: Statements that DECLARE a name. A checkpoint re-creates these and nothing
-#: else, so no block is replayed: no print, no write, no call.
-DECLARATIONS = (
-    ast.Import,
-    ast.ImportFrom,
-    ast.FunctionDef,
-    ast.AsyncFunctionDef,
-)
-
 #: Statements whose bodies still run in the module namespace.
 COMPOUND = tuple(
     getattr(ast, name)
@@ -300,9 +291,6 @@ COMPOUND = tuple(
     )
     if hasattr(ast, name)
 )
-
-#: Declarations one session keeps; the oldest falls out first.
-TRACKED = 512
 
 
 def _bodies(node):
@@ -334,10 +322,9 @@ def _imports(node):
                 + " import "
                 + alias.name
                 + (" as " + alias.asname if alias.asname else ""),
-                lambda value, owner=owner, member=alias.name: getattr(
-                    owner, member, None
-                )
-                is value,
+                lambda value, owner=owner, member=alias.name: (
+                    getattr(owner, member, None) is value
+                ),
             )
         return
     for alias in node.names:
@@ -345,8 +332,9 @@ def _imports(node):
         yield (
             alias.asname or root,
             "import " + alias.name + (" as " + alias.asname if alias.asname else ""),
-            lambda value, module=alias.name: isinstance(value, types.ModuleType)
-            and value.__name__ == module,
+            lambda value, module=alias.name if alias.asname else root: (
+                value is sys.modules.get(module)
+            ),
         )
 
 
@@ -362,18 +350,18 @@ def _declared(node, source):
         return
     segment = ast.get_source_segment(source, node)
     if segment and declaration(node.name, segment):
-        yield "function", node.name, segment, None
+        yield "function", node.name, segment, node.lineno
 
 
 def declarations(tree, source):
     """The declarations `tree` holds, in source order, reading into compounds."""
-    pending = list(tree.body)
+    pending = list(reversed(tree.body))
     while pending:
-        node = pending.pop(0)
+        node = pending.pop()
         if isinstance(node, DECLARATIONS):
             yield from _declared(node, source)
         elif isinstance(node, COMPOUND):
-            pending[0:0] = _bodies(node)
+            pending.extend(reversed(_bodies(node)))
 
 
 def _hold(value):
@@ -384,24 +372,6 @@ def _hold(value):
         return weakref.ref(value)
     except TypeError:
         return lambda: value
-
-
-def _defined(name, value, filename, namespace):
-    """Does `value` still come from the declaration of `name` in this block?"""
-    if isinstance(value, type):
-        # A rebinding to an imported class names another module.
-        return getattr(value, "__qualname__", None) == name and getattr(
-            value, "__module__", None
-        ) == namespace.get("__name__")
-    target = inspect.unwrap(value)
-    code = getattr(target, "__code__", None)
-    # `f = lambda: ...` over an earlier `def f` keeps this file name but not
-    # the qualname, so the old definition is not captured for the new value.
-    return (
-        code is not None
-        and code.co_filename == filename
-        and getattr(target, "__qualname__", None) == name
-    )
 
 
 def _remember(tracked, kind, name, segment, value):
@@ -424,8 +394,13 @@ def record(namespace, tracked, tree, source, filename, reserved):
         try:
             current = (
                 expected(value)
-                if expected is not None
-                else _defined(name, value, filename, namespace)
+                if kind == "import"
+                else (
+                    type(value) is types.FunctionType
+                    and value.__code__.co_filename == filename
+                    and value.__code__.co_firstlineno == expected
+                    and value.__qualname__ == name
+                )
             )
         except Exception:
             continue

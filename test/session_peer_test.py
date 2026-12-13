@@ -1443,6 +1443,32 @@ class SessionStateRestore(unittest.TestCase):
         self.assertEqual(self.restore(host, 3, data), {"id": 3, "value": {}})
         return host
 
+    def test_only_the_live_definition_returns(self):
+        host = self.host()
+        self.evaluate(
+            host,
+            3,
+            """
+import collections.abc
+if True:
+    def choose(): return 42
+else:
+    def choose(): return 0
+
+def deleted(): pass
+del deleted
+""",
+        )
+        self.assertEqual(self.terminal(host, 3)[0]["status"], "ok")
+        data, _ = self.capture(host, 4)
+        fresh = self.fresh(data)
+        self.evaluate(
+            fresh,
+            4,
+            "print(choose(), 'deleted' in globals(), 'collections' in globals())",
+        )
+        self.assertEqual(self.terminal(fresh, 4)[1], "42 False True\n")
+
     def test_imports_and_helpers_restore_without_running_the_block(self):
         host = self.host()
         self.evaluate(host, 3, self.block)
@@ -1495,6 +1521,7 @@ class SessionStateRestore(unittest.TestCase):
 
     def test_bad_definitions_header_is_refused(self):
         bad = {
+            "extra import binding": b'{"definitions": [["math", "import math, json"]]}\n',
             "nothing is declared": b'{"definitions": [["x", "print(1)"]]}\n',
             "two declarations in one entry": (
                 b'{"definitions": [["x", "import os; import sys"]]}\n'

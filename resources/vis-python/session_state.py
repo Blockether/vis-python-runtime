@@ -1,10 +1,4 @@
-"""Bounded checkpoint codec: literal values, plus source text to re-create names.
-
-A saved value is data — a scalar, bytes or a container of them — and the
-codec only decodes it. A saved definition is the SOURCE TEXT of one import,
-`def` or `class`. Restoring it runs that one declaration and nothing else, so
-a block is never replayed: what it printed, wrote or called happened once.
-"""
+"""Bounded checkpoints for data, standard library imports and plain functions."""
 
 import ast
 import base64
@@ -25,7 +19,9 @@ DECLARATIONS = (
     ast.AsyncFunctionDef,
 )
 
-STDLIB = frozenset(sys.stdlib_module_names)
+TRACKED = 512
+# These modules print or open a browser at import time.
+STDLIB = sys.stdlib_module_names - {"this", "antigravity", "__hello__"}
 
 
 class Budget:
@@ -130,9 +126,7 @@ def _binds(node):
     if isinstance(node, ast.Import):
         return {alias.asname or alias.name.split(".")[0] for alias in node.names}
     if isinstance(node, ast.ImportFrom):
-        return {
-            alias.asname or alias.name for alias in node.names if alias.name != "*"
-        }
+        return {alias.asname or alias.name for alias in node.names if alias.name != "*"}
     return {node.name}
 
 
@@ -146,9 +140,11 @@ def _inert(node):
         return all(_inert(k) for k in node.keys if k is not None) and all(
             _inert(v) for v in node.values
         )
-    return isinstance(node, ast.UnaryOp) and isinstance(
-        node.op, (ast.USub, ast.UAdd, ast.Invert, ast.Not)
-    ) and _inert(node.operand)
+    return (
+        isinstance(node, ast.UnaryOp)
+        and isinstance(node.op, (ast.USub, ast.UAdd, ast.Invert, ast.Not))
+        and _inert(node.operand)
+    )
 
 
 def _lookup(node):
@@ -172,8 +168,7 @@ def _plain(node):
         return False
     args = node.args
     annotated = [
-        item.annotation
-        for item in (*args.posonlyargs, *args.args, *args.kwonlyargs)
+        item.annotation for item in (*args.posonlyargs, *args.args, *args.kwonlyargs)
     ]
     for extra in (args.vararg, args.kwarg):
         if extra is not None:
@@ -195,6 +190,8 @@ def declaration(name, segment):
     if len(tree.body) != 1 or not isinstance(tree.body[0], DECLARATIONS):
         return False
     node = tree.body[0]
+    if isinstance(node, (ast.Import, ast.ImportFrom)) and len(node.names) != 1:
+        return False
     if isinstance(node, ast.Import):
         if any(alias.name.split(".")[0] not in STDLIB for alias in node.names):
             return False
@@ -222,7 +219,7 @@ def _definitions(namespace, reserved, definitions, budget, encoder):
     for name, (_kind, segment, held) in definitions.items():
         if name in reserved or not valid_name(name):
             continue
-        if held() is not namespace.get(name):
+        if name not in namespace or held() is not namespace[name]:
             continue
         if declaration(name, segment):
             budget.charge(len(name.encode()) + len(segment.encode()) + 8)
@@ -276,6 +273,8 @@ def restore(payload, reserved):
     """The saved values and the declarations that re-create the session's names."""
     budget = Budget(len(payload))
     result = {}
+    if not payload:
+        return result, []
     end = payload.find(b"\n")
     if end < 0:
         raise ValueError("Incomplete state entry.")
@@ -286,6 +285,8 @@ def restore(payload, reserved):
     if type(first) is dict and "definitions" in first:
         if set(first) != {"definitions"} or type(first["definitions"]) is not list:
             raise ValueError("Invalid state header.")
+        if len(first["definitions"]) > TRACKED:
+            raise ValueError("Too many definitions.")
         for row in first["definitions"]:
             if type(row) is not list or len(row) != 2:
                 raise ValueError("Invalid state definition.")
@@ -300,6 +301,7 @@ def restore(payload, reserved):
             budget.charge(len(name.encode()) + len(segment.encode()) + 8)
             definitions.append((name, segment))
         start = end + 1
+    declared = {name for name, _ in definitions}
     while start < len(payload):
         end = payload.find(b"\n", start)
         if end < 0:
@@ -308,7 +310,12 @@ def restore(payload, reserved):
         if type(entry) is not list or len(entry) != 2:
             raise ValueError("Invalid state entry.")
         name, value = entry
-        if not valid_name(name) or name in reserved or name in result:
+        if (
+            not valid_name(name)
+            or name in reserved
+            or name in result
+            or name in declared
+        ):
             raise ValueError("Invalid or conflicting state name.")
         result[name] = decode(value, budget)
         start = end + 1
