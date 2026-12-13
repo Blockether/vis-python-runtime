@@ -122,7 +122,7 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([json.loads(line)["id"] for line in result.stdout.splitlines()], [1, 2])
 
-    def test_staged_cli_runs_the_selected_interpreter(self):
+    def test_staged_descriptor_names_the_session_and_extension_commands(self):
         manifest = json.loads(Path(ARGV[-1]).parents[1].joinpath("vis-runtime.json").read_text())
         self.assertEqual(manifest["descriptor_version"], 3)
         self.assertEqual(manifest["interpreter"], {"token": "python", "min_version": "3.12"})
@@ -135,11 +135,9 @@ class PrepareTest(unittest.TestCase):
         ])
         # Every platform runs the session peer, Windows over pipes.
         self.assertNotIn("platforms", manifest)
-        result = subprocess.run(
-            [*ARGV, "cli", "-c", "import sys; print(sys.executable)"],
-            capture_output=True, check=True, text=True, timeout=30,
-        )
-        self.assertEqual(Path(result.stdout.strip()), Path(sys.executable))
+        # The package ships no standalone interpreter entry point.
+        self.assertNotIn("cli", manifest)
+        self.assertFalse((Path(ARGV[-1]).parent / "vis_standalone_cli.py").exists())
 
     def test_missing_pip_has_an_install_hint(self):
         with tempfile.TemporaryDirectory() as work:

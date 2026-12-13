@@ -48,14 +48,6 @@
       "${scratch_dir}"
     ]
   },
-  "cli": {
-    "operation": "cli",
-    "help": "Run a Python command. Review the terminal and working directory grants before use.",
-    "grants": {
-      "stdin": true,
-      "cwd": "read_write"
-    }
-  },
   "sandbox": {
     "boot_read": [
       "vis-python",

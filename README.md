@@ -11,8 +11,7 @@ that Python if you use extensions with locked dependencies.
 
 [Releases](https://github.com/Blockether/vis-python-runtime/releases) ship
 session packages for Linux x64 and arm64, macOS arm64, and Windows x64 and arm64.
-They do not include Python. Windows packages provide extensions and the CLI,
-not sessions.
+They do not include Python. Windows packages provide extensions, not sessions.
 
 Build a local package with Python on `PATH`:
 
