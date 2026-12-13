@@ -28,7 +28,7 @@ finally:
 
 def load_language():
     """Load eval and checkpoint code after hello, before dispatching guest work."""
-    global asyncio, bindings, evaluation, processes, state
+    global asyncio, bindings, evaluation, processes, state, default_imports
     sys.path.insert(0, SOURCE_DIR)
     try:
         import session_eval as evaluation
@@ -36,7 +36,20 @@ def load_language():
         import session_processes as processes
         import session_state as state
 
+        import inspect
+        import shlex
+        from pathlib import Path
+
         asyncio = evaluation.asyncio
+        default_imports = dict(
+            asyncio=asyncio,
+            inspect=inspect,
+            json=json,
+            os=os,
+            re=re,
+            shlex=shlex,
+            Path=Path,
+        )
     finally:
         del sys.path[0]
 
@@ -848,6 +861,10 @@ class Peer:
         if not reusable:
             self.wire.finish()
 
+    def active_imports(self):
+        """Only exclude defaults that the session has not rebound."""
+        return {k for k, v in default_imports.items() if self.namespace.get(k) is v}
+
     def configure(self, frame):
         revision = frame["revision"]
         if revision <= self.revision:
@@ -859,13 +876,15 @@ class Peer:
             }
             # A local assignment can shadow an installed tool until del removes it.
             # Only a new tool root can collide with an unrelated session variable.
-            existing = self.namespace.keys() - self.injected.keys()
+            existing = (
+                self.namespace.keys() - self.injected.keys() - self.active_imports()
+            )
             names = bindings.build(frame["tools"], revision, self.invoke, existing)
             read, write = self.platform.grants(frame["context"])
         except (ValueError, KeyError, TypeError) as error:
             self.reject(frame, "configure", error)
             return
-        for key in retained - {"__name__"}:
+        for key in (retained | self.active_imports()) - {"__name__"}:
             self.namespace.pop(key, None)
         context = dict(
             __name__="__vis_session__",
@@ -874,7 +893,7 @@ class Peer:
         )
         self.injected = names | context
         self.namespace.update(context)
-        for key, value in names.items():
+        for key, value in (default_imports | names).items():
             self.namespace.setdefault(key, value)
         self.platform.policy.read = read
         self.platform.policy.write = write
@@ -904,6 +923,9 @@ class Peer:
                     raise ValueError("The state codec does not match this peer.")
                 data = frame["_input"].verified()
                 values, definitions = state.restore(data, self.injected)
+                # A saved declaration may intentionally shadow a default import.
+                for name in self.active_imports().intersection(dict(definitions)):
+                    del self.namespace[name]
                 self.namespace.update(values)
                 evaluation.restore_definitions(
                     self.namespace, definitions, self.injected, self.definitions
@@ -915,7 +937,7 @@ class Peer:
                 sink = frame["sink"]
                 chunks = state.capture(
                     self.namespace,
-                    self.injected,
+                    self.injected.keys() | self.active_imports(),
                     sink["max_bytes"],
                     omissions,
                     self.wire.limits["metadata_bytes"],

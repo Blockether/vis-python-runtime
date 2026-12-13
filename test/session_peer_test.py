@@ -315,6 +315,8 @@ print(*result)
         prompts = descriptor["session"]["prompts"]
         for example in ("await show(", "await edit(", "(await doc(", "import once"):
             self.assertIn(example, prompts["core"])
+        self.assertIn("print(sorted(globals()))", prompts["core"])
+        self.assertIn("`print(inspect.signature(helper))`", prompts["core"])
         self.assertIn("await {{shell}}(", prompts["capabilities"])
         self.assertIn("prefer", prompts["capabilities"].lower())
 
@@ -1442,6 +1444,38 @@ class SessionStateRestore(unittest.TestCase):
         host = self.host()
         self.assertEqual(self.restore(host, 3, data), {"id": 3, "value": {}})
         return host
+
+    def test_default_imports_are_available_and_do_not_fill_checkpoints(self):
+        host = self.host()
+        code = """
+def helper(x): return x
+print(inspect.signature(helper))
+print(json.dumps(re.findall('a', 'bat')), shlex.quote('ok'))
+print(Path('test').name, bool(os.name), asyncio.get_running_loop().is_running())
+"""
+        self.evaluate(host, 3, code)
+        result, output = self.terminal(host, 3)
+        self.assertEqual(output, '(x)\n["a"] ok\ntest True True\n', result)
+        data, omissions = self.capture(host, 4)
+        self.assertEqual(omissions, [])
+        self.assertNotIn(b"inspect", data)
+        fresh = self.fresh(data)
+        self.evaluate(fresh, 4, "print(inspect.signature(helper))")
+        self.assertEqual(self.terminal(fresh, 4)[1], "(x)\n")
+
+    def test_user_names_override_imports_across_refresh_and_restore(self):
+        host = self.host()
+        self.evaluate(host, 3, "json = 42\ndef inspect(): return json")
+        self.assertEqual(self.terminal(host, 3)[0]["status"], "ok")
+        host.send(dict(self.valid["configure"], id=4, revision=2))
+        self.assertEqual(host.read(), {"id": 4, "value": {}})
+        self.evaluate(host, 5, "print(inspect())", revision=2)
+        self.assertEqual(self.terminal(host, 5)[1], "42\n")
+        data, omissions = self.capture(host, 6)
+        self.assertEqual(omissions, [])
+        fresh = self.fresh(data)
+        self.evaluate(fresh, 4, "print(inspect())")
+        self.assertEqual(self.terminal(fresh, 4)[1], "42\n")
 
     def test_only_the_live_definition_returns(self):
         host = self.host()
