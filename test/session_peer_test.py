@@ -1448,6 +1448,7 @@ class SessionStateRestore(unittest.TestCase):
     def test_default_imports_are_available_and_do_not_fill_checkpoints(self):
         host = self.host()
         code = """
+assert base64.b64decode("Vmlz") == b"Vis"
 def helper(x): return x
 print(inspect.signature(helper))
 print(json.dumps(re.findall('a', 'bat')), shlex.quote('ok'))

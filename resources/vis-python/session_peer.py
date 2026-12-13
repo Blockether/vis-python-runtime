@@ -36,6 +36,7 @@ def load_language():
         import session_processes as processes
         import session_state as state
 
+        import base64
         import inspect
         import shlex
         from pathlib import Path
@@ -43,6 +44,7 @@ def load_language():
         asyncio = evaluation.asyncio
         default_imports = dict(
             asyncio=asyncio,
+            base64=base64,
             inspect=inspect,
             json=json,
             os=os,
