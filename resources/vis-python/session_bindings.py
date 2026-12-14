@@ -121,6 +121,16 @@ def result(tool, value):
     return session_display.result(tool, value)
 
 
+async def read_attachment(invoke, revision, args):
+    parts = []
+    while True:
+        value = await invoke(revision, "session.read_attachment", args)
+        if not isinstance(value, dict) or "__vis_attachment_next__" not in value:
+            return "".join([*parts, value]) if parts else value
+        parts.append(value["data"])
+        args = {"target": {"__vis_attachment_next__": value["__vis_attachment_next__"]}}
+
+
 def stub(tool, revision, invoke, facts):
     params = []
     wire_names = {}
@@ -150,9 +160,10 @@ def stub(tool, revision, invoke, facts):
         bound = signature.bind_partial(*args, **kwargs)
         if discovery:
             return invoke(revision, tool["id"], dict(bound.arguments, facts=facts))
-        return invoke(
-            revision, tool["id"], {wire_names[k]: v for k, v in bound.arguments.items()}
-        )
+        payload = {wire_names[k]: v for k, v in bound.arguments.items()}
+        if tool["id"] == "session.read_attachment":
+            return read_attachment(invoke, revision, payload)
+        return invoke(revision, tool["id"], payload)
 
     call.__signature__ = signature
     call.__name__ = name(public_path(tool)[-1])

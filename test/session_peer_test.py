@@ -878,6 +878,27 @@ print(a,b,c,d,sep=chr(10))""",
         result, output = self.terminal(host, 5)
         self.assertEqual(output, "file\nhistory\nopened\n['show']\n", result)
 
+    def test_attachment_chunks_return_one_base64_string(self):
+        host = self.host()
+        tool = {
+            "id": "session.read_attachment",
+            "path": ["session", "read_attachment"],
+            "params": [
+                {"name": "target", "kind": "positional_or_keyword", "required": True}
+            ],
+        }
+        host.send(dict(self.valid["configure"], id=4, revision=2, tools=[tool]))
+        self.assertEqual(host.read(), {"id": 4, "value": {}})
+        self.evaluate(host, 5, "print(await read_attachment('wav'))", revision=2)
+        first = host.read()
+        self.assertEqual(first["args"], {"target": "wav"})
+        cursor = {"__vis_attachment_next__": first["id"]}
+        host.send({"id": first["id"], "value": dict(cursor, data="YWJj")})
+        second = host.read()
+        self.assertEqual(second.get("args"), {"target": cursor})
+        host.send({"id": second["id"], "value": "ZA=="})
+        self.assertEqual(self.terminal(host, 5)[1], "YWJjZA==\n")
+
     def test_public_shell_yields_a_live_task(self):
         host = self.shell_host()
         name = "powershell" if os.name == "nt" else "bash"
@@ -1506,6 +1527,18 @@ class SessionStateRestore(unittest.TestCase):
         host = self.host()
         self.assertEqual(self.restore(host, 3, data), {"id": 3, "value": {}})
         return host
+
+    def test_helper_source_survives_restore(self):
+        host = self.host()
+        source = "def helper(x):\n    return x + 1"
+        self.evaluate(host, 3, source)
+        self.assertEqual(self.terminal(host, 3)[0]["status"], "ok")
+        data, _ = self.capture(host, 4)
+        for peer, ident in [(host, 5), (self.fresh(data), 4)]:
+            with self.subTest(ident=ident):
+                self.evaluate(peer, ident, "print(inspect.getsource(helper).strip())")
+                result, output = self.terminal(peer, ident)
+                self.assertEqual(output, source + "\n", result)
 
     def test_default_imports_are_available_and_do_not_fill_checkpoints(self):
         host = self.host()

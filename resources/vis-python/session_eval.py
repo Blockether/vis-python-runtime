@@ -5,6 +5,7 @@ import contextlib
 import importlib
 import inspect
 import io
+import linecache
 import os
 import re
 import sys
@@ -255,6 +256,28 @@ def fault(error, source, filename, name, maximum, *, restored=False):
     return result
 
 
+def remember_source(code, source):
+    """Keep a block inspectable while any of its code objects is live."""
+    filename = code.co_filename
+    lines = [line + "\n" for line in source.splitlines()]
+    entry = (len(source), None, lines, filename)
+    linecache.cache[filename] = entry
+    remaining = 0
+
+    def release():
+        nonlocal remaining
+        remaining -= 1
+        if not remaining and linecache.cache.get(filename) is entry:
+            del linecache.cache[filename]
+
+    stack = [code]
+    while stack:
+        item = stack.pop()
+        stack.extend(c for c in item.co_consts if isinstance(c, types.CodeType))
+        remaining += 1
+        weakref.finalize(item, release)
+
+
 async def execute(source, filename, namespace, declared=None):
     tree = ast.parse(source, filename)
     code = compile(
@@ -264,6 +287,7 @@ async def execute(source, filename, namespace, declared=None):
         flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT,
         dont_inherit=True,
     )
+    remember_source(code, source)
     try:
         value = eval(code, namespace)
         if inspect.iscoroutine(value):
@@ -426,7 +450,9 @@ def restore_definitions(namespace, definitions, reserved, tracked):
             if not declaration(name, segment):
                 raise ValueError("The state entry is not one declaration.")
             node = tree.body[0]
-            exec(compile(tree, "<vis-restore-%d>" % number, "exec"), namespace)
+            code = compile(tree, "<vis-restore-%d>" % number, "exec")
+            remember_source(code, segment)
+            exec(code, namespace)
         except (Exception, SystemExit) as error:
             lost[name] = type(error).__name__ + ": " + str(error)
             continue
