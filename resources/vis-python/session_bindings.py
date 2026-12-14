@@ -26,24 +26,40 @@ class InvokeFuture(asyncio.Future):
         )
 
 
+async def settle(tasks):
+    """Cancel `tasks` and wait for their wire calls to finish."""
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    await asyncio.gather(
+        *(
+            asyncio.shield(task.drained)
+            for task in tasks
+            if isinstance(task, InvokeFuture)
+        )
+    )
+
+
 async def gather(*awaitables):
-    """Await work in argument order; on failure cancel and drain siblings."""
+    """Await work in argument order; a failed call holds its error, not a raise.
+
+    Every sibling runs to its own end, so one failing tool call still leaves the
+    other answers in their slots. Only an interruption ends the wait: it
+    cancels the siblings, settles their wire calls, and propagates.
+    """
     tasks = []
     try:
         for item in awaitables:
             tasks.append(asyncio.ensure_future(item))
-        return await asyncio.gather(*tasks)
-    except BaseException:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        await asyncio.gather(
-            *(
-                asyncio.shield(task.drained)
-                for task in tasks
-                if isinstance(task, InvokeFuture)
-            )
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        stopped = next(
+            (item for item in results if isinstance(item, asyncio.CancelledError)), None
         )
+        if stopped is not None:
+            raise stopped
+        return results
+    except BaseException:
+        await settle(tasks)
         raise
 
 

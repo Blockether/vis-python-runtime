@@ -661,36 +661,97 @@ sys.addaudithook(deny_socket)
         host.process.kill()
         self.assertIsNone(host.read())
 
-    def test_gather_waits_for_both_sibling_terminals_on_failure(self):
+    def test_gather_keeps_failures_in_their_slots_and_waits_for_siblings(self):
         host = self.host()
         self.evaluate(
             host,
             3,
             """
-try:
-    await gather(demo.say('fail'), demo.say('park'))
-except RuntimeError:
-    print('caught')
+first, second = await gather(demo.say('fail'), demo.say('park'))
+print(type(first).__name__, first, second)
 """,
         )
         first, second = host.read(), host.read()
         host.send({"id": first["id"], "error": {"code": "tool", "message": "Failed."}})
-        cancel = host.read()
-        self.assertEqual(cancel["call"], second["id"])
-        self.assertTrue(host.frames.empty())
         host.timeout = 0.1
         with self.assertRaises(TimeoutError):
             host.next_frame()
         host.timeout = 4
-        host.send({"id": cancel["id"], "value": "accepted"})
-        host.send(
-            {
-                "id": second["id"],
-                "error": {"code": "cancelled", "message": "Cancelled."},
-            }
-        )
+        host.send({"id": second["id"], "value": "ok"})
         result, output = self.terminal(host, 3)
-        self.assertEqual(output, "caught\n", result)
+        self.assertEqual(output, "Fault Failed. ok\n", result)
+
+    def test_gather_reports_every_failure_in_argument_order(self):
+        host = self.host()
+        self.evaluate(
+            host,
+            3,
+            """
+first, second = await gather(demo.say('one'), demo.say('two'))
+print(type(first).__name__, first.code, type(second).__name__, second.code)
+""",
+        )
+        one, two = host.read(), host.read()
+        host.send({"id": two["id"], "error": {"code": "limit", "message": "Full."}})
+        host.send({"id": one["id"], "error": {"code": "tool", "message": "Failed."}})
+        result, output = self.terminal(host, 3)
+        self.assertEqual(result["status"], "ok", result)
+        self.assertEqual(output, "Fault tool Fault limit\n")
+
+    def test_interrupt_cancels_and_drains_every_gather_sibling(self):
+        host = self.host()
+        self.evaluate(
+            host,
+            3,
+            'saved = 1; print(await gather(demo.say("a"), demo.say("b")))',
+        )
+        first, second = host.read(), host.read()
+        host.send(dict(self.valid["interrupt"], eval=3))
+        self.assertEqual(host.read(), self.valid["interrupt reply"])
+        cancels = [host.read(), host.read()]
+        self.assertEqual(
+            {cancel["call"] for cancel in cancels}, {first["id"], second["id"]}
+        )
+        for cancel in cancels:
+            host.send({"id": cancel["id"], "value": "accepted"})
+        for call in (first, second):
+            host.send(
+                {
+                    "id": call["id"],
+                    "error": {"code": "cancelled", "message": "Cancelled."},
+                }
+            )
+        result, _ = self.terminal(host, 3)
+        self.assertEqual((result["status"], result["reusable"]), ("interrupted", True))
+        self.evaluate(host, 6, "print(saved)")
+        self.assertEqual(self.terminal(host, 6)[1], "1\n")
+
+    def test_gather_propagates_a_cancelled_sibling(self):
+        host = self.host()
+        self.evaluate(
+            host,
+            3,
+            """
+async def park():
+    try:
+        await asyncio.sleep(60)
+    except asyncio.CancelledError:
+        print('park stopped')
+        raise
+task = asyncio.ensure_future(park())
+await asyncio.sleep(0)
+task.cancel()
+try:
+    await gather(task, demo.say('x'))
+except asyncio.CancelledError:
+    print('stopped')
+""",
+        )
+        invoke = host.read()
+        host.send({"id": invoke["id"], "value": "x"})
+        result, output = self.terminal(host, 3)
+        self.assertEqual(output, "park stopped\nstopped\n", result)
+        self.assertEqual(result["status"], "ok", result)
 
     def test_direct_gateway_http_explains_session_tools(self):
         host = self.host()
