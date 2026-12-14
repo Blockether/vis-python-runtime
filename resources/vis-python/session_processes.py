@@ -5,6 +5,7 @@ import base64
 import io
 import os
 import math
+import session_display
 import subprocess
 import sys
 import time
@@ -626,8 +627,36 @@ class ShellTask:
     async def cancel(self):
         return await _host_async(OPERATION, **self._task.operation("cancel"))
 
+    def facts(self):
+        """Everything a printed task shows, read fresh so a print never lies."""
+        snapshot = self._task.snapshot
+        return {
+            "status": snapshot.get("status"),
+            "pid": self.pid,
+            "exit": self.returncode,
+            "duration_ms": snapshot.get("duration_ms") or snapshot.get("uptime_ms"),
+            "timed_out": snapshot.get("timed_out"),
+            "note": snapshot.get("note"),
+            "stdout": self.stdout,
+            "stderr": self.stderr,
+        }
+
     def __repr__(self):
-        return f"ShellTask(pid={self.pid}, returncode={self.returncode}, stdout={self.stdout!r}, stderr={self.stderr!r})"
+        # A task prints as its state and its output, not as its whole log.
+        return session_display.shell(self.facts())
+
+
+class Waited(tuple):
+    """(done, pending) that prints as one line per task, never their output."""
+
+    __slots__ = ()
+
+    def __repr__(self):
+        return session_display.shell_wait(
+            [task.facts() for task in self[0]], [task.facts() for task in self[1]]
+        )
+
+    __str__ = __repr__
 
 
 class Shell:
@@ -697,7 +726,7 @@ class Shell:
         for task in done:
             if task._check and task._result is not None:
                 task._result.check_returncode()
-        return done, pending
+        return Waited((done, pending))
 
 
 shell = Shell()

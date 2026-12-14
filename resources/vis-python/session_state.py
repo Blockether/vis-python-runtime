@@ -75,9 +75,12 @@ def encode(item, budget, depth=0):
                 for k, v in item.items()
             ],
         ]
-    if kind in (list, tuple, set, frozenset):
-        budget.charge(len(kind.__name__) + 8 + len(item))
-        return [kind.__name__, [encode(v, budget, depth + 1) for v in item]]
+    for plain in (list, tuple, set, frozenset):
+        if isinstance(item, plain):
+            # A list that prints as a summary holds data only, so a checkpoint
+            # keeps it as the plain list, tuple or set it is.
+            budget.charge(len(plain.__name__) + 8 + len(item))
+            return [plain.__name__, [encode(v, budget, depth + 1) for v in item]]
     raise ValueError("Not supported by the data codec.")
 
 

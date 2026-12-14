@@ -115,8 +115,10 @@ def result(tool, value):
     if isinstance(value, dict) and "__vis_page__" in value:
         return value["__vis_page__"]["text"]
     if tool == "session.apropos" and isinstance(value, dict):
-        return value.get("value", value)
-    return value
+        value = value.get("value", value)
+    # A session tool answers a summary too, so a page of members or attachments
+    # prints as rows and still reads as the list it is.
+    return session_display.result(tool, value)
 
 
 def stub(tool, revision, invoke, facts):

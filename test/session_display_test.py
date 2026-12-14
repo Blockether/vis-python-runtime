@@ -1,6 +1,7 @@
-"""One language tool result prints as a summary and reads as every field."""
+"""One tool result prints as a summary and reads as every field it holds."""
 
 import json
+import os
 import pickle
 import sys
 import unittest
@@ -11,6 +12,7 @@ sys.path.insert(0, str(ROOT / "resources/vis-python"))
 
 import session_bindings  # noqa: E402
 import session_display  # noqa: E402
+import session_processes  # noqa: E402
 import session_state  # noqa: E402
 
 PASSED = {
@@ -220,19 +222,305 @@ class PrintedTest(unittest.TestCase):
         self.assertEqual(dict(PASSED), json.loads(raw)["result"])
 
     def test_a_checkpoint_keeps_the_mapping(self):
-        class Budget:
-            maximum = 1 << 20
-
-            def visit(self, depth):
-                pass
-
-            def charge(self, size):
-                pass
-
         result = session_bindings.result("py.run_tests", dict(PASSED))
         encoded = session_state.encode(result, Budget())
         self.assertEqual("dict", encoded[0])
         self.assertEqual(PASSED, session_state.decode(encoded, Budget()))
+
+
+FIXTURE = os.environ.get("VIS_COMPACT_RESULTS")
+
+REPL_EVAL = {
+    "language": "python",
+    "id": "demo",
+    "value": "4950",
+    "output": "",
+    "error": "",
+    "repairs": [],
+    "duration_ms": 3,
+    "is_running": True,
+}
+
+REPL_SESSION = {
+    "language": "python",
+    "id": "demo",
+    "directory": ".venv",
+    "command": ["python"],
+    "is_running": True,
+    "detail": "",
+}
+
+ATTACHMENT = {
+    "id": "a1",
+    "filename": "demo.txt",
+    "size": 12,
+    "media_type": "text/plain",
+}
+
+
+class Budget:
+    """The state codec's counter, without a limit."""
+
+    maximum = 1 << 20
+
+    def visit(self, depth):
+        pass
+
+    def charge(self, size):
+        pass
+
+
+def shell_task(snapshot):
+    """A shell task over one snapshot, without a host."""
+
+    class Task:
+        def __init__(self):
+            self.snapshot = snapshot
+            self.pid = snapshot.get("pid")
+
+        def collect(self):
+            return ()
+
+        def needs_logs(self, stream):
+            return False
+
+    return session_processes.ShellTask(Task())
+
+
+class ToolSummaryTest(unittest.TestCase):
+    def test_a_block_value_prints_as_itself(self):
+        result = session_display.result("py.repl_eval", dict(REPL_EVAL))
+        self.assertEqual("4950", repr(result))
+        self.assertEqual("4950", result["value"])
+
+    def test_a_failed_block_shows_the_fault_first(self):
+        value = dict(REPL_EVAL, value="", error="NameError: no 'x'\n  line 3")
+        self.assertEqual(
+            ["✗ NameError: no 'x'", "    line 3"],
+            repr(session_display.result("py.repl_eval", value)).splitlines(),
+        )
+
+    def test_a_repair_is_named(self):
+        value = dict(REPL_EVAL, repairs=["missing closing parenthesis", "one more"])
+        self.assertEqual(
+            ["4950", "↳ repaired: missing closing parenthesis · one more"],
+            repr(session_display.result("py.repl_eval", value)).splitlines(),
+        )
+
+    def test_a_block_that_returned_nothing_says_it_finished(self):
+        value = dict(REPL_EVAL, value="", output="")
+        self.assertEqual(
+            "finished · 3ms", repr(session_display.result("py.repl_eval", value))
+        )
+
+    def test_a_repl_prints_its_state_and_where_it_runs(self):
+        for tool in ("py.repl_start", "py.repl_status", "py.repl_connect"):
+            with self.subTest(tool=tool):
+                result = session_display.result(tool, dict(REPL_SESSION))
+                self.assertEqual("python · demo · running · .venv", repr(result))
+        stopped = dict(REPL_SESSION, is_running=False, detail="stopped by user")
+        self.assertEqual(
+            "python · demo · stopped by user · .venv",
+            repr(session_display.result("py.repl_stop", stopped)),
+        )
+
+    def test_members_print_one_line_each(self):
+        value = [
+            {"session_id": "abc", "title": "Build", "state": "running"},
+            {"session_id": "a2", "title": "", "state": "completed"},
+        ]
+        self.assertEqual(
+            ["abc · running · Build", "a2 · completed"],
+            repr(session_bindings.result("council.members", value)).splitlines(),
+        )
+
+    def test_a_record_shows_status_budget_and_answer(self):
+        value = [
+            {
+                "session_id": "a1",
+                "status": "completed",
+                "iterations_used": 42,
+                "iteration_budget": 100,
+                "result": "Implemented compact prints.",
+                "answer": "Done.",
+                "error": None,
+            },
+            {"session_id": "a2", "status": "failed", "error": {"message": "boom"}},
+        ]
+        self.assertEqual(
+            [
+                "a1 · completed · 42/100 iterations",
+                "result: Implemented compact prints.",
+                "answer: Done.",
+                "a2 · failed",
+                "✗ boom",
+            ],
+            repr(session_display.result("council.record", value)).splitlines(),
+        )
+
+    def test_a_publication_names_its_message_and_targets(self):
+        value = {
+            "entry_id": 124,
+            "thread_id": 7,
+            "title": "Compact prints",
+            "ping": ["a1", "a2", "a3"],
+            "reply_required": True,
+            "tasks": [],
+        }
+        result = session_display.result("council.publish", value)
+        self.assertEqual(
+            ["published #124 · thread 7 · pinged 3 · reply required", "Compact prints"],
+            repr(result).splitlines(),
+        )
+
+    def test_a_task_wait_says_what_ended_and_what_runs(self):
+        value = {
+            "done": [0, 1],
+            "pending": [2],
+            "outcomes": [
+                {"state": "done", "value": 42},
+                {"state": "failed", "message": "boom"},
+            ],
+        }
+        self.assertEqual(
+            ["2 done · 1 running", "#0 done · 42", "#1 failed · boom", "#2 running"],
+            repr(session_bindings.result("session.task_wait", value)).splitlines(),
+        )
+
+    def test_an_attachment_names_its_id_name_and_size(self):
+        value = [dict(ATTACHMENT), dict(ATTACHMENT, id="a2", filename="b.bin", size=2048)]
+        self.assertEqual(
+            ["a1 · demo.txt · 12 B", "a2 · b.bin · 2 KB"],
+            repr(session_display.result("list_attachments", value)).splitlines(),
+        )
+        self.assertEqual(
+            "a1 · demo.txt · text/plain · 12 B",
+            repr(session_display.result("get_attachment", dict(ATTACHMENT))),
+        )
+
+    def test_a_long_answer_keeps_the_head_and_names_the_rest(self):
+        rows = [dict(ATTACHMENT, id=f"a{n}", filename=f"f{n}.txt") for n in range(30)]
+        lines = repr(session_display.result("list_attachments", rows)).splitlines()
+        self.assertEqual(session_display.MAX_LINES, len(lines))
+        self.assertEqual('… 11 more in result["attachments"]', lines[-1])
+
+    def test_a_long_line_is_cut(self):
+        rows = [dict(ATTACHMENT, filename="d" * 400)]
+        lines = repr(session_display.result("list_attachments", rows)).splitlines()
+        self.assertEqual(session_display.MAX_LINE, len(lines[0]))
+
+    def test_a_print_follows_the_value_it_holds(self):
+        result = session_bindings.result("py.run_tests", dict(PASSED))
+        self.assertEqual("128 passed · 1.84s", repr(result))
+        result["passed"] = 999
+        self.assertEqual("999 passed · 1.84s", repr(result))
+
+    def test_an_unknown_shape_answers_its_value_untouched(self):
+        value = {"path": "src/a.py", "is_clean": True}
+        self.assertIs(value, session_display.result("council.members", value))
+        self.assertIs(value, session_display.result("py.repl_status", value))
+        rows = ["not", "a", "row"]
+        self.assertIs(rows, session_display.result("council.members", rows))
+
+    def test_a_summary_list_stays_the_list_it_is(self):
+        value = [dict(ATTACHMENT)]
+        rows = session_display.result("list_attachments", value)
+        self.assertEqual("a1", rows[0]["id"])
+        self.assertEqual(value, list(rows))
+        self.assertEqual(value, json.loads(json.dumps(rows)))
+        self.assertEqual(value, pickle.loads(pickle.dumps(rows)))
+        encoded = session_state.encode(rows, Budget())
+        self.assertEqual("list", encoded[0])
+        self.assertEqual(value, session_state.decode(encoded, Budget()))
+
+
+class ShellSummaryTest(unittest.TestCase):
+    def test_a_finished_command_prints_its_state_and_output(self):
+        task = shell_task(
+            {
+                "status": "exited",
+                "exit": 0,
+                "pid": 4821,
+                "duration_ms": 342,
+                "stdout": "hello\nworld\n",
+                "stderr": "",
+            }
+        )
+        self.assertEqual(["✓ exit 0 · 342ms", "hello", "world"], repr(task).splitlines())
+        self.assertEqual(0, task.returncode)
+
+    def test_a_failed_command_shows_the_reason_first(self):
+        task = shell_task(
+            {
+                "status": "exited",
+                "exit": 101,
+                "pid": 4821,
+                "duration_ms": 842,
+                "stdout": "compiling\n",
+                "stderr": "error[E0308]: mismatched types\n",
+            }
+        )
+        self.assertEqual(
+            ["✗ exit 101 · 842ms", "error[E0308]: mismatched types", "compiling"],
+            repr(task).splitlines(),
+        )
+
+    def test_a_running_command_names_its_pid_and_time(self):
+        task = shell_task(
+            {"status": "running", "pid": 4821, "uptime_ms": 1240, "stdout": ""}
+        )
+        self.assertEqual("⟳ running · pid 4821 · 1.24s", repr(task))
+
+    def test_a_timed_out_command_says_so(self):
+        task = shell_task(
+            {
+                "status": "stopped",
+                "exit": -9,
+                "pid": 7,
+                "duration_ms": 1500,
+                "timed_out": True,
+                "note": "killed after 1s",
+            }
+        )
+        self.assertEqual("✗ timed out · 1.50s · killed after 1s", repr(task))
+
+    def test_a_long_output_names_the_lines_it_left_out(self):
+        task = shell_task(
+            {
+                "status": "exited",
+                "exit": 0,
+                "pid": 1,
+                "duration_ms": 10,
+                "stdout": "\n".join(str(n) for n in range(40)),
+            }
+        )
+        lines = repr(task).splitlines()
+        self.assertEqual(session_display.MAX_LINES, len(lines))
+        self.assertEqual("… 22 more lines in .stdout", lines[-1])
+
+    def test_a_wait_counts_the_tasks_and_still_unpacks(self):
+        done = [shell_task({"status": "exited", "exit": 0, "pid": 1, "duration_ms": 1240})]
+        pending = [shell_task({"status": "running", "pid": 2, "uptime_ms": 900})]
+        waited = session_processes.Waited((done, pending))
+        self.assertEqual(
+            ["1 done · 1 running", "✓ exit 0 · 1.24s", "⟳ running · pid 2 · 900ms"],
+            repr(waited).splitlines(),
+        )
+        first, second = waited
+        self.assertEqual((done, pending), (first, second))
+        self.assertIsInstance(waited, tuple)
+
+
+class SharedFixtureTest(unittest.TestCase):
+    """The compact cases every runtime answers, when a checkout supplies them."""
+
+    @unittest.skipUnless(FIXTURE, "VIS_COMPACT_RESULTS is not set")
+    def test_every_shared_case_prints_as_pinned(self):
+        cases = json.loads(Path(FIXTURE).read_text(encoding="utf-8"))
+        for case in cases:
+            with self.subTest(tool=case["tool"]):
+                printed = session_bindings.result(case["tool"], case["value"])
+                self.assertEqual(case["text"], repr(printed))
 
 
 if __name__ == "__main__":

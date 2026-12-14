@@ -1,11 +1,14 @@
-"""The summary a language tool result prints as.
+"""The summary a tool result prints as.
 
-A language tool answers a large mapping: counters, every finding, and the tail
-of the runner's own log. Printed, that mapping spends a page of the model's
-context on two facts. The four Python tools therefore answer a mapping that
-PRINTS as a few lines. The mapping itself is untouched: `print` reads the
-summary, while keys, `json.dumps`, comparison and iteration still see every
-field, so code must be written against the fields and not against a print.
+A tool answers a large mapping or a long list: counters, every field, every row,
+and the tail of the runner's own log. Printed, that spends a page of the
+model's context on a few facts. A result therefore PRINTS as a few lines. The
+value itself is untouched: `print` reads the summary, while keys,
+`json.dumps`, comparison, iteration and a checkpoint still see every field, so
+code must be written against the fields and not against a print.
+
+The summary is built when the value prints, not when the tool answers, so a
+result that changes later prints what it holds now.
 """
 
 SEPARATOR = " · "
@@ -16,32 +19,94 @@ MAX_LINE = 200
 class Printed(dict):
     # ONE tool result whose printed form is its summary. It IS the whole mapping,
     # so `r["passed"]`, `json.dumps(r)` and `r == {...}` behave as before; only a
-    # print reads differently. A copy or a checkpoint keeps the mapping, and the
-    # summary with it, because the value rebuilds from the same two parts.
-    __slots__ = ("_text",)
+    # print reads differently. The tool, not the text, is kept, so a print sees
+    # the fields as they are then; a copy, a pickle and a checkpoint rebuild it
+    # from the same two parts.
+    __slots__ = ("_tool",)
 
-    def __init__(self, mapping, text):
+    def __init__(self, mapping, tool):
         super().__init__(mapping)
-        self._text = text
+        self._tool = tool
 
     def __repr__(self):
-        return self._text
+        return summary(self, self._tool)
 
     __str__ = __repr__
 
     def __reduce__(self):
-        return Printed, (dict(self), self._text)
+        return Printed, (dict(self), self._tool)
+
+
+class Rows(list):
+    # ONE tool result that is a list of rows and prints as one line per row. It
+    # IS the whole list, so indexing, iteration, `json.dumps` and comparison
+    # behave as before; only a print reads differently.
+    __slots__ = ("_tool",)
+
+    def __init__(self, rows, tool):
+        super().__init__(rows)
+        self._tool = tool
+
+    def __repr__(self):
+        return summary(self, self._tool)
+
+    __str__ = __repr__
+
+    def __reduce__(self):
+        return Rows, (list(self), self._tool)
+
+
+def summary(value, tool):
+    """The text one result prints as, or the ordinary repr when nothing fits."""
+    text = render(tool, value)
+    if text is not None:
+        return text
+    return dict.__repr__(value) if isinstance(value, dict) else list.__repr__(value)
+
+
+def name(tool):
+    """The renderer name of a tool ID: its last dotted segment, past `session.`."""
+    tool = tool.lower()
+    if tool.startswith("session."):
+        tool = tool[len("session.") :]
+    return tool.rsplit(".", 1)[-1]
+
+
+def render(tool, value):
+    """The summary text for one value of `tool`, or None when nothing fits.
+
+    A print never raises: a value whose shape a renderer does not expect prints
+    as the ordinary repr it had before the summary existed.
+    """
+    renderer = RENDERERS.get(name(tool))
+    if renderer is None:
+        return None
+    try:
+        text = renderer(value)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return None
+    return None if text is None else clipped(text)
+
+
+def clipped(text):
+    """Hold a summary to the line and column budget; the head always survives."""
+    lines = text.splitlines()
+    kept = [
+        line if len(line) <= MAX_LINE else line[: MAX_LINE - 1] + "…"
+        for line in lines[:MAX_LINES]
+    ]
+    if len(lines) > MAX_LINES:
+        kept.append(f"… {len(lines) - MAX_LINES} more lines")
+    return "\n".join(kept)
 
 
 def result(tool, value):
-    """`value` with a printed summary when `tool` is a language tool."""
-    if not isinstance(value, dict) or isinstance(value, Printed):
+    """`value` with a printed summary when a renderer knows `tool`."""
+    if isinstance(value, (Printed, Rows)) or not isinstance(value, (dict, list)):
         return value
-    render = RENDERERS.get(tool.rsplit(".", 1)[-1])
-    if render is None:
+    if render(tool, value) is None:
         return value
-    text = render(value)
-    return value if text is None else Printed(value, text)
+    return Printed(value, tool) if isinstance(value, dict) else Rows(value, tool)
 
 
 def count(value):
@@ -260,9 +325,291 @@ def formatted(value):
     return "\n".join(lines)
 
 
+def rows_of(value):
+    """The mappings of a list answer; anything else is no row at all."""
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def line_of(*parts):
+    return SEPARATOR.join(part for part in parts if part)
+
+
+def shown(value):
+    """One line for a plain value, so a summary can name it without a dump."""
+    return one_line(value) if isinstance(value, str) else one_line(repr(value))
+
+
+def listing(found, field):
+    """A list answer: one line per row, the tail named."""
+    lines = [line for line in found if line]
+    if not lines:
+        return None
+    room = MAX_LINES - 1
+    if len(lines) > room:
+        lines = lines[:room] + [f'… {len(lines) - room} more in result["{field}"]']
+    return "\n".join(lines)
+
+
+def size(value):
+    total = count(value)
+    if total is None:
+        return ""
+    for unit, scale in (("GB", 1 << 30), ("MB", 1 << 20), ("KB", 1 << 10)):
+        if total >= scale:
+            whole, rest = divmod(total, scale)
+            return f"{whole} {unit}" if not rest else f"{total / scale:.1f} {unit}"
+    return f"{total} B"
+
+
+def resource(value):
+    """One search hit: its name and what it is."""
+    body = one_line(value.get("body")) or text_of(value.get("kind"))
+    return line_of(text_of(value.get("name")), body)
+
+
+def apropos(value):
+    return listing([resource(row) for row in rows_of(value)], "resources")
+
+
+def member(value):
+    return line_of(
+        text_of(value.get("session_id")),
+        text_of(value.get("state")),
+        text_of(value.get("title")),
+    )
+
+
+def members(value):
+    return listing([member(row) for row in rows_of(value)], "members")
+
+
+def reason(value):
+    """A fault is a mapping of its own; its message is what a summary shows."""
+    return one_line(value) or one_line(value.get("message") if isinstance(value, dict) else "")
+
+
+def record_lines(value):
+    spent = ""
+    used, budget = count(value.get("iterations_used")), count(value.get("iteration_budget"))
+    if used is not None and budget:
+        spent = f"{used}/{budget} iterations"
+    head = line_of(text_of(value.get("session_id")), text_of(value.get("status")), spent)
+    lines = [head] if head else []
+    for key in ("result", "answer"):
+        text = one_line(value.get(key))
+        if text:
+            lines.append(f"{key}: {text}")
+    question = one_line(value.get("question"))
+    if question:
+        lines.append(f"? {question}")
+    for key, mark in (("error", "✗"), ("warning", "!")):
+        text = reason(value.get(key))
+        if text:
+            lines.append(f"{mark} {text}")
+    return lines
+
+
+def records(value):
+    return listing([line for row in rows_of(value) for line in record_lines(row)], "records")
+
+
+def published(value):
+    entry = count(value.get("entry_id"))
+    if entry is None:
+        return None
+    ping = value.get("ping")
+    targets = len(ping) if isinstance(ping, list) else 0
+    tasks = value.get("tasks")
+    lines = [
+        line_of(
+            f"published #{entry}",
+            f"thread {count(value.get('thread_id'))}" if count(value.get("thread_id")) else "",
+            "pinged all"
+            if ping == "all"
+            else (f"pinged {targets}" if targets else ""),
+            "reply required" if value.get("reply_required") is True else "",
+            noun(len(tasks), "task", "tasks") if isinstance(tasks, list) and tasks else "",
+        )
+    ]
+    title = one_line(value.get("title"))
+    if title:
+        lines.append(title)
+    return "\n".join(lines)
+
+
+def task_line(index, outcome):
+    state = text_of(outcome.get("state")) or "done"
+    held = outcome.get("value")
+    detail = one_line(outcome.get("message")) or (
+        shown(held) if held is not None else ""
+    )
+    return line_of(f"#{index} {state}", detail)
+
+
+def waited(value):
+    """The answer of a task wait: what ended, and what still runs."""
+    done = value.get("done")
+    if not isinstance(done, list):
+        return None
+    pending = [index for index in value.get("pending") or [] if not isinstance(index, bool)]
+    lines = [
+        line_of(
+            noun(len(done), "done", "done"),
+            noun(len(pending), "running", "running"),
+        )
+    ]
+    lines.extend(
+        task_line(index, outcome)
+        for index, outcome in zip(done, rows_of(value.get("outcomes")))
+    )
+    lines.extend(f"#{index} running" for index in pending)
+    if len(lines) > MAX_LINES:
+        gone = len(lines) - MAX_LINES
+        lines = lines[:MAX_LINES] + [f"… {gone} more tasks"]
+    return "\n".join(lines)
+
+
+def attachment(value, media):
+    """One stored attachment: what it is called and how big it is."""
+    parts = [text_of(value.get("id")), text_of(value.get("filename"))]
+    if media:
+        parts.append(text_of(value.get("media_type")))
+    return line_of(*parts, size(value.get("size")))
+
+
+def stored(value):
+    """The attachments of a session, one line each."""
+    return listing(
+        [
+            attachment(row, False)
+            for row in rows_of(value)
+            if text_of(row.get("id")) or text_of(row.get("filename"))
+        ],
+        "attachments",
+    )
+
+
+def one_attachment(value):
+    if not isinstance(value, dict) or not (
+        text_of(value.get("id")) or text_of(value.get("filename"))
+    ):
+        return None
+    return attachment(value, True)
+
+
+def repl_eval(value):
+    """What a block answered: the fault, else the value, else the output."""
+    lines = []
+    error = text_of(value.get("error")).strip()
+    if error:
+        head, *rest = error.splitlines()
+        lines.append("✗ " + head.strip())
+        lines.extend("  " + line.rstrip() for line in rest if line.strip())
+        lines = bounded(lines, "error")
+    for key in ("value", "output"):
+        text = text_of(value.get(key)).strip("\n")
+        if text:
+            lines.extend(bounded(text.splitlines(), key))
+    repairs = value.get("repairs")
+    if isinstance(repairs, list) and repairs:
+        lines.append(
+            "↳ repaired: " + SEPARATOR.join(one_line(item) for item in repairs if one_line(item))
+        )
+    if lines:
+        return "\n".join(lines)
+    return line_of("finished", duration(value.get("duration_ms"))) or "finished"
+
+
+def repl_session(value):
+    """A running or stopped repl: its language, its id and where it runs."""
+    if not text_of(value.get("id")):
+        return None
+    state = text_of(value.get("detail")) or (
+        "running" if value.get("is_running") is True else "stopped"
+    )
+    head = line_of(
+        text_of(value.get("language")),
+        text_of(value.get("id")),
+        state,
+        text_of(value.get("directory")),
+    )
+    return head or None
+
+
+def shell_head(facts):
+    """One line for a shell task: how it ended, or that it still runs."""
+    state = text_of(facts.get("status"))
+    code = facts.get("exit")
+    clock = duration(facts.get("duration_ms"))
+    note = one_line(facts.get("note"))
+    if facts.get("timed_out") is True:
+        return line_of("✗ timed out", clock, note)
+    if state == "failed":
+        return line_of("✗ failed", note, clock)
+    if state == "stopped":
+        return line_of("✗ stopped", clock, note)
+    if isinstance(code, int):
+        return line_of("✓ exit 0" if code == 0 else f"✗ exit {code}", clock)
+    pid = count(facts.get("pid"))
+    return line_of("⟳ running", f"pid {pid}" if pid else "", note, clock)
+
+
+def stream(text, field, room):
+    """The lines of one stream of output, its tail named."""
+    lines = text_of(text).splitlines()
+    if len(lines) <= room:
+        return lines
+    return lines[:room] + [f"… {len(lines) - room} more lines in {field}"]
+
+
+def shell(facts):
+    """One shell task: its state first, then the output that matters first.
+
+    A failing task shows stderr before stdout, so the reason it failed is the
+    line that survives when the budget cuts the rest.
+    """
+    head = shell_head(facts)
+    first, second = (
+        ("stderr", "stdout") if head.startswith("✗") else ("stdout", "stderr")
+    )
+    lines = [head]
+    for key in (first, second):
+        lines.extend(stream(facts.get(key), f".{key}", MAX_LINES - 2))
+    return clipped("\n".join(lines))
+
+
+def shell_wait(done, pending):
+    """Several shell tasks: how many ended, and one line each, without output."""
+    lines = [
+        line_of(
+            noun(len(done), "done", "done"),
+            noun(len(pending), "running", "running"),
+        )
+    ]
+    lines.extend(shell_head(facts) for facts in list(done) + list(pending))
+    if len(lines) > MAX_LINES:
+        gone = len(lines) - MAX_LINES
+        lines = lines[:MAX_LINES] + [f"… {gone} more tasks"]
+    return "\n".join(lines)
+
+
 RENDERERS = {
     "run_tests": tests,
     "lint_code": lint,
     "check_syntax": syntax,
     "format_code": formatted,
+    "repl_eval": repl_eval,
+    "repl_start": repl_session,
+    "repl_status": repl_session,
+    "repl_connect": repl_session,
+    "repl_stop": repl_session,
+    "apropos": apropos,
+    "members": members,
+    "record": records,
+    "publish": published,
+    "task_wait": waited,
+    "list_attachments": stored,
+    "attachments": stored,
+    "get_attachment": one_attachment,
+    "attachment": one_attachment,
 }
