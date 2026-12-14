@@ -7,6 +7,7 @@ import keyword
 import unicodedata
 from types import SimpleNamespace
 
+import session_display
 import session_processes as processes
 from session_contract import PARAM_KINDS
 
@@ -107,7 +108,9 @@ def checked(value):
 
 def result(tool, value):
     if not tool.startswith("session."):
-        return value
+        # A language tool answers a mapping that prints as a summary and reads
+        # as every field; every other tool answers its value untouched.
+        return session_display.result(tool, value)
     value = checked(value)
     if isinstance(value, dict) and "__vis_page__" in value:
         return value["__vis_page__"]["text"]

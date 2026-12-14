@@ -157,12 +157,14 @@ def invoke_args(args, limits):
             raise ValueError(f"arguments exceed the {maximum} byte JSON limit")
 
     def normalize(value, levels):
-        # Bound the copy even for repeated references to the same container.
+        # Bound the copy even for repeated references to the same container. A
+        # mapping that prints as a summary is still a mapping, so a tool result
+        # handed back as an argument crosses like any other one.
         charge(1)
-        if type(value) in (dict, list, tuple):
+        if isinstance(value, (dict, list, tuple)):
             if levels <= 0:
                 raise ValueError(f"JSON nesting exceeds {limits['depth'] - 1} levels")
-            if type(value) is dict:
+            if isinstance(value, dict):
                 result = {}
                 for key, item in value.items():
                     if type(key) is not str:

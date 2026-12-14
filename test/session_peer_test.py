@@ -584,6 +584,7 @@ sys.addaudithook(deny_socket)
                     "session_peer.py",
                     "session_bindings.py",
                     "session_contract.py",
+                    "session_display.py",
                     "session_eval.py",
                     "session_platform.py",
                     "session_policy.py",

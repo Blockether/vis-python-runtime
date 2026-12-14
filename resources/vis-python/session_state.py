@@ -64,7 +64,9 @@ def encode(item, budget, depth=0):
     if kind is bytes and len(item) <= budget.maximum * 3 // 4:
         budget.charge(12 + (len(item) + 2) // 3 * 4)
         return ["bytes", base64.b64encode(item).decode("ascii")]
-    if kind is dict:
+    if isinstance(item, dict):
+        # A mapping that prints as a summary holds data only, so a checkpoint
+        # keeps it as the mapping it is.
         budget.charge(11 + len(item) * 4)
         return [
             "dict",
