@@ -210,7 +210,9 @@ def build(tools, revision, invoke, existing):
         facts["names"].append(key)
         facts["docs"][key] = processes.shell.__call__.__doc__
         facts["sigs"][key] = str(inspect.signature(processes.shell))
-        facts["names"].append(key + ".wait")
-        facts["docs"][key + ".wait"] = processes.shell.wait.__doc__
-        facts["sigs"][key + ".wait"] = str(inspect.signature(processes.shell.wait))
+        for member in ("wait", "list", "get", "remove"):
+            fn = getattr(processes.shell, member)
+            facts["names"].append(f"{key}.{member}")
+            facts["docs"][f"{key}.{member}"] = fn.__doc__
+            facts["sigs"][f"{key}.{member}"] = str(inspect.signature(fn))
     return roots

@@ -113,7 +113,9 @@ def _write_sink(sink, data, inherited):
 
 class _ShellTask:
     def __init__(self, started, stdout, stderr):
-        self.handle = {"id": started["id"], "token": started["token"]}
+        self.handle = {"id": started["id"]}
+        if started.get("token"):
+            self.handle["token"] = started["token"]
         self.snapshot = started.get("snapshot") or {}
         self.pid = None
         self.returncode = None
@@ -539,6 +541,13 @@ async def create_shell(
     return await _create_async(cmd, stdin, stdout, stderr, limit, shell=True, **kwargs)
 
 
+def _task_id(value):
+    """Refuse anything but one exact shell task ID."""
+    if type(value) is not str or not value.strip():
+        raise ValueError("Use the exact shell task ID from the session context.")
+    return value
+
+
 def _duration(seconds):
     if seconds is not None and (not math.isfinite(seconds) or seconds < 0):
         raise ValueError("Wait must be nonnegative and finite, or None")
@@ -727,6 +736,31 @@ class Shell:
             if task._check and task._result is not None:
                 task._result.check_returncode()
         return Waited((done, pending))
+
+    async def list(self):
+        """List the IDs of the shell tasks this session still holds."""
+        rows = await _host_async(OPERATION, operation="list", options={})
+        if type(rows) is not list or not all(type(row) is str for row in rows):
+            raise ValueError("The shell service must list the exact task IDs.")
+        return rows
+
+    async def get(self, id):
+        """Return the task for an ID without waiting for it."""
+        started = await _host_async(
+            OPERATION, operation="get", options={"id": _task_id(id)}
+        )
+        if type(started) is not dict or "id" not in started:
+            raise ValueError("The shell service returned no task for that ID.")
+        return ShellTask(_ShellTask(started, None, None))
+
+    async def remove(self, id):
+        """Remove a stopped task and its log. True means it is gone."""
+        removed = await _host_async(
+            OPERATION, operation="remove", options={"id": _task_id(id)}
+        )
+        if type(removed) is not bool:
+            raise ValueError("The shell service must answer a boolean for remove.")
+        return removed
 
 
 shell = Shell()
