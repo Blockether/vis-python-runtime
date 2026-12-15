@@ -1,6 +1,6 @@
 # vis sandbox MCP shim: one name for each MCP server.
 #
-# The host gives each server a `python_name` in `session["env"]["mcp"]["servers"]`:
+# The host gives each server a `python_name` in `ctx["session"]["env"]["mcp"]["servers"]`:
 # its name in lower-case snake form, with the prefix `mcp_` when Python or Vis has
 # that name. Before each block this shim binds that name to a handle, so a block
 # says `await linear.save_issue(title="...")`. There is no `mcp` name. The handles
@@ -255,7 +255,7 @@ def __vis_install_mcp__():
     docs["mcp"] = (
         "Each MCP server is a name of the sandbox, and each tool of the server is a "
         "function of that name. The name is the `python_name` of the server in "
-        '`session["env"]["mcp"]["servers"]`: the server name in lower case, with `_` '
+        '`ctx["session"]["env"]["mcp"]["servers"]`: the server name in lower case, with `_` '
         "for each other character. So `await figma_dev.get_code(node=...)` calls the "
         "tool `get-code` of the server `figma-dev`. A tool takes keyword arguments, "
         "or one dict. The answer is {server, tool, content, is_error}, and the text "
