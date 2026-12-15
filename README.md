@@ -23,6 +23,29 @@ python build-package.py macos-arm64 target/session-package
 Use your build platform in place of `macos-arm64`. On Unix the session peer
 runs directly in the interpreter that Vis selects.
 
+## Session context and shell tasks
+
+The gateway validates the context before configure. Python binds the full
+snapshot as `ctx`. Each `ctx["access"]["filesystem"][id]` grants `read-only`
+or `read-write` access to `ctx["filesystem"][id]["path"]`. Listing a root or
+setting the working directory grants no access. Each configure replaces the
+previous grants. Malformed capabilities leave the previous context and
+permissions intact.
+
+When the shell is enabled, `await bash.list()` returns task IDs. Use the
+bound shell name for your platform. All four options are keyword-only.
+
+```python
+running = await bash.list(status="running")
+finished = await bash.list(summary=True, status="finished", limit=10, offset=10)
+```
+
+With `summary=True`, each dictionary contains `id`, `status`, `started_at` and
+`exit`. The host validates the options, filters by `status` (`"running"` or
+`"finished"`), skips `offset` matches (a nonnegative integer), then returns at
+most `limit` results (a positive integer). The example skips the first ten
+finished tasks and returns summaries for the next ten.
+
 See the [Python SDK](sdk/README.md) to write extensions or use the Vis API.
 Run `scripts/check-tla` to check the [TLA+ models](resources/tla/).
 

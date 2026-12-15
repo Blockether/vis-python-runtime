@@ -737,11 +737,26 @@ class Shell:
                 task._result.check_returncode()
         return Waited((done, pending))
 
-    async def list(self):
-        """List the IDs of the shell tasks this session still holds."""
-        rows = await _host_async(OPERATION, operation="list", options={})
-        if type(rows) is not list or not all(type(row) is str for row in rows):
-            raise ValueError("The shell service must list the exact task IDs.")
+    async def list(self, *, summary=False, status=None, limit=None, offset=None):
+        """List task IDs or, with summary=True, dicts with id, status, started_at and exit.
+
+        The host filters by status ("running" or "finished"), skips offset tasks
+        (a nonnegative integer), then applies limit (a positive integer).
+        """
+        options = {}
+        if summary is not False:
+            options["summary"] = summary
+        if status is not None:
+            options["status"] = status
+        if limit is not None:
+            options["limit"] = limit
+        if offset is not None:
+            options["offset"] = offset
+        rows = await _host_async(OPERATION, operation="list", options=options)
+        expected = dict if summary is True else str
+        if type(rows) is not list or not all(type(row) is expected for row in rows):
+            kind = "summary objects" if summary is True else "exact task IDs"
+            raise ValueError(f"The shell service must list {kind}.")
         return rows
 
     async def get(self, id):

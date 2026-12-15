@@ -319,8 +319,11 @@ print(*result)
         self.assertIn("`print(inspect.signature(helper))`", prompts["core"])
         self.assertIn('ctx["filesystem"]', prompts["core"])
         self.assertIn("{{shell}}.get(id)", prompts["capabilities"])
-        self.assertIn('ctx["filesystem"]', prompts["core"])
-        self.assertIn("{{shell}}.get(id)", prompts["capabilities"])
+        self.assertIn('Path("~/file").expanduser()', prompts["core"])
+        self.assertIn(
+            "{{shell}}.list(summary=True, status='running', limit=10, offset=0)",
+            prompts["capabilities"],
+        )
         self.assertIn("await {{shell}}(", prompts["capabilities"])
         self.assertIn("prefer", prompts["capabilities"].lower())
 
@@ -351,147 +354,117 @@ print(*result)
         }
 
     def test_session_context_grants_the_named_roots(self):
-        nl = chr(10)
         host = self.host()
-        root, roots = self.named_roots()
-        roots["project"]["source"] = "project"
-        roots["library"]["description"] = "Library"
-        context = self.context(roots, {"project": "read-write", "library": "read-only"})
+        _, roots = self.named_roots()
+        roots["library"]["metadata"] = {"label": "Library"}
+        context = self.context(
+            roots,
+            {"project": "read-write", "library": "read-only"},
+            extra_domain={"facts": [1, None]},
+        )
         host.send(dict(self.valid["configure"], id=3, revision=2, context=context))
         self.assertEqual(host.read(), {"id": 3, "value": {}})
-        project, library, other = (root / name for name in roots)
-        self.evaluate(
-            host,
-            4,
-            nl.join(
-                [
-                    'print(ctx["session"]["root"])',
-                    'print(ctx["access"]["filesystem"])',
-                    'print(ctx["filesystem"]["library"]["description"])',
-                    'print(sorted(ctx["filesystem"]))',
-                ]
-            ),
-            revision=2,
-        )
+        self.evaluate(host, 4, "print(json.dumps(ctx))", revision=2)
+        self.assertEqual(json.loads(self.terminal(host, 4)[1]), context)
+        probe = """
+def probe(name):
+    path = Path(ctx["filesystem"][name]["path"], "note.txt")
+    try:
+        print(path.read_text())
+        path.write_text("updated")
+        print(path.read_text())
+    except PermissionError:
+        print("refused")
+for name in ("project", "library", "other"):
+    probe(name)
+"""
+        self.evaluate(host, 5, probe, revision=2)
         self.assertEqual(
-            self.terminal(host, 4)[1],
-            nl.join(
-                [
-                    "project",
-                    "{'project': 'read-write', 'library': 'read-only'}",
-                    "Library",
-                    "['library', 'other', 'project']",
-                ]
-            )
-            + nl,
+            self.terminal(host, 5)[1], "read me\nupdated\nread me\nrefused\nrefused\n"
         )
-        self.evaluate(
-            host,
-            5,
-            nl.join(
-                [
-                    f"Path({str(project)!r}, 'note.txt').write_text('kept')",
-                    f"print(Path({str(project)!r}, 'note.txt').read_text())",
-                    f"print(Path({str(library)!r}, 'note.txt').read_text())",
-                ]
-            ),
-            revision=2,
+        revoked = self.context(roots, {"project": "read-only"})
+        host.send(dict(self.valid["configure"], id=6, revision=3, context=revoked))
+        self.assertEqual(host.read(), {"id": 6, "value": {}})
+        self.evaluate(host, 7, probe, revision=3)
+        self.assertEqual(
+            self.terminal(host, 7)[1], "updated\nrefused\nrefused\nrefused\n"
         )
-        self.assertEqual(self.terminal(host, 5)[1], nl.join(["kept", "read me"]) + nl)
 
-    def test_session_context_refuses_a_bad_context(self):
-        nl = chr(10)
-        root, roots = self.named_roots(("project",))
-        project = roots["project"]["path"]
-        good = self.context({"project": {"path": project}}, {"project": "read-only"})
+    def test_malformed_capabilities_preserve_context_and_grants(self):
+        host = self.host()
+        root, roots = self.named_roots()
+        good = self.context(roots, {"library": "read-only"})
+        host.send(dict(self.valid["configure"], id=3, revision=2, context=good))
+        self.assertEqual(host.read(), {"id": 3, "value": {}})
+        bad = self.context(roots, {"project": "read-write"})
         cases = {
-            "an unknown grant": {
-                **good,
-                "access": {"filesystem": {"missing": "read-only"}},
-            },
-            "an unknown mode": {
-                **good,
-                "access": {"filesystem": {"project": "read"}},
-            },
-            "a root that repeats its name": self.context(
-                {"project": {**roots["project"], "name": "project"}}, {}
+            "dangling grant": self.context(
+                roots, {"project": "read-write", "missing": "read-only"}
             ),
-            "a root that repeats its mode": self.context(
-                {"project": {**roots["project"], "mode": "read-only"}}, {}
-            ),
-            "an unknown root field": self.context(
-                {"project": {**roots["project"], "meta": 2}}, {}
-            ),
-            "an array for the grants": {**good, "access": {"filesystem": []}},
-            "a null filesystem": {**good, "filesystem": None},
-            "a blank root ID": self.context({" ": {"path": project}}, {}),
-            "a relative path": self.context({"lib": {"path": "lib"}}, {}),
-            "an empty path": self.context({"lib": {"path": ""}}, {}),
-            "a shared path": self.context(
-                {"lib": {"path": project}, "other": {"path": project}}, {}
-            ),
-            "a legacy session access": {
-                **good,
-                "session": {"id": "example", "access": {"filesystem": {}}},
-            },
-            "an unknown domain": {**good, "unexpected": {}},
-            "a session root without the project": {
-                **good,
-                "filesystem": {},
-                "access": {"filesystem": {}},
-            },
-            "an unknown source": self.context(
-                {"project": {**roots["project"], "source": "cache"}}, {}
-            ),
+            "unknown mode": self.context(roots, {"project": "read"}),
+            "non-string mode": self.context(roots, {"project": []}),
+            "invalid access": {**bad, "access": None},
+            "invalid grants": {**bad, "access": {"filesystem": []}},
+            "invalid filesystem": {**bad, "filesystem": None},
+            "blank ID": self.context({" ": roots["project"]}, {" ": "read-write"}),
+            "shared path": {**bad, "filesystem": {**roots, "other": roots["project"]}},
         }
-        refused = nl.join(
-            [
-                "try:",
-                f"    Path({project!r}, 'note.txt').read_text()",
-                "except PermissionError:",
-                "    print('refused')",
-            ]
-        )
-        for name, context in cases.items():
+        for row in (
+            None,
+            {},
+            {"path": 1},
+            {"path": "relative"},
+            {"path": str(root) + "\0"},
+        ):
+            cases[f"invalid root {row!r}"] = {**bad, "filesystem": {"project": row}}
+        probe = f"""
+print(json.dumps(ctx))
+print(Path({str(root / "library")!r}, "note.txt").read_text())
+try:
+    Path({str(root / "project")!r}, "note.txt").read_text()
+except PermissionError:
+    print("refused")
+"""
+        for i, (name, context) in enumerate(cases.items()):
             with self.subTest(name=name):
-                host = self.host()
+                request = 4 + 2 * i
                 host.send(
-                    dict(self.valid["configure"], id=3, revision=2, context=context)
+                    dict(
+                        self.valid["configure"], id=request, revision=3, context=context
+                    )
                 )
                 reply = host.read()
-                self.assertEqual(reply["id"], 3)
+                self.assertEqual(reply["id"], request)
                 self.assertEqual(reply["error"]["code"], "configure")
-                # A refused update grants nothing: the root stays unreadable.
-                self.evaluate(host, 4, refused, revision=1)
-                self.assertEqual(self.terminal(host, 4)[1], "refused" + nl)
+                self.evaluate(host, request + 1, probe, revision=2)
+                snapshot, *lines = self.terminal(host, request + 1)[1].splitlines()
+                self.assertEqual(json.loads(snapshot), good)
+                self.assertEqual(lines, ["read me", "refused"])
 
-    def test_context_without_filesystem_grants_nothing(self):
-        nl = chr(10)
+    def test_missing_grants_revoke_access_even_with_root_and_cwd(self):
         root, roots = self.named_roots()
         project = roots["project"]["path"]
-        probe = nl.join(
-            [
-                "try:",
-                f"    Path({project!r}, 'note.txt').read_text()",
-                "except PermissionError:",
-                "    print('refused')",
-                "else:",
-                "    print('granted')",
-            ]
-        )
-        for name, context in {
-            "session only": {"session": {"id": "example"}},
-            "empty": {},
-            "cwd only": {"cwd": "."},
-        }.items():
-            with self.subTest(name=name):
+        probe = f"print(Path({project!r}, 'note.txt').read_text())"
+        for context in (
+            {},
+            {"filesystem": roots, "cwd": project},
+            self.context(roots, {}),
+        ):
+            with self.subTest(context=context):
                 host = self.host()
-                host.send(
-                    dict(self.valid["configure"], id=3, revision=2, context=context)
-                )
+                good = self.context(roots, {"project": "read-only"})
+                host.send(dict(self.valid["configure"], id=3, revision=2, context=good))
                 self.assertEqual(host.read(), {"id": 3, "value": {}})
                 self.evaluate(host, 4, probe, revision=2)
-                self.assertEqual(self.terminal(host, 4)[1], "refused" + nl)
+                self.assertEqual(self.terminal(host, 4)[1], "read me\n")
+                host.send(
+                    dict(self.valid["configure"], id=5, revision=3, context=context)
+                )
+                self.assertEqual(host.read(), {"id": 5, "value": {}})
+                self.evaluate(host, 6, probe, revision=3)
+                self.assertIn(
+                    "PermissionError", str(self.terminal(host, 6)[0]["fault"])
+                )
 
     def test_shell_lists_gets_and_removes_by_id(self):
         nl = chr(10)
@@ -542,6 +515,51 @@ print(*result)
         self.assertEqual(
             output, nl.join(["['t7', 't9'] None page", "True"]) + nl, result
         )
+
+    def test_shell_list_forwards_options_and_preserves_summary_objects(self):
+        host = self.shell_host()
+        name = "powershell" if os.name == "nt" else "bash"
+        code = f"""
+print(json.dumps(await {name}.list(summary=True, status="running", limit=2, offset=3)))
+print(await {name}.list(status="finished", limit=1, offset=0))
+"""
+        self.evaluate(host, 5, code, revision=2)
+        summaries = [{"id": "t9", "status": "running", "started_at": 123, "exit": None}]
+        for options, rows in (
+            (
+                {"summary": True, "status": "running", "limit": 2, "offset": 3},
+                summaries,
+            ),
+            ({"status": "finished", "limit": 1, "offset": 0}, ["t7"]),
+        ):
+            listed = host.read()
+            self.assertEqual(listed["tool"], "session.shell_operation")
+            self.assertEqual(listed["args"], {"operation": "list", "options": options})
+            host.send({"id": listed["id"], "value": rows})
+        summary, ids = self.terminal(host, 5)[1].splitlines()
+        self.assertEqual(json.loads(summary), summaries)
+        self.assertEqual(ids, "['t7']")
+
+    def test_shell_list_leaves_option_validation_to_host(self):
+        host = self.shell_host()
+        name = "powershell" if os.name == "nt" else "bash"
+        options = {"status": "unknown", "limit": 0, "offset": -1}
+        self.evaluate(host, 5, f"await {name}.list(**{options!r})", revision=2)
+        listed = host.read()
+        self.assertEqual(listed["args"], {"operation": "list", "options": options})
+        error = {"code": "tool", "message": "Invalid list options."}
+        host.send({"id": listed["id"], "error": error})
+        result, _ = self.terminal(host, 5)
+        self.assertIn(error["message"], result["fault"]["message"])
+
+    def test_shell_list_rejects_ids_in_summary_mode(self):
+        host = self.shell_host()
+        name = "powershell" if os.name == "nt" else "bash"
+        self.evaluate(host, 5, f"await {name}.list(summary=True)", revision=2)
+        listed = host.read()
+        host.send({"id": listed["id"], "value": ["t7"]})
+        result, _ = self.terminal(host, 5)
+        self.assertIn("summary objects", result["fault"]["message"])
 
     def test_shell_refuses_a_service_that_answers_the_wrong_type(self):
         host = self.shell_host()
