@@ -85,7 +85,7 @@ jobs:
             # The full SDK suite also tests POSIX launchers, signals and permissions.
             sdk_tests=(sdk/tests/test_{client,async_client,contracts,extension_bindings,ui_builder_table}.py)
           fi
-          "$venv" -m pytest -q "${sdk_tests[@]}" test/package_prepare_test.py test/extension_handler_test.py test/session_display_test.py
+          "$venv" -m pytest -q "${sdk_tests[@]}" test/package_prepare_test.py test/extension_handler_test.py test/session_display_test.py test/session_policy_test.py
           if [[ "$RUNNER_OS" != Windows ]]; then
             "$venv" -m pytest -q test/session_peer_test.py
           fi

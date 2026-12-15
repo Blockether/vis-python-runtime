@@ -1,8 +1,11 @@
 """Best-effort guest diagnostics and limits. The OS jail enforces access."""
 
 import _thread
+import builtins
 import functools
+import io
 import os
+import pathlib
 import sys
 import threading
 
@@ -69,7 +72,111 @@ _WRITE = {
     "shutil.unpack_archive": (1,),
 }
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+_HOME_HEADS = ("~/", "~\\") if os.name == "nt" else ("~/",)
+# Calls on os and open that take a path a guest may write with a leading ~.
+_HOME_CALLS = {
+    "access": (0,),
+    "chdir": (0,),
+    "chmod": (0,),
+    "listdir": (0,),
+    "lstat": (0,),
+    "mkdir": (0,),
+    "open": (0,),
+    "readlink": (0,),
+    "remove": (0,),
+    "rename": (0, 1),
+    "replace": (0, 1),
+    "rmdir": (0,),
+    "scandir": (0,),
+    "stat": (0,),
+    "unlink": (0,),
+    "utime": (0,),
+}
+EXPANDS = "vis_grows_home"
+_DESCRIPTORS = ("/dev/fd/", "/dev/stdout", "/dev/stderr", "/proc/self/fd/")
+OUTPUT_ADVICE = (
+    "Write the output with print() or sys.stdout: this session hands the block "
+    "its output stream and does not let a block open the descriptor."
+)
+ROOTS_ADVICE = (
+    "Use a path inside a root this session may read or write, as the session "
+    "context lists it, or the bound host tool that owns that file."
+)
 _realpath = os.path.realpath
+
+
+def grows(path):
+    """Tell whether a path argument names a file with the home shorthand."""
+    if isinstance(path, (str, bytes)):
+        return path[:1] in ("~", b"~")
+    try:
+        return grows(os.fspath(path))
+    except TypeError:
+        return False
+
+
+def expand(path):
+    """Grow a leading ~ or ~/, so a guest path names the file the shell means."""
+    if isinstance(path, int):
+        return path
+    if isinstance(path, bytes):
+        return os.fsencode(expand(os.fsdecode(path)))
+    try:
+        text = os.fsdecode(path)
+    except TypeError:
+        return path
+    if text == "~" or text.startswith(_HOME_HEADS):
+        home = os.environ.get("HOME") or os.path.expanduser("~")
+        return (
+            home.rstrip("/" if os.name != "nt" else "/\\") + text[1:]
+            if len(text) > 1
+            else home
+        )
+    return text
+
+
+def expanding(func, indices):
+    """Wrap a call so the given path arguments grow their leading ~."""
+    if getattr(func, EXPANDS, False):
+        return func
+
+    @functools.wraps(func)
+    def call(*args, **kwargs):
+        if any(i < len(args) and grows(args[i]) for i in indices):
+            args = tuple(
+                expand(value) if i in indices else value for i, value in enumerate(args)
+            )
+        for key in ("file", "path", "src", "dst"):
+            if key in kwargs and grows(kwargs[key]):
+                kwargs[key] = expand(kwargs[key])
+        return func(*args, **kwargs)
+
+    setattr(call, EXPANDS, True)
+    return call
+
+
+def reached(cls, name):
+    """Wrap a pathlib method so a leading ~ in its own path names the home."""
+    method = getattr(cls, name)
+    if getattr(method, EXPANDS, False):
+        return method
+
+    @functools.wraps(method)
+    def call(self, *args, **kwargs):
+        if grows(self):
+            self = type(self)(expand(self))
+        return method(self, *args, **kwargs)
+
+    setattr(call, EXPANDS, True)
+    return call
+
+
+def advice(raw, canon):
+    """Say what to do instead of the refused path."""
+    for spelling in (raw, canon):
+        if any(head in spelling for head in _DESCRIPTORS):
+            return OUTPUT_ADVICE
+    return ROOTS_ADVICE
 
 
 def _roots(default, grants):
@@ -100,7 +207,8 @@ class Policy:
         if isinstance(path, int):
             # Descriptor-relative operations are checked by the OS jail.
             return
-        raw = os.fsdecode(path)
+        # Check the path the OS actually receives, even for an unwrapped call.
+        raw = os.fsdecode(expand(path) if event.startswith("glob.glob") else path)
         # On Windows realpath uses audited file-handle helpers. Do not recurse
         # while normalizing a path. OS checks still cover symlink races.
         self.local.canonicalizing = True
@@ -116,7 +224,8 @@ class Policy:
                 return
         mode = "writable" if writing else "readable"
         raise PermissionError(
-            f"vis sandbox: {event} of {canon} is outside the {mode} roots"
+            f"vis sandbox: {event} of {canon} is outside the {mode} roots. "
+            + advice(raw, canon)
         )
 
     def audit(self, event, args):
@@ -165,6 +274,17 @@ class Policy:
     def _allow_thread(self):
         if self.raw_threads + threading.active_count() >= THREAD_CAP:
             raise RuntimeError(THREAD_ERROR)
+
+    def install_home_expansion(self):
+        """Let a leading ~ name the home directory in the calls a guest makes."""
+        io.open = builtins.open = expanding(io.open, (0,))
+        for name, indices in _HOME_CALLS.items():
+            func = getattr(os, name, None)
+            if func is not None:
+                setattr(os, name, expanding(func, indices))
+        # pathlib keeps its own path when it opens or walks, so expand it there.
+        for name in ("open", "glob", "rglob"):
+            setattr(pathlib.Path, name, reached(pathlib.Path, name))
 
     def install_thread_cap(self):
         start = threading.Thread.start
@@ -257,6 +377,7 @@ class Policy:
         def listdir(path=None):
             if self.remaining is None or isinstance(path, int):
                 return ls(path)
+            path = expand(path)
             sys.audit("os.listdir", path)
             with scandir(path) as entries:
                 return [item.name for item in entries]

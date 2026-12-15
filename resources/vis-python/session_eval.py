@@ -216,11 +216,20 @@ def span(source, first, last, start, end, *, characters=False):
         cursor = newline.end()
 
 
+CONTINUATION = "unexpected character after line continuation character"
+CONTINUATION_ADVICE = (
+    "Outside a string, a line-continuation backslash must be followed immediately "
+    "by a real newline. Use a new line between statements, not the characters \\n."
+)
+
+
 def fault(error, source, filename, name, maximum, *, restored=False):
     code = getattr(error, "code", None)
     if type(code) is not str or not code or text_prefix(code, 128) != code:
         code = "syntax" if isinstance(error, SyntaxError) else "python"
     detail = error.msg if isinstance(error, SyntaxError) else str(error)
+    if isinstance(error, SyntaxError) and CONTINUATION in (error.msg or ""):
+        detail += ". " + CONTINUATION_ADVICE
     if restored and type(error) is NameError and error.name:
         detail += (
             ". This worker restored a checkpoint. Check globals() and the spelling. "

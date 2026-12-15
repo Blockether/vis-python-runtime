@@ -288,6 +288,7 @@ class Platform:
         self.scratch = scratch
         self.root = root
         self.policy = Policy(root, scratch, {})
+        self.policy.install_home_expansion()
         self.policy.install_thread_cap()
         self.policy.install_scan_budget()
         sys.addaudithook(self.policy.audit)
