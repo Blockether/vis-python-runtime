@@ -11,7 +11,7 @@ import session_display
 import session_processes as processes
 from session_contract import PARAM_KINDS
 
-RESERVED = {"gather", "vis_context", "__builtins__", "__name__"}
+RESERVED = {"gather", "ctx", "__builtins__", "__name__"}
 KINDS = {key: getattr(inspect.Parameter, key.upper()) for key in PARAM_KINDS}
 
 

@@ -320,6 +320,14 @@ print(*result)
         self.assertIn("await {{shell}}(", prompts["capabilities"])
         self.assertIn("prefer", prompts["capabilities"].lower())
 
+    def test_session_context(self):
+        host = self.host()
+        context = {"session": {"id": "example"}}
+        host.send(dict(self.valid["configure"], id=3, revision=2, context=context))
+        self.assertEqual(host.read(), {"id": 3, "value": {}})
+        self.evaluate(host, 4, 'print(ctx["session"]["id"])', revision=2)
+        self.assertEqual(self.terminal(host, 4)[1], "example\n")
+
     def test_imports_and_helpers_survive_blocks(self):
         host = self.host()
         self.evaluate(host, 3, "import math\nasync def poll(): return math.isqrt(81)")

@@ -893,7 +893,7 @@ class Peer:
         context = dict(
             __name__="__vis_session__",
             gather=bindings.gather,
-            vis_context=frame["context"],
+            ctx=frame["context"],
         )
         self.injected = names | context
         self.namespace.update(context)
