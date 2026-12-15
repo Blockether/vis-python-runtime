@@ -128,6 +128,53 @@ FORMAT = {
 
 
 class PrintedTest(unittest.TestCase):
+    def test_flat_language_results_print_sdk_text_and_keep_fields(self):
+        cases = [
+            ("py.run_tests", PASSED, "passed", 128),
+            ("java.check", LINT, "errors", 3),
+            ("rust.build", {"language": "rust", "is_built": True}, "is_built", True),
+            ("py.format_code", FORMAT, "changed", FORMAT["changed"]),
+            ("py.repl_eval", {"language": "python", "value": "42"}, "value", "42"),
+            ("py.repl_status", {"id": "demo", "state": "ready"}, "state", "ready"),
+            ("rust.workspace", {"root": ".", "packages": []}, "root", "."),
+        ]
+        for tool, fields, key, expected in cases:
+            with self.subTest(tool=tool):
+                value = dict(fields, text="SDK summary\n" + "x" * 220 + "\n")
+                result = session_bindings.result(tool, value)
+                self.assertEqual(value["text"], str(result))
+                self.assertEqual(value["text"], repr(result))
+                self.assertEqual(value["text"], result.text)
+                self.assertEqual(expected, getattr(result, key))
+                self.assertEqual(expected, result[key])
+                self.assertEqual(value, dict(result))
+                self.assertEqual(value, json.loads(json.dumps(result)))
+                self.assertFalse(hasattr(result, "missing"))
+
+    def test_flat_language_results_survive_pickle_and_checkpoint(self):
+        value = dict(PASSED, text="")
+        result = session_bindings.result("py.run_tests", value)
+        restored = pickle.loads(pickle.dumps(result))
+        self.assertEqual(value, restored)
+        self.assertEqual(128, restored.passed)
+        self.assertEqual("", str(restored))
+        encoded = session_state.encode(result, Budget())
+        self.assertEqual("dict", encoded[0])
+        self.assertEqual(value, session_state.decode(encoded, Budget()))
+
+    def test_flat_text_does_not_change_other_tools(self):
+        cases = [
+            ("session.check", {"language": "python"}),
+            ("extension.show", {"language": "python"}),
+            ("extension.check", {"status": "ready"}),
+            ("extension.workspace", {"packages": []}),
+            ("extension.repl_status", {"state": "ready"}),
+        ]
+        for tool, fields in cases:
+            with self.subTest(tool=tool):
+                value = dict(fields, text="this is data")
+                self.assertIs(value, session_bindings.result(tool, value))
+
     def test_a_passing_run_prints_its_counts_and_time(self):
         result = session_bindings.result("py.run_tests", dict(PASSED))
         self.assertEqual("128 passed · 1.84s", repr(result))

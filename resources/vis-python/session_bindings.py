@@ -108,8 +108,7 @@ def checked(value):
 
 def result(tool, value):
     if not tool.startswith("session."):
-        # A language tool answers a mapping that prints as a summary and reads
-        # as every field; every other tool answers its value untouched.
+        # Keep language fields on the mapping and use the SDK text for display.
         return session_display.result(tool, value)
     value = checked(value)
     if isinstance(value, dict) and "__vis_page__" in value:

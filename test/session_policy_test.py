@@ -10,7 +10,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "resources/vis-python"))
 
-import session_eval  # noqa: E402
 import session_policy  # noqa: E402
 
 
@@ -69,12 +68,33 @@ class ContinuationTest(unittest.TestCase):
     """A backslash at the end of a block line names the fix."""
 
     def test_a_continuation_fault_names_the_fix(self):
-        source = "value = 1 \\ next"
-        with self.assertRaises(SyntaxError) as raised:
-            compile(source, "<block>", "exec")
-        result = session_eval.fault(
-            raised.exception, source, "<block>", "<module>", 500
+        # The guest event loop replaces Windows asyncio defaults on import.
+        script = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import session_eval
+source = sys.argv[2]
+try:
+    compile(source, "<block>", "exec")
+except SyntaxError as error:
+    result = session_eval.fault(error, source, "<block>", "<module>", 500)
+    assert result["code"] == "syntax", result
+    assert session_eval.CONTINUATION_ADVICE in result["message"], result
+    assert "unexpected character" in result["message"], result
+else:
+    raise AssertionError("Expected a syntax error")
+"""
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                script,
+                str(ROOT / "resources/vis-python"),
+                "value = 1 \\ next",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
-        self.assertEqual(result["code"], "syntax")
-        self.assertIn(session_eval.CONTINUATION_ADVICE, result["message"])
-        self.assertIn("unexpected character", result["message"])
+        self.assertEqual(done.returncode, 0, done.stderr)

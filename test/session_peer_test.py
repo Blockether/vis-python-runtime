@@ -662,6 +662,31 @@ sys.addaudithook(deny_socket)
         self.assertEqual(host.read(), {"id": 4, "value": {}})
         self.assertIsNone(host.read())
 
+    def test_language_result_prints_sdk_text_and_exposes_flat_fields(self):
+        host = self.host()
+        tool = {"id": "py.repl_status", "path": ["py", "repl_status"], "params": []}
+        host.send(dict(self.valid["configure"], id=4, revision=2, tools=[tool]))
+        self.assertEqual(host.read(), {"id": 4, "value": {}})
+        self.evaluate(
+            host,
+            5,
+            "r = await py.repl_status()\n"
+            "print(r)\n"
+            "print(r.state, r['state'], str(r) == r.text)",
+            revision=2,
+        )
+        call = host.read()
+        self.assertEqual(call["tool"], tool["id"])
+        host.send(
+            {
+                "id": call["id"],
+                "value": {"language": "python", "state": "ready", "text": "SDK ready"},
+            }
+        )
+        term, output = self.terminal(host, 5)
+        self.assertEqual(term["status"], "ok", term)
+        self.assertEqual(output, "SDK ready\nready ready True\n")
+
     def test_invoke_accepts_paths_and_explains_invalid_arguments(self):
         host = self.host()
         self.evaluate(

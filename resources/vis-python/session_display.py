@@ -7,13 +7,30 @@ value itself is untouched: `print` reads the summary, while keys,
 `json.dumps`, comparison, iteration and a checkpoint still see every field, so
 code must be written against the fields and not against a print.
 
-The summary is built when the value prints, not when the tool answers, so a
-result that changes later prints what it holds now.
+Language results carry their own summary in `text`. Legacy renderers build
+the summary when the value prints, so either prints what it holds now.
 """
 
 SEPARATOR = " · "
 MAX_LINES = 20
 MAX_LINE = 200
+
+
+class LanguageResult(dict):
+    """Flat fields with dot access; print the SDK's text verbatim."""
+
+    __slots__ = ()
+
+    def __getattr__(self, key):
+        if not key.startswith("_") and key in self:
+            return self[key]
+        raise AttributeError(key)
+
+    def __repr__(self):
+        text = self.get("text")
+        return text if isinstance(text, str) else dict.__repr__(self)
+
+    __str__ = __repr__
 
 
 class Printed(dict):
@@ -100,10 +117,43 @@ def clipped(text):
     return "\n".join(kept)
 
 
+LANGUAGE_FIELDS = {
+    "check": ("files", "diagnostics"),
+    "check_syntax": ("files", "diagnostics"),
+    "lint_code": ("files", "diagnostics"),
+    "run_tests": ("total", "passed"),
+    "build": ("is_built", "artifacts"),
+    "format_code": ("changed", "unchanged"),
+    "workspace": ("root", "packages"),
+}
+
+
+def language_result(tool, value):
+    """Recognize SDK text only on language tool answers."""
+    if not isinstance(value, dict) or not isinstance(value.get("text"), str):
+        return False
+    operation = name(tool)
+    if operation.startswith("repl_"):
+        fields = (
+            ("id", "value", "is_running")
+            if operation == "repl_eval"
+            else ("id", "state")
+        )
+    else:
+        fields = LANGUAGE_FIELDS.get(operation)
+    return fields is not None and (
+        bool(text_of(value.get("language"))) or all(key in value for key in fields)
+    )
+
+
 def result(tool, value):
-    """`value` with a printed summary when a renderer knows `tool`."""
-    if isinstance(value, (Printed, Rows)) or not isinstance(value, (dict, list)):
+    """`value` with a printed summary when its tool and fields support one."""
+    if isinstance(value, (LanguageResult, Printed, Rows)) or not isinstance(
+        value, (dict, list)
+    ):
         return value
+    if not tool.startswith("session.") and language_result(tool, value):
+        return LanguageResult(value)
     if render(tool, value) is None:
         return value
     return Printed(value, tool) if isinstance(value, dict) else Rows(value, tool)
