@@ -320,13 +320,145 @@ print(*result)
         self.assertIn("await {{shell}}(", prompts["capabilities"])
         self.assertIn("prefer", prompts["capabilities"].lower())
 
-    def test_session_context(self):
+    def named_roots(self, names=("project", "library", "other")):
+        """Named directories outside the scratch, each with one readable file."""
+        base = tempfile.TemporaryDirectory(prefix="vis-roots-")
+        self.addCleanup(base.cleanup)
+        root = Path(base.name)
+        for name in names:
+            (root / name).mkdir()
+            (root / name / "note.txt").write_text("read me", encoding="utf-8")
+        return root, {name: {"path": str(root / name)} for name in names}
+
+    def test_session_context_grants_the_named_roots(self):
         host = self.host()
-        context = {"session": {"id": "example"}}
+        root, roots = self.named_roots()
+        roots["library"]["description"] = "Library"
+        context = {
+            "session": {
+                "id": "example",
+                "access": {
+                    "filesystem": {"project": "read-write", "library": "read-only"}
+                },
+            },
+            "filesystem": {"roots": roots},
+        }
         host.send(dict(self.valid["configure"], id=3, revision=2, context=context))
         self.assertEqual(host.read(), {"id": 3, "value": {}})
-        self.evaluate(host, 4, 'print(ctx["session"]["id"])', revision=2)
-        self.assertEqual(self.terminal(host, 4)[1], "example\n")
+        project, library, other = (root / name for name in roots)
+        self.evaluate(
+            host,
+            4,
+            'print(ctx["session"]["id"])\n'
+            'print(ctx["session"]["access"]["filesystem"])\n'
+            'print(ctx["filesystem"]["roots"]["library"]["description"])\n',
+            revision=2,
+        )
+        self.assertEqual(
+            self.terminal(host, 4)[1],
+            "example\n{'project': 'read-write', 'library': 'read-only'}\nLibrary\n",
+        )
+        self.evaluate(
+            host,
+            5,
+            f"Path({str(project)!r}, 'note.txt').write_text('kept')\n"
+            f"print(Path({str(project)!r}, 'note.txt').read_text())\n"
+            f"print(Path({str(library)!r}, 'note.txt').read_text())\n",
+            revision=2,
+        )
+        self.assertEqual(self.terminal(host, 5)[1], "kept\nread me\n")
+        self.evaluate(
+            host,
+            6,
+            "def refused(action):\n"
+            "    try:\n"
+            "        action()\n"
+            "    except PermissionError:\n"
+            "        return True\n"
+            "    return False\n"
+            f"print(refused(lambda: Path({str(library)!r}, 'note.txt').write_text('no')))\n"
+            f"print(refused(lambda: Path({str(other)!r}, 'note.txt').read_text()))\n"
+            f"print(refused(lambda: Path({str(other)!r}, 'note.txt').write_text('no')))\n",
+            revision=2,
+        )
+        self.assertEqual(self.terminal(host, 6)[1], "True\nTrue\nTrue\n")
+
+    def test_session_context_refuses_a_bad_root_grant(self):
+        root, roots = self.named_roots(("project",))
+        project = roots["project"]
+        cases = {
+            "a name the roots do not carry": {
+                "session": {
+                    "id": "example",
+                    "access": {"filesystem": {"missing": "read-only"}},
+                },
+                "filesystem": {"roots": {"project": project}},
+            },
+            "an unknown mode": {
+                "session": {
+                    "id": "example",
+                    "access": {"filesystem": {"project": "read"}},
+                },
+                "filesystem": {"roots": {"project": project}},
+            },
+            "a root that repeats its name": {
+                "session": {
+                    "id": "example",
+                    "access": {"filesystem": {"project": "read-only"}},
+                },
+                "filesystem": {"roots": {"project": {**project, "name": "project"}}},
+            },
+            "a root that repeats its mode": {
+                "session": {
+                    "id": "example",
+                    "access": {"filesystem": {"project": "read-only"}},
+                },
+                "filesystem": {"roots": {"project": {**project, "mode": "read-only"}}},
+            },
+        }
+        for name, context in cases.items():
+            with self.subTest(name=name):
+                host = self.host()
+                host.send(
+                    dict(self.valid["configure"], id=3, revision=2, context=context)
+                )
+                reply = host.read()
+                self.assertEqual(reply["id"], 3)
+                self.assertEqual(reply["error"]["code"], "configure")
+                # A refused update grants nothing: the root stays unreadable.
+                self.evaluate(
+                    host,
+                    4,
+                    f"try:\n"
+                    f"    Path({project['path']!r}, 'note.txt').read_text()\n"
+                    f"except PermissionError:\n"
+                    f"    print('refused')\n",
+                    revision=1,
+                )
+                self.assertEqual(self.terminal(host, 4)[1], "refused\n")
+
+    def test_context_without_filesystem_grants_nothing(self):
+        host = self.host()
+        root, roots = self.named_roots()
+        context = {"session": {"id": "example"}, "filesystem": {"roots": roots}}
+        host.send(dict(self.valid["configure"], id=3, revision=2, context=context))
+        self.assertEqual(host.read(), {"id": 3, "value": {}})
+        project = roots["project"]["path"]
+        self.evaluate(
+            host,
+            4,
+            'print(ctx["session"]["id"])\n'
+            f"try:\n"
+            f"    Path({project!r}, 'note.txt').read_text()\n"
+            f"except PermissionError:\n"
+            f"    print('refused')\n"
+            f"try:\n"
+            f"    Path({project!r}, 'note.txt').write_text('no')\n"
+            f"except PermissionError:\n"
+            f"    print('refused')\n",
+            revision=2,
+        )
+        self.assertEqual(self.terminal(host, 4)[1], "example\nrefused\nrefused\n")
 
     def test_imports_and_helpers_survive_blocks(self):
         host = self.host()

@@ -53,9 +53,16 @@ class ServiceBackend(PackageViews):
             context,
             get_ident(),
         )
+        session = context.get("session")
         try:
             with _binding.bind(
-                Binding(self, "host", owner, context.get("session_id"), call=context)
+                Binding(
+                    self,
+                    "host",
+                    owner,
+                    session.get("id") if isinstance(session, Mapping) else None,
+                    call=context,
+                )
             ):
                 yield
         finally:
