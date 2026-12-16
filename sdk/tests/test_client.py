@@ -2,8 +2,6 @@
 
 import asyncio
 import gzip
-import hashlib
-import io
 import json
 import threading
 import time
@@ -157,77 +155,6 @@ def compatible(method, path, body):
     if path == "/v1/clients/sdk-lease":
         return 200, {"is_released": True}
     return None
-
-
-@pytest.mark.parametrize(
-    "length", [4, 2**31, definition("gateway", "decision_archive_bytes")["maximum"]]
-)
-def test_model_upload_streams_without_a_32_bit_content_length(length):
-    class Source(io.BytesIO):
-        def read(self, size=-1):
-            assert size > 0, "read the archive in bounded chunks"
-            return super().read(size)
-
-    with endpoint(lambda *_: (201, {"model_ref": "uploaded"}), handshake=True) as (
-        url,
-        calls,
-    ):
-        with Client.gateway(url) as client:
-            if length == 4:
-                assert client.routes.post_decision_model(
-                    content=Source(b"fp32"), sha256="a" * 64, length=length
-                ) == {"model_ref": "uploaded"}
-            else:
-                with pytest.raises(ValueError, match="length"):
-                    client.routes.post_decision_model(
-                        content=Source(b"fp32"), sha256="a" * 64, length=length
-                    )
-        if length == 4:
-            assert len(calls) == 1
-        if calls:
-            headers = {name.lower(): value for name, value in calls[0][2].items()}
-            assert "content-length" not in headers
-            assert headers["transfer-encoding"] == "chunked"
-
-
-@pytest.mark.parametrize(
-    "content",
-    [
-        pytest.param(b"example", id="single-chunk"),
-        pytest.param(b"archive-data" * 4096, id="multiple-chunks"),
-    ],
-)
-def test_model_upload_endpoint_consumes_chunked_body(content):
-    digest = hashlib.sha256(content).hexdigest()
-    with (
-        endpoint(lambda *_: (201, {"model_ref": "uploaded"}), handshake=True) as (
-            url,
-            calls,
-        ),
-        Client.gateway(url) as client,
-    ):
-        result = client.routes.post_decision_model(
-            content=io.BytesIO(content), sha256=digest, length=len(content)
-        )
-        assert result == {"model_ref": "uploaded"}
-        headers = {key.lower(): value for key, value in calls[-1][2].items()}
-        assert "content-length" not in headers
-        assert headers["transfer-encoding"] == "chunked"
-        assert headers["x-content-sha256"] == digest
-        assert len(calls[-1][3]) == len(content)
-        assert calls[-1][3] == content
-
-
-@pytest.mark.parametrize("length", [1, 6])
-def test_model_upload_rejects_a_stream_length_mismatch(length):
-    with endpoint(lambda *_: (201, {"model_ref": "uploaded"}), handshake=True) as (
-        url,
-        _,
-    ):
-        with Client.gateway(url) as client, pytest.raises(ValueError, match="length"):
-            client.routes.post_decision_model(
-                content=io.BytesIO(b"fp32"), sha256="a" * 64, length=length
-            )
 
 
 def test_session_lifecycle_and_headers():
@@ -1744,19 +1671,7 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
             kwargs = {}
             if "body" in signature.parameters:
                 kwargs["body"] = {}
-            if (
-                "model_ref" in signature.parameters
-                and signature.parameters["model_ref"].kind
-                == inspect.Parameter.KEYWORD_ONLY
-            ):
-                kwargs["model_ref"] = "example"
-            if "sha256" in signature.parameters:
-                kwargs.update(
-                    content=io.BytesIO(b"example"),
-                    sha256=hashlib.sha256(b"example").hexdigest(),
-                    length=len(b"example"),
-                )
-            elif "content" in signature.parameters:
+            if "content" in signature.parameters:
                 kwargs["content"] = b"example"
             method(*positional, **kwargs)
             assert calls[-1][0] == words[0]

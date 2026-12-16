@@ -49,8 +49,8 @@ Extension workers require `async def` for tool handlers. This includes methods
 on objects registered with `Extension.expose`. The worker rejects sync tools at bind.
 
 - [Extension guide](https://vis.blockether.com/extending.html) — add tools to Vis.
-- [Decision models](https://vis.blockether.com/decision-models.html) — download
-  Laya or GLiNER2.5, train both heads offline, publish FP32 and select a version.
+- [Decision models](https://vis.blockether.com/decision-models.html) — run local D1 decisions with text,
+  images or WAV audio through `client.routes.post_systemone`.
 - [Documentation](https://vis.blockether.com) — browse all guides and reference pages.
 
 ## Shell input and output

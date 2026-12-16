@@ -358,7 +358,7 @@ def routes_stub() -> str:
 
     imports = {
         "from collections.abc import AsyncIterator, Iterator, Mapping",
-        "from typing import Any, BinaryIO, Literal, Protocol, TypeAlias",
+        "from typing import Any, Literal, Protocol, TypeAlias",
         "from blockether.vis import _types_generated as _types",
         "from blockether.vis._backend import _transport as _client",
         "from blockether.vis._types_generated import JSONValue",

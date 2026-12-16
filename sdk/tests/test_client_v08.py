@@ -1,7 +1,6 @@
 """The sync script API binds the client and owns each HTTP stream."""
 
 import asyncio
-import hashlib
 import json
 import threading
 from typing import Any
@@ -246,26 +245,6 @@ def test_sound_presets_use_the_sound_settings_rows() -> None:
         assert sounds.set(enabled=False).is_enabled is False
         assert sounds.preview("finish", "Quiet") is True
         assert sounds.delete_preset("Alert").active == "Quiet"
-
-
-def test_low_level_archive_upload_supplies_its_digest() -> None:
-    payload = b"archive bytes"
-
-    def response(method: str, path: str, body: bytes) -> tuple[Any, ...]:
-        if path == "/v1/decisions/models" and method == "POST":
-            assert body == payload
-            return 201, {"id": "model"}
-        return _respond(method, path, body)
-
-    with endpoint(response) as (url, calls), Client.gateway(url) as client:
-        assert client.routes.post_decisions_models(content=payload)["id"] == "model"
-    headers = next(
-        headers
-        for method, path, headers, _ in calls
-        if (method, path) == ("POST", "/v1/decisions/models")
-    )
-    assert headers["X-Content-SHA256"] == hashlib.sha256(payload).hexdigest()
-    assert headers["Content-Type"] == "application/zip"
 
 
 @pytest.mark.parametrize("is_async", [False, True])

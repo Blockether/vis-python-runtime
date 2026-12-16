@@ -4365,41 +4365,28 @@ class SpeechVoice(TypedDict):
     voice: dict[str, JSONValue]
 
 
-class DecisionModelsModelsItem(TypedDict):
-    model_ref: str
-    variants: NotRequired[dict[str, JSONValue]]
+class DecisionModelVariantsInt8(TypedDict):
+    installed: bool
+    residency: Literal["cold", "loading", "ready"]
 
 
-class DecisionModels(TypedDict):
-    models: list[DecisionModelsModelsItem]
+class DecisionModelVariants(TypedDict):
+    int8: DecisionModelVariantsInt8
 
 
 class DecisionModel(TypedDict):
     model_ref: str
-    revision: NotRequired[str | None]
+    revision: str
+    installed: bool
+    residency: Literal["cold", "loading", "ready"]
+    variants: DecisionModelVariants
 
 
-class DecisionAlias(TypedDict):
-    alias: str
-    model_ref: str
+class DecisionModels(TypedDict):
+    models: list[DecisionModel]
 
 
-class DecisionJob(TypedDict):
-    job_id: str
-    status: Literal[
-        "running",
-        "registering",
-        "cancelling",
-        "completed",
-        "failed",
-        "cancelled",
-        "deleted",
-    ]
-    stage: NotRequired[str]
-    model_id: NotRequired[str]
-
-
-DecisionPrecision: TypeAlias = Literal["fp32", "int8"]
+DecisionPrecision: TypeAlias = Literal["int8"]
 
 
 class DecisionAnswerRouting(TypedDict):
@@ -4730,6 +4717,26 @@ class AutomationsWebhookResult(TypedDict):
     status: Literal["accepted", "duplicate", "ignored"]
     run_id: AutomationsAutomationId | None
     reason: str | None
+
+
+class DecisionRequest(TypedDict):
+    precision: NotRequired[DecisionPrecision]
+    model: NotRequired[CommonNonBlankString]
+    state: str | dict[str, JSONValue] | list[JSONValue] | None
+    questions: NotRequired[dict[str, JSONValue]]
+    task: NotRequired[
+        Literal[
+            "intent",
+            "routing",
+            "relevance",
+            "tool_selection",
+            "interruption",
+            "completion",
+        ]
+    ]
+    criteria: NotRequired[list[CommonNonBlankString]]
+    images: NotRequired[list[str]]
+    files: NotRequired[list[str]]
 
 
 ClientCallAttachments: TypeAlias = list[str]
@@ -5717,7 +5724,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "DELETE /v1/apps/:view-id/watch/:watch-id": "SdkViewWatchReply",
     "DELETE /v1/automations/:automation-id": "AutomationsDeleted",
     "DELETE /v1/clients/:cid": "ClientRelease",
-    "DELETE /v1/decisions/training/jobs/:job-id": "DecisionJob",
     "DELETE /v1/devices/:token": "Removed",
     "DELETE /v1/mcp/servers/:name": "McpDeleted",
     "DELETE /v1/providers/:provider-id": "RouterFleet",
@@ -5746,10 +5752,8 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/automations/runs": "AutomationsRunList",
     "GET /v1/automations/runs/:run-id": "AutomationsRun",
     "GET /v1/capabilities": "Capabilities",
-    "GET /v1/decisions/aliases/:alias": "DecisionAlias",
     "GET /v1/decisions/models": "DecisionModels",
     "GET /v1/decisions/models/:model-ref": "DecisionModel",
-    "GET /v1/decisions/training/jobs/:job-id": "DecisionJob",
     "GET /v1/devices": "Devices",
     "GET /v1/fs": "FsListing",
     "GET /v1/mcp/servers": "McpServers",
@@ -5847,8 +5851,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/automations/:automation-id/run": "AutomationsRun",
     "POST /v1/automations/:automation-id/secrets": "AutomationsSecretCreated",
     "POST /v1/clients": "ClientLease",
-    "POST /v1/decisions/models": "DecisionModel",
-    "POST /v1/decisions/training/jobs": "DecisionJob",
     "POST /v1/devices": "DeviceRegistered",
     "POST /v1/devices/actions/test": "DeviceTest",
     "POST /v1/events": "SdkEventReceipt",
@@ -5946,7 +5948,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/voice/model": "VoiceModel",
     "POST /v1/web/launches": "WebLaunch",
     "POST /v1/web/launches/redeem": "WebLaunchGrant",
-    "PUT /v1/decisions/aliases/:alias": "DecisionAlias",
     "PUT /v1/sessions/:sid/client-extensions": "EmptyObject",
     "PUT /v1/sessions/:sid/group": "SessionRecord",
     "PUT /v1/sessions/:sid/iterations/:iid/attachments/:idx/agent-note": "AgentNote",

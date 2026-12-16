@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import gzip
-import hashlib
 import ipaddress
 import json
 import re
@@ -15,7 +14,6 @@ import time
 from _thread import LockType
 from collections.abc import (
     AsyncGenerator,
-    AsyncIterator,
     Callable,
     Generator,
     Iterator,
@@ -24,7 +22,7 @@ from collections.abc import (
 from contextlib import aclosing, contextmanager, suppress
 from os import PathLike
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, BinaryIO, Self
+from typing import TYPE_CHECKING, Any, Self
 from urllib.parse import urlencode, urlsplit
 
 from blockether.vis import errors
@@ -69,7 +67,7 @@ def resolve(
     path: Mapping[str, Any] | None = None,
     query: Mapping[str, Any] | None = None,
     body: Any = None,
-    content: bytes | BinaryIO | None = None,
+    content: bytes | None = None,
     *,
     stream: bool = False,
 ) -> tuple[str, Mapping[str, Any]]:
@@ -89,14 +87,8 @@ def resolve(
     if content is not None:
         if operation["request"] != "binary":
             raise ValueError("this operation does not accept a binary body")
-        if not isinstance(content, bytes) and not (
-            method == "POST"
-            and route == "/v1/decisions/models"
-            and callable(getattr(content, "read", None))
-        ):
-            raise ValueError(
-                "binary operations require bytes or a decision upload stream"
-            )
+        if not isinstance(content, bytes):
+            raise ValueError("binary operations require bytes")
     path = {} if path is None else path
     parts = route.split("/")
     if set(path) != {part[1:] for part in parts if part.startswith(":")}:
@@ -137,24 +129,6 @@ def _is_remote(origin: str) -> bool:
         return not ipaddress.ip_address(host).is_loopback
     except ValueError:
         return True
-
-
-def _upload_chunks(source: BinaryIO, length: int) -> Iterator[bytes]:
-    while length:
-        size = min(length, 65536)
-        chunk = source.read(size)
-        if not isinstance(chunk, bytes) or not chunk or len(chunk) > size:
-            raise ValueError("decision upload stream length does not match")
-        length -= len(chunk)
-        if not length and source.read(1):
-            raise ValueError("decision upload stream length does not match")
-        yield chunk
-
-
-async def _aupload_chunks(source: BinaryIO, length: int) -> AsyncIterator[bytes]:
-    chunks = _upload_chunks(source, length)
-    while (chunk := await asyncio.to_thread(next, chunks, None)) is not None:
-        yield chunk
 
 
 def protocol(caps: Any) -> frozenset[str]:
@@ -299,7 +273,6 @@ class GatewayBackend(RouteBackend):
         self.name = name
         pool = httpx.AsyncClient if asynchronous else httpx.Client
         self._pool = pool(timeout=self.timeout, follow_redirects=False, trust_env=False)
-        self._is_async = asynchronous
         self._lease = None
         self._lease_seen = 0.0
         self._lease_lost = None
@@ -373,62 +346,24 @@ class GatewayBackend(RouteBackend):
         check_status(response.status_code, content, self._token)
         return Response(response.status_code, content, dict(response.headers))
 
-    def _upload_options(
-        self,
-        method: str,
-        route: str,
-        content: bytes | BinaryIO | None,
-        headers: dict[str, str],
-        sha256: str | None,
-        length: int | None,
-        *,
-        is_async: bool,
-    ) -> bytes | Iterator[bytes] | AsyncIterator[bytes] | None:
-        if method != "POST" or route != "/v1/decisions/models" or content is None:
-            assert content is None or isinstance(content, bytes)
-            return content
-        headers["Content-Type"] = "application/zip"
-        if isinstance(content, bytes):
-            headers["X-Content-SHA256"] = hashlib.sha256(content).hexdigest()
-            return content
-        assert sha256 is not None and length is not None
-        headers["X-Content-SHA256"] = sha256
-        headers["Transfer-Encoding"] = "chunked"
-        upload = _aupload_chunks if is_async else _upload_chunks
-        return upload(content, length)
-
     def _prepare_exchange(
         self,
-        method: str,
-        route: str,
         resolved: tuple[str, Mapping[str, Any]],
         *,
         body: Any = None,
-        content: bytes | BinaryIO | None = None,
+        content: bytes | None = None,
         timeout: float | None = None,
-        upload_sha256: str | None = None,
-        upload_length: int | None = None,
         path: Mapping[str, Any] | None = None,
         query: Mapping[str, Any] | None = None,
     ) -> tuple[str, str | None, dict[str, Any]]:
         target, operation = resolved
         lease, options = self._options(
             body,
-            content if isinstance(content, bytes) else None,
+            content,
             timeout,
             False,
             compact=operation.get("request_schema") == "client_call_result",
         )
-        if content is not None:
-            options["content"] = self._upload_options(
-                method,
-                route,
-                content,
-                options["headers"],
-                upload_sha256,
-                upload_length,
-                is_async=self._is_async,
-            )
         return target, lease, options
 
     def _send(
@@ -451,15 +386,11 @@ class GatewayBackend(RouteBackend):
 
     def _exchange(self, method: str, route: str, **options: Any) -> Response:
         resolved = _resolve_options(method, route, options)
-        return self._send(
-            method, *self._prepare_exchange(method, route, resolved, **options)
-        )
+        return self._send(method, *self._prepare_exchange(resolved, **options))
 
     async def _aexchange(self, method: str, route: str, **options: Any) -> Response:
         resolved = _resolve_options(method, route, options)
-        return await self._asend(
-            method, *self._prepare_exchange(method, route, resolved, **options)
-        )
+        return await self._asend(method, *self._prepare_exchange(resolved, **options))
 
     def request(self, method: str, route: str, **options: Any) -> Response:
         """Send one low-level request from Routes."""
@@ -467,9 +398,7 @@ class GatewayBackend(RouteBackend):
         self.connect()
         for sid in self._callback_sessions(method, route, options):
             self._pump(sid)
-        return self._send(
-            method, *self._prepare_exchange(method, route, resolved, **options)
-        )
+        return self._send(method, *self._prepare_exchange(resolved, **options))
 
     async def arequest(self, method: str, route: str, **options: Any) -> Response:
         """Send one low-level request from AsyncRoutes."""
@@ -477,9 +406,7 @@ class GatewayBackend(RouteBackend):
         await self.aconnect()
         for sid in self._callback_sessions(method, route, options):
             await self._apump(sid)
-        return await self._asend(
-            method, *self._prepare_exchange(method, route, resolved, **options)
-        )
+        return await self._asend(method, *self._prepare_exchange(resolved, **options))
 
     def _stream(
         self,

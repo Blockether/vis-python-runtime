@@ -21,7 +21,6 @@ from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     Any,
-    BinaryIO,
     Concatenate,
     Literal,
     ParamSpec,
@@ -32,7 +31,7 @@ from typing import (
 )
 
 from blockether.vis import _types_generated as _types
-from blockether.vis._contracts import definition, schema
+from blockether.vis._contracts import schema
 from blockether.vis._types_generated import JSONValue
 
 from . import _transport as _client
@@ -42,7 +41,6 @@ if TYPE_CHECKING:
 
 Query: TypeAlias = Mapping[str, str | int | float | bool | None] | None
 _EMPTY_QUERY: Query = MappingProxyType({})
-_MAX_DECISION_ARCHIVE = definition("gateway", "decision_archive_bytes")["maximum"]
 
 
 _P = ParamSpec("_P")
@@ -133,7 +131,6 @@ class Routes:
 
     A route failure raises `GatewayError`. An IO failure or a malformed answer
     raises `TransportError` or a subclass. A mutation is sent one time only.
-    Use `post_decision_model` to stream a model over HTTP.
 
     ```python
     from blockether.vis import Client
@@ -2701,38 +2698,9 @@ class Routes:
     def get_decision_models(
         self, *, timeout: float | None = None
     ) -> _Exchange[_types.DecisionModels]:
-        """GET /v1/decisions/models — installed and resident decision versions."""
+        """GET /v1/decisions/models — local decision models and their install and residency state."""
         response = yield _request(
             "GET", "/v1/decisions/models", path={}, timeout=timeout
-        )
-        return response.json()
-
-    @_sync_route
-    def post_decision_model(
-        self,
-        *,
-        content: BinaryIO,
-        sha256: str,
-        length: int,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.DecisionModel]:
-        """Stream a verified FP32 archive to POST /v1/decisions/models over HTTP."""
-        if (
-            not callable(getattr(content, "read", None))
-            or not isinstance(sha256, str)
-            or len(sha256) != 64
-            or any(digit not in "0123456789abcdef" for digit in sha256)
-            or type(length) is not int
-            or not 1 <= length <= _MAX_DECISION_ARCHIVE
-        ):
-            raise ValueError("decision upload requires a bounded stream and SHA-256")
-        response = yield _request(
-            "POST",
-            "/v1/decisions/models",
-            content=content,
-            upload_sha256=sha256,
-            upload_length=length,
-            timeout=timeout,
         )
         return response.json()
 
@@ -2740,7 +2708,7 @@ class Routes:
     def get_decision_model(
         self, model_ref: str, *, timeout: float | None = None
     ) -> _Exchange[_types.DecisionModel]:
-        """GET /v1/decisions/models/:model-ref — immutable status after upload."""
+        """GET /v1/decisions/models/:model-ref — pinned revision and status of a local decision model."""
         return (
             yield _request(
                 "GET",
@@ -2751,87 +2719,15 @@ class Routes:
         ).json()
 
     @_sync_route
-    def get_decision_alias(
-        self, alias: str, *, timeout: float | None = None
-    ) -> _Exchange[_types.DecisionAlias]:
-        """GET /v1/decisions/aliases/:alias — current ref before a CAS update."""
-        return (
-            yield _request(
-                "GET",
-                "/v1/decisions/aliases/:alias",
-                path={"alias": alias},
-                timeout=timeout,
-            )
-        ).json()
-
-    @_sync_route
-    def put_decision_alias(
-        self,
-        alias: str,
-        *,
-        model_ref: str,
-        expected_current: str | None = None,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.DecisionAlias]:
-        """PUT /v1/decisions/aliases/:alias — explicit compare-and-swap update."""
-        return (
-            yield _request(
-                "PUT",
-                "/v1/decisions/aliases/:alias",
-                path={"alias": alias},
-                body={"model_ref": model_ref, "expected_current": expected_current},
-                timeout=timeout,
-            )
-        ).json()
-
-    @_sync_route
-    def post_decision_training_job(
-        self, *, body: JSONValue, timeout: float | None = None
-    ) -> _Exchange[_types.DecisionJob]:
-        """POST /v1/decisions/training/jobs — train on approved local data."""
-        return (
-            yield _request(
-                "POST",
-                "/v1/decisions/training/jobs",
-                path={},
-                body=body,
-                timeout=timeout,
-            )
-        ).json()
-
-    @_sync_route
-    def get_decision_training_job(
-        self, job_id: str, *, timeout: float | None = None
-    ) -> _Exchange[_types.DecisionJob]:
-        """GET /v1/decisions/training/jobs/:job-id — durable progress."""
-        return (
-            yield _request(
-                "GET",
-                "/v1/decisions/training/jobs/:job-id",
-                path={"job-id": job_id},
-                timeout=timeout,
-            )
-        ).json()
-
-    @_sync_route
-    def delete_decision_training_job(
-        self, job_id: str, *, timeout: float | None = None
-    ) -> _Exchange[_types.DecisionJob]:
-        """DELETE /v1/decisions/training/jobs/:job-id — cancel or discard."""
-        return (
-            yield _request(
-                "DELETE",
-                "/v1/decisions/training/jobs/:job-id",
-                path={"job-id": job_id},
-                timeout=timeout,
-            )
-        ).json()
-
-    @_sync_route
     def post_systemone(
-        self, *, body: JSONValue, timeout: float | None = None
+        self, *, body: _types.DecisionRequest, timeout: float | None = None
     ) -> _Exchange[_types.DecisionAnswer]:
-        """POST /v1/systemone — typed decisions from an explicitly named model."""
+        """POST /v1/systemone — local D1 decisions from text, images, or WAV.
+
+        Send custom questions or a task preset. Routing and tool selection need
+        criteria. Use up to four JPEG/PNG data URLs or one WAV data URL (Omni only).
+        State may be null when media is supplied. The default model is d1-omni-600M.
+        """
         response = yield _request(
             "POST", "/v1/systemone", path={}, timeout=timeout, body=body
         )

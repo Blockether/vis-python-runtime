@@ -1,8 +1,6 @@
 """Check session creation, listing, and snapshots over HTTP."""
 
 import asyncio
-import hashlib
-import io
 import json
 import threading
 from urllib.parse import parse_qs, urlsplit
@@ -364,58 +362,3 @@ def test_null_raw_query_is_omitted(is_async):
                 assert client.routes.get_sessions(query=None) == {"sessions": []}
                 assert client.routes.get_capabilities(query=None)
         assert any(path == "/v1/sessions" for _, path, *_ in calls)
-
-
-@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
-def test_post_decision_model_streams_content(is_async):
-    payload = b"archive" * 40000
-    digest = hashlib.sha256(payload).hexdigest()
-    model = {"model_ref": "test@bundle"}
-    validate(model, _SCHEMA["decision_model"])
-    reads = []
-
-    class Source(io.BytesIO):
-        def read(self, size=-1):
-            assert 0 < size < len(payload)
-            reads.append(size)
-            return super().read(size)
-
-    def respond(method, path, body):
-        if path == "/v1/decisions/models":
-            return 201, model
-        return compatible(method, path, body)
-
-    async def aexercise(url):
-        async with AsyncClient.gateway(url) as client:
-            with pytest.raises(ValueError, match="bounded stream"):
-                await client.routes.post_decision_model(
-                    content=Source(payload), sha256=digest, length=0
-                )
-            return await client.routes.post_decision_model(
-                content=Source(payload), sha256=digest, length=len(payload)
-            )
-
-    with endpoint(respond) as (url, calls):
-        if is_async:
-            assert asyncio.run(aexercise(url)) == model
-        else:
-            with Client.gateway(url) as client:
-                with pytest.raises(ValueError, match="bounded stream"):
-                    client.routes.post_decision_model(
-                        content=Source(payload), sha256=digest, length=0
-                    )
-                assert (
-                    client.routes.post_decision_model(
-                        content=Source(payload), sha256=digest, length=len(payload)
-                    )
-                    == model
-                )
-        [(method, _, headers, body)] = [
-            call for call in calls if call[1] == "/v1/decisions/models"
-        ]
-    assert method == "POST"
-    assert body == payload
-    assert "Content-Length" not in headers
-    assert headers["Transfer-Encoding"] == "chunked"
-    assert headers["X-Content-SHA256"] == digest
-    assert len(reads) > 2

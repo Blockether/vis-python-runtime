@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from blockether.vis import AsyncClient, Client, Session, _contracts, aio
+from blockether.vis.types import DecisionRequest
 from jsonschema import Draft202012Validator
 from sdk_paths import CONTRACT
 from test_client import compatible, endpoint
@@ -185,14 +186,6 @@ def test_gateway_routes_and_lease_policy_are_shared():
         },
     )
     assert same_transport(
-        by_path["/v1/decisions/models"]["operations"]["post"],
-        {
-            "request": "binary",
-            "response": "json",
-            "response_schema": "decision_model",
-        },
-    )
-    assert same_transport(
         by_path["/v1/decisions/models/:model-ref"]["operations"]["get"],
         {
             "request": "none",
@@ -200,29 +193,10 @@ def test_gateway_routes_and_lease_policy_are_shared():
             "response_schema": "decision_model",
         },
     )
-    assert same_transport(
-        by_path["/v1/decisions/aliases/:alias"]["operations"]["put"],
-        {
-            "request": "json",
-            "response": "json",
-            "response_schema": "decision_alias",
-        },
-    )
-    assert same_transport(
-        by_path["/v1/decisions/training/jobs"]["operations"]["post"],
-        {
-            "request": "json",
-            "response": "json",
-            "response_schema": "decision_job",
-        },
-    )
-    assert same_transport(
-        by_path["/v1/decisions/training/jobs/:job-id"]["operations"]["delete"],
-        {
-            "request": "none",
-            "response": "json",
-            "response_schema": "decision_job",
-        },
+    assert set(by_path["/v1/decisions/models"]["operations"]) == {"get"}
+    assert not any(
+        path.startswith(("/v1/decisions/aliases/", "/v1/decisions/training/"))
+        for path in by_path
     )
     assert same_transport(
         by_path["/v1/systemone"]["operations"]["post"],
@@ -230,6 +204,7 @@ def test_gateway_routes_and_lease_policy_are_shared():
             "request": "json",
             "response": "json",
             "response_schema": "decision_answer",
+            "request_schema": "decision_request",
         },
     )
     assert same_transport(
@@ -709,6 +684,7 @@ def render_types(gateway, documents):
             for status, variant in operation.get("statuses", {}).items():
                 if status.startswith("2") and "schema" in variant:
                     renderer.named(variant["schema"])
+    renderer.named("decision_request")
     renderer.named("client_call_result")
     renderer.named("subscription_ready")
     renderer.named("parameter", "extension.json")
@@ -985,6 +961,66 @@ def test_speech_route_decodes_only_a_job_as_json(route, args):
         audio = speak(*args, body={"text": "Short"})
         assert isinstance(audio, Response) and audio.content == b"RIFF"
         assert speak(*args, body={"text": "Long"}) == {"status": "running"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(
+            {
+                "model": "d1-3B",
+                "state": None,
+                "images": ["data:image/png;base64,AA=="],
+                "questions": {
+                    "animal": {
+                        "type": "choice",
+                        "instructions": "Identify the animal.",
+                        "criteria": ["cat", "dog"],
+                    }
+                },
+            },
+            id="image-and-question",
+        ),
+        pytest.param(
+            {
+                "model": "d1-omni-600M",
+                "state": None,
+                "files": ["data:audio/wav;base64,AA=="],
+                "task": "routing",
+                "criteria": ["speech", "music"],
+            },
+            id="audio-and-task",
+        ),
+    ],
+)
+def test_systemone_sends_multimedia_decision_requests(body: DecisionRequest):
+    model = body.get("model")
+    assert model is not None
+    answer = {
+        "model": model,
+        "routing": {"model": model, "model_ref": model, "precision": "int8"},
+        "answers": {},
+        "usage": {},
+    }
+    _contracts.validate("gateway", "decision_answer", answer)
+
+    def respond(method, path, raw):
+        if result := compatible(method, path, raw):
+            return result
+        assert (method, path) == ("POST", "/v1/systemone")
+        payload = json.loads(raw)
+        assert payload == body
+        _contracts.validate("gateway", "decision_request", payload)
+        return 200, answer
+
+    async def infer_async(url):
+        async with AsyncClient.gateway(url) as client:
+            assert await client.routes.post_systemone(body=body) == answer
+
+    with endpoint(respond) as (url, _):
+        with Client.gateway(url) as client:
+            assert client.routes.post_systemone(body=body) == answer
+        asyncio.run(infer_async(url))
 
 
 def test_delete_project_decodes_only_the_recursive_answer():
