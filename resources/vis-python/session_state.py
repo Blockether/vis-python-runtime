@@ -298,7 +298,6 @@ def restore(payload, reserved):
             name, segment = row
             if (
                 not valid_name(name)
-                or name in reserved
                 or not declaration(name, segment)
                 or any(name == seen for seen, _ in definitions)
             ):
@@ -315,13 +314,14 @@ def restore(payload, reserved):
         if type(entry) is not list or len(entry) != 2:
             raise ValueError("Invalid state entry.")
         name, value = entry
-        if (
-            not valid_name(name)
-            or name in reserved
-            or name in result
-            or name in declared
-        ):
+        if not valid_name(name) or name in result or name in declared:
             raise ValueError("Invalid or conflicting state name.")
         result[name] = decode(value, budget)
         start = end + 1
-    return result, definitions
+    # A newly installed tool may own a saved name. Validate the whole payload
+    # before dropping collisions so duplicate or malformed entries still fail.
+    for name in reserved:
+        result.pop(name, None)
+    return result, [
+        (name, source) for name, source in definitions if name not in reserved
+    ]

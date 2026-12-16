@@ -1803,6 +1803,16 @@ class SessionStateRestore(unittest.TestCase):
         self.assertEqual(self.restore(host, 3, data), {"id": 3, "value": {}})
         return host
 
+    def test_new_tool_takes_its_name_without_losing_other_state(self):
+        for saved in (
+            b'{"definitions":[["demo","def demo(): return 1"]]}\n',
+            b'["demo",1]\n',
+        ):
+            with self.subTest(saved=saved):
+                host = self.fresh(saved + b'["kept",42]\n')
+                self.evaluate(host, 4, "print(callable(demo.say), kept)")
+                self.assertEqual(self.terminal(host, 4)[1], "True 42\n")
+
     def test_helper_source_survives_restore(self):
         host = self.host()
         source = "def helper(x):\n    return x + 1"
