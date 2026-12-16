@@ -1712,6 +1712,16 @@ print(job.returncode,job.stdout)
         host.send_bulk(3, source)
         self.assertEqual(self.terminal(host, 3)[1], "bulk\n")
 
+    def test_joined_executor_work_allows_reuse(self):
+        host = self.host()
+        self.evaluate(
+            host, 3, "import asyncio; saved = await asyncio.to_thread(sum, [1, 2])"
+        )
+        result, _ = self.terminal(host, 3)
+        self.assertTrue(result["reusable"], result)
+        self.evaluate(host, 4, "print(saved)")
+        self.assertEqual(self.terminal(host, 4)[1], "3\n")
+
     def test_running_native_thread_does_not_get_reusable_proof(self):
         host = self.host()
         self.evaluate(

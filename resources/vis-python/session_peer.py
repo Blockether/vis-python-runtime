@@ -778,6 +778,7 @@ class Peer:
             self.cancel_call(active, ident, call)
         await evaluation.drain_tasks()
         await active.loop.shutdown_asyncgens()
+        await active.loop.shutdown_default_executor(timeout=1)
         await evaluation.drain_tasks()
         # Wait for both the original terminal and its cancel ack before proof.
         async with asyncio.timeout(1):
